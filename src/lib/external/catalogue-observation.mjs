@@ -144,15 +144,19 @@ export function preserveRefreshEvidence(patch, previous, observedModes) {
   }
   if (!patch.cover_image) delete patch.media_source;
   // A partial platform response must not undo a reviewed edition correction.
-  // Only protect a value already stored. Applying a proposed correction is
-  // separate from a routine refresh and requires a matching before-image.
+  // A pending correction can already contain valid ports. Never narrow its
+  // stored list on a partial observation. Only keep provider-supplied values.
   if (Array.isArray(previous.platforms) && Array.isArray(patch.platforms)) {
     const reviewed = reviewedGameMetadata(previous).platforms;
-    if (reviewed?.length && reviewed.length === previous.platforms.length &&
-        reviewed.every(platform => previous.platforms.includes(platform))) {
+    if (reviewed?.length) {
+      const settled = reviewed.length === previous.platforms.length &&
+        reviewed.every(platform => previous.platforms.includes(platform));
+      const removes = previous.platforms.some(platform => !patch.platforms.includes(platform));
       const checked = reviewedGameMetadata({ ...previous, platforms:patch.platforms }).platforms;
-      if (reviewed.some(platform => !patch.platforms.includes(platform)) ||
-          !checked || patch.platforms.some(platform => !checked.includes(platform))) delete patch.platforms;
+      const incomplete = reviewed.some(platform => !patch.platforms.includes(platform));
+      const conflicts = !checked || patch.platforms.some(platform =>
+        !checked.includes(platform) && (settled || removes || !previous.platforms.includes(platform)));
+      if (conflicts || ((settled || removes) && incomplete)) delete patch.platforms;
     }
   }
   // Partial provider tags can replace the ordinary tags without erasing
