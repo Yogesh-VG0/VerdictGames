@@ -106,7 +106,7 @@ export default async function GameDetailPage({ params }: GameDetailPageProps) {
   // The anonymous reviews panel reads the same identity after hydration.
   // A changing Steam sample should not rewrite HTML, Flight and segments.
   const deferredActivity = Boolean(!game.isPreview && game.steamAppId &&
-    game.currentPlayers != null && game.playersUpdatedAt);
+    (detail.deferredActivity || (game.currentPlayers != null && game.playersUpdatedAt)));
   if (deferredActivity) {
     delete initialGame.currentPlayers;
     delete initialGame.playersUpdatedAt;

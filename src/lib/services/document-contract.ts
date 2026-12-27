@@ -15,6 +15,16 @@ export const GAME_DETAIL_COLUMNS = [
   "franchise", "is_featured_manual", "is_trending_manual",
 ] as const satisfies readonly (keyof GameRow)[];
 
+// The public reviews request carries current Steam observations. Static
+// documents only need to know whether to reserve space for a reading.
+// Keep raw API records and their separate freshness policy unchanged.
+export const GAME_BUILD_COLUMNS = [
+  ...GAME_DETAIL_COLUMNS.filter(column => ![
+    'current_players', 'players_updated_at', 'peak_players_24h', 'momentum',
+  ].includes(column)),
+  'has_player_sample',
+] as const;
+
 // Only reviewed single-owner identities may trigger a provider read. Neither
 // request arguments nor catalogue-wide listings can expand this cache.
 const reviewed = new Map<number, [string,string]>([

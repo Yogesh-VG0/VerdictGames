@@ -1,7 +1,7 @@
 // Node 24 offline qualification. Caller supplies the complete independently
 // admitted inventory for this generation. No network or live fallback here.
 import { createHash } from 'node:crypto';
-import { GAME_DETAIL_COLUMNS, needsLivePurchaserPath } from '../../src/lib/services/document-contract.ts';
+import { GAME_BUILD_COLUMNS, GAME_DETAIL_COLUMNS, needsLivePurchaserPath } from '../../src/lib/services/document-contract.ts';
 import { withdrawnCatalogueFallback } from '../../src/lib/catalogue-withdrawal-fallback.ts';
 import { visibilityExclusions } from '../../src/lib/catalogue-admission.ts';
 import { isPublicContentAllowed } from '../../src/lib/utils/public-safety.mjs';
@@ -11,8 +11,22 @@ import { slugify } from '../../src/lib/utils/slug-format.mjs';
 import { reviewedHubMemberships, reviewedGameMetadata } from '../../src/lib/utils/reviewed-game-metadata.mjs';
 import { packDocuments } from './document-pack.mjs';
 
-export function packPublicGameDocuments({ records, inventory, revision }) {
+// Keep the standalone raw reader composable with the packer. Reject extra
+// or missing fields before removing observations from a complete API row.
+function buildProjection(row) {
+  if (Object.hasOwn(row, 'has_player_sample')) return row;
+  if (Object.keys(row).length !== GAME_DETAIL_COLUMNS.length ||
+      GAME_DETAIL_COLUMNS.some(key => !Object.hasOwn(row,key) || row[key] === undefined)) {
+    throw Error('Projection mismatch');
+  }
+  const present = row.steam_app_id > 0 && row.current_players != null && row.players_updated_at != null;
+  return Object.fromEntries(GAME_BUILD_COLUMNS.map(key =>
+    [key, key === 'has_player_sample' ? present : row[key]]));
+}
+
+export function packPublicGameDocuments({ records: input, inventory, revision }) {
   if (revision !== visibilityExclusions) throw Error('Unrecognized exclusion set');
+  const records = input.map(buildProjection);
   const live = new Set();
   const ids = new Set();
   const expected = new Map(inventory.map(({slug,id}) => [slug,id]));
@@ -28,12 +42,16 @@ export function packPublicGameDocuments({ records, inventory, revision }) {
         withdrawnCatalogueFallback('/game/' + slug) || !isPublicContentAllowed(row)) {
       throw Error('Invalid public inventory');
     }
+    if (typeof row.has_player_sample !== 'boolean' ||
+        (row.has_player_sample && !(Number.isSafeInteger(row.steam_app_id) && row.steam_app_id > 0))) {
+      throw Error('Invalid player sample marker');
+    }
     ids.add(id);
     if (needsLivePurchaserPath(row)) live.add(slug);
   }
   const selected = row => !live.has(row.slug);
   const packed = packDocuments({
-    columns: GAME_DETAIL_COLUMNS, revision,
+    columns: GAME_BUILD_COLUMNS, revision,
     records: records.filter(selected), inventory: inventory.filter(selected),
   });
   return { ...packed, liveSlugs: [...live].sort() };
@@ -161,8 +179,14 @@ async function publicSnapshot(tx, { inventory, revision, studios }, mode, after 
   }
   const expected = new Map(inventory.map(({id,slug}) => [id,slug]));
   if (expected.size !== inventory.length) throw Error('Duplicate inventory identity');
-  const fields = GAME_DETAIL_COLUMNS.map(column => '"' + column + '"').join(',');
+  // Bind the exact same projected bytes on both sides of a build. A first
+  // sample, loss of a sample, or any ownership change still invalidates it.
+  const columns = mode === 'read' ? GAME_DETAIL_COLUMNS : GAME_BUILD_COLUMNS;
+  const fields = columns.map(column => column === 'has_player_sample'
+    ? '(steam_app_id IS NOT NULL AND steam_app_id > 0 AND current_players IS NOT NULL AND players_updated_at IS NOT NULL) AS has_player_sample'
+    : '"' + column + '"').join(',');
   const proof = createHash('sha256').update(revision).update(JSON.stringify([...expected]));
+  if (mode !== 'read') proof.update('static-observation-v1');
   if (pilot) {
     proof.update('bounded-pilot-v1');
     if (studios) proof.update(JSON.stringify(studios));

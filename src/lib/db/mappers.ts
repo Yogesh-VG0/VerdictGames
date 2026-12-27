@@ -120,6 +120,13 @@ function displayScore(score: number, reviewCount: number): number {
   );
 }
 
+// A build marker cannot reinstate an observation hidden by the public mapper.
+export function steamActivityIdentity(input: GameRow) {
+  const alias = reviewedSpelling(input);
+  const sharedLegacy = Boolean(alias) || isLegacySharedSteamListing(input.slug, input.steam_app_id);
+  return { alias, sharedLegacy };
+}
+
 /** Map a games row to the frontend Game interface. */
 export function mapGameRow(row: GameRow): Game {
   return mapGameRowAt(row, Date.now());
@@ -137,8 +144,7 @@ export function mapGameRowAt(input: GameRow, observedNow: number): Game {
     pros: strings(input.pros), cons: strings(input.cons), release_status: reviewed.release_status ?? (typeof input.release_status === "string" ? input.release_status : null) };
   // A historical comparison link never proves a current sale or an edition match.
   const legacyQuote = Boolean(row.price_deal_url?.includes('cheapshark.com/'));
-  const alias = reviewedSpelling(input);
-  const sharedLegacy = Boolean(alias) || isLegacySharedSteamListing(input.slug, input.steam_app_id);
+  const { alias, sharedLegacy } = steamActivityIdentity(input);
   const unverifiedSteamBlend = Boolean(alias) || hasLegacyWrongSteamBlend(input);
   const flagProvisional = (row as GameRow & { is_provisional?: boolean }).is_provisional ?? false;
   const releaseStatus = row.release_status?.toLowerCase().replace(/_/g,'-') || undefined;

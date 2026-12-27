@@ -1,13 +1,13 @@
 import { createHash } from 'node:crypto';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { GAME_DETAIL_COLUMNS, matchesPurchaserOwner } from '../../src/lib/services/document-contract.ts';
+import { GAME_BUILD_COLUMNS, matchesPurchaserOwner } from '../../src/lib/services/document-contract.ts';
 import { visibilityExclusions } from '../../src/lib/catalogue-admission.ts';
 import { packPublicGameDocuments } from './public-document-pack.mjs';
 
 const sample = {
-  ...Object.fromEntries(GAME_DETAIL_COLUMNS.map(key => [key,null])),
-  id:'base',slug:'base',title:'Sample',is_adult:false,
+  ...Object.fromEntries(GAME_BUILD_COLUMNS.map(key => [key,null])),
+  id:'base',slug:'base',title:'Sample',has_player_sample:false, is_adult:false,
 };
 const live = { ...sample, id:'7ccd3c11-2d98-482d-a313-09827119f2fc',
   slug:'age-of-empires-iii-definitive-edition', steam_app_id:933110 };
@@ -94,6 +94,8 @@ test('pilot binds only reviewed UUIDs and cannot certify a complete catalogue',a
   const tx={unsafe:async(sql,args)=>{
     calls++;
     if (!args) return [context];
+    assert.match(sql,/current_players IS NOT NULL AND players_updated_at IS NOT NULL\) AS has_player_sample/);
+    assert.doesNotMatch(sql,/"(?:current_players|players_updated_at|peak_players_24h|momentum)"/);
     assert.match(sql,/WHERE id IN [(][$]1::uuid[)] ORDER BY id LIMIT 12/);
     assert.deepEqual(args,[item.id]);
     if (sql.includes('string_agg')) return [{n:1,last:item.id,digest:createHash('sha256').update(signature).digest('hex')}];
@@ -151,4 +153,22 @@ test('two-studio pilot rejects alias drift, truncation and a games-only proof', 
   await assert.rejects(checkPublicPilot(tx,options,stamp),/Missing/);
   candidates=Array(13).fill(inventory[0]);
   await assert.rejects(checkPublicPilot(tx,options,stamp),/limit/);
+});
+
+test('raw reads produce the same build input across player updates but preserve ownership and first or lost observations',()=>{
+  const {has_player_sample, ...row} = sample;
+  assert.equal(has_player_sample,false);
+  const first={...row,steam_app_id:12,current_players:0,players_updated_at:'2026-12-26T10:00:00Z',
+    peak_players_24h:1,momentum:0};
+  const next={...first,current_players:99,players_updated_at:'2026-12-27T10:00:00Z',momentum:0.4,peak_players_24h:210};
+  const stable=pack([first]);
+  assert.deepEqual(pack([next]),stable);
+  assert.deepEqual(JSON.parse(stable.data.toString()),{...row,steam_app_id:12,has_player_sample:true});
+  for(const change of [{players_updated_at:null},{current_players:null},{steam_app_id:13},{price_current:20},
+    {review_count:30},{developer:'Other'},{title:'Different'}]){
+    assert.notEqual(pack([{...first,...change}]).fingerprint,stable.fingerprint);
+  }
+  for(const change of [{private_note:'reject'},{momentum:undefined},{has_player_sample:true}]){
+    assert.throws(()=>pack([{...first,...change}]),/Projection mismatch/);
+  }
 });

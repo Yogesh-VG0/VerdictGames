@@ -11,7 +11,7 @@ import { withdrawnCatalogueFallback } from "@/lib/catalogue-withdrawal-fallback"
 import { boundedHomepageRead, createBudgetedPublicRead, currentHomepageSignal, homepageSignal } from "@/lib/services/homepage-budget";
 import { RELATED_TARGET_BUDGET_MS, RelatedDependencyError, relatedDatabaseError } from "@/lib/services/related-errors";
 import { createRelatedReadCoalescer } from "@/lib/services/related-read";
-import { mapGameRow } from "@/lib/db/mappers";
+import { mapGameRow, steamActivityIdentity } from "@/lib/db/mappers";
 import { getReviewedReleaseTiming, readReleaseTimings } from '@/lib/services/release-timing';
 import { getReviewedStoreLaunch } from '@/lib/utils/reviewed-release-timing';
 import { relatedDeveloperFor } from '@/lib/utils/related-gameplay';
@@ -77,6 +77,7 @@ export type GameDetailLookupResult =
       redirectSlug: string | null;
       publishedFields?: boolean;
       refreshableFields?: boolean;
+      deferredActivity?: boolean;
       /** Only set for a complete export. Null means this generation has no matching hub. */
       publishedDeveloperSlug?: string | null;
       edgeActivity?: NonNullable<Awaited<ReturnType<typeof readLatestPlayerActivity>>>;
@@ -496,7 +497,7 @@ async function loadGameDetailUncached(args: {
 
   const documentRead = !args.includePublishedFields && !args.publication;
   const built = documentRead ? await gameBuildRecord(lookupSlug) : undefined;
-  const lookup: CatalogueLookup = built ? { record: built }
+  const lookup: CatalogueLookup = built ? { record: built.record }
     : await getCachedGameRecord({ slug: lookupSlug }, documentRead);
 
   let { record } = lookup;
@@ -534,6 +535,8 @@ async function loadGameDetailUncached(args: {
   return {
     status: "ok",
     ...projection,
+    ...(built && { deferredActivity: built.hasPlayerSample &&
+      game.steamAppId === record.steam_app_id && !steamActivityIdentity(record).sharedLegacy }),
     requestedSlug,
     canonicalSlug: game.slug,
     shouldRedirect: game.slug !== requestedSlug,

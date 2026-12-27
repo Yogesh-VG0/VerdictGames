@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { PHASE_PRODUCTION_BUILD } from 'next/constants';
-import { GAME_DETAIL_COLUMNS } from './document-contract';
+import { GAME_BUILD_COLUMNS } from './document-contract';
 
 const fixtures = vi.hoisted(() => ({
   open: vi.fn(), manifest: vi.fn(() => Buffer.from('offline')),
@@ -36,15 +36,19 @@ it('rejects an invalid fingerprint before reading files', async () => {
 });
 
 it('shares a checked manifest and rejects identity, safety and field drift without fallback', async () => {
-  const sample = { ...Object.fromEntries(GAME_DETAIL_COLUMNS.map(k => [k, null])),
-    slug:'one', id:'1', title:'One', is_adult:false };
+  const sample = { ...Object.fromEntries(GAME_BUILD_COLUMNS.map(k => [k, null])),
+    slug:'one', id:'1', title:'One', has_player_sample:false, is_adult:false };
   const read = vi.fn().mockResolvedValueOnce(sample);
   fixtures.open.mockResolvedValueOnce({ slugs:['one'], read });
   const mod = await load(PHASE_PRODUCTION_BUILD, 'a'.repeat(64));
   expect(await mod.gameBuildParams()).toEqual([{ slug:'one' }]);
-  expect(await mod.gameBuildRecord('one')).toEqual(sample);
+  const { has_player_sample, ...fields } = sample;
+  const record = { ...fields, current_players:null, players_updated_at:null, peak_players_24h:null, momentum:null };
+  expect(await mod.gameBuildRecord('one')).toEqual({record,hasPlayerSample:has_player_sample});
+  read.mockResolvedValueOnce({...sample,steam_app_id:12,has_player_sample:true});
+  expect(await mod.gameBuildRecord('one')).toEqual({record:{...record,steam_app_id:12},hasPlayerSample:true});
   for (const drift of [{is_adult:true},{is_adult:null},{slug:'other'},{title:''},
-    {steam_app_id:933110},{private_note:'exclude'}]) {
+    {steam_app_id:933110},{private_note:'exclude'},{current_players:42},{has_player_sample:1},{has_player_sample:true}]) {
     read.mockResolvedValueOnce({...sample,...drift});
     await expect(mod.gameBuildRecord('one')).rejects.toThrow('Unqualified');
   }

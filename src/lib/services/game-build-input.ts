@@ -3,7 +3,7 @@ import { PHASE_PRODUCTION_BUILD } from 'next/constants';
 import { openDocuments } from '../../../scripts/lib/document-pack.mjs';
 import { visibilityExclusions } from '../catalogue-admission';
 import { withdrawnCatalogueFallback } from '../catalogue-withdrawal-fallback';
-import { GAME_DETAIL_COLUMNS, needsLivePurchaserPath } from './document-contract';
+import { GAME_BUILD_COLUMNS, needsLivePurchaserPath } from './document-contract';
 import { isPublicContentAllowed } from '../utils/public-safety.mjs';
 import { GAME_DETAIL_SLUG_REDIRECTS } from '../utils/game-slug-redirects.mjs';
 import type { GameRow } from '../supabase/types';
@@ -30,16 +30,20 @@ export async function gameBuildParams() {
   return source ? source.slugs.map((slug: string) => ({slug})) : [];
 }
 
-export async function gameBuildRecord(slug: string): Promise<GameRow | undefined> {
+export async function gameBuildRecord(slug: string): Promise<{ record: GameRow; hasPlayerSample: boolean } | undefined> {
   const source = input();
   if (!source) return undefined;
   const row = await (await source).read(slug);
   if (row.slug !== slug || !row.title?.trim() || row.is_adult !== false ||
       Object.hasOwn(GAME_DETAIL_SLUG_REDIRECTS, slug) || withdrawnCatalogueFallback('/game/' + slug) ||
       needsLivePurchaserPath(row) || !isPublicContentAllowed(row) ||
-      Object.keys(row).length !== GAME_DETAIL_COLUMNS.length ||
-      !GAME_DETAIL_COLUMNS.every(column => Object.hasOwn(row, column))) {
+      typeof row.has_player_sample !== 'boolean' ||
+      (row.has_player_sample && !(Number.isSafeInteger(row.steam_app_id) && row.steam_app_id > 0)) ||
+      Object.keys(row).length !== GAME_BUILD_COLUMNS.length ||
+      !GAME_BUILD_COLUMNS.every(column => Object.hasOwn(row, column))) {
     throw Error('Unqualified game build record');
   }
-  return row;
+  const { has_player_sample: hasPlayerSample, ...fields } = row;
+  return { hasPlayerSample, record: { ...fields, current_players: null, players_updated_at: null,
+    peak_players_24h: null, momentum: null } };
 }
