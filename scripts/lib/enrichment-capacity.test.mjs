@@ -243,6 +243,31 @@ test('owned deep rotation keeps exact oldest-due order without ranking windows o
   `);
   const selected=(await pg.query(scoped.text,scoped.values)).rows;
   assert.deepEqual(selected.map(r=>r.title),['14','10','12']);
+  const {acquireRotationLease}=await import('./vercel-rotation-source.mjs');
+  const attempt=async row=>{
+    const q=build(acquireRotationLease(sql,row,'2026-12-27T10:00:00Z',options.lockCutoff));
+    return (await pg.query(q.text,q.values)).rows;
+  };
+  await pg.exec("ALTER TABLE maintenance_item_due_state ADD COLUMN failures integer NOT NULL DEFAULT 0");
+  for (const change of [
+    "UPDATE games SET last_enriched_at=now() WHERE title='10'",
+    "DELETE FROM game_sources WHERE source_name='igdb' AND source_game_id='10'",
+    "UPDATE games SET rawg_id=10 WHERE title='3'",
+    "UPDATE games SET is_adult=true WHERE title='10'",
+    "UPDATE games SET rawg_id=999 WHERE title='10'",
+    "UPDATE games SET steam_app_id=999 WHERE title='10'",
+    "UPDATE games SET igdb_id=999 WHERE title='10'",
+    "INSERT INTO catalogue_mutation.scoped_withdrawal SELECT id FROM games WHERE title='10'",
+    "INSERT INTO maintenance_item_due_state SELECT id,'re-enrich',now()+interval '1 hour',1 FROM games WHERE title='10'",
+    "UPDATE games SET is_refreshing=true,refresh_started_at=now() WHERE title='10'",
+  ]) {
+    await pg.exec('BEGIN; '+change);
+    assert.deepEqual(await attempt(selected[1]),[],change);
+    await pg.exec('ROLLBACK');
+  }
+  await pg.exec('BEGIN');
+  for(const row of selected) assert.deepEqual(await attempt(row),[{id:row.id}]);
+  await pg.exec('ROLLBACK');
   assert.deepEqual(selected.filter(r=>r.steam_overdue).map(r=>r.title),['12']);
   await pg.exec("UPDATE games SET players_updated_at=now()-interval '25 hours' WHERE title='12'");
   assert.ok(!(await pg.query(scoped.text,scoped.values)).rows.some(r=>r.steam_overdue));
@@ -253,7 +278,6 @@ test('owned deep rotation keeps exact oldest-due order without ranking windows o
   const full = build(deepRotationCandidates(sql,{...options,admitted:{fullOnly:true},excluded:[id(1)]}));
   const titles=async query=>(await pg.query(query.text,query.values)).rows.map(row=>row.title);
   await pg.exec(`
-    ALTER TABLE maintenance_item_due_state ADD COLUMN failures integer NOT NULL DEFAULT 0;
     UPDATE games SET last_enriched_at='2018-01-01' WHERE title IN ('11','13');
     INSERT INTO maintenance_item_due_state SELECT id,'re-enrich',now()-interval '1 hour',0
       FROM games WHERE title='13';

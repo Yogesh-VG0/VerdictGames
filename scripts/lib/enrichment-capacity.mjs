@@ -346,7 +346,7 @@ export function deepRotationCandidates(sql, { excluded, priority, slots, lockCut
   const mapping = scoped ? sql`` : sql`LEFT JOIN public.game_sources m
       ON m.game_id=g.id AND m.source_name='igdb' AND m.source_game_id=g.igdb_id::text`;
   const order = scoped ? sql`
-    SELECT id,title,igdb_id,last_enriched_at,unmapped,steam_overdue FROM due
+    SELECT id,title,igdb_id,rawg_id,steam_app_id,last_enriched_at,last_enriched_at::text AS queued_enriched_at,unmapped,steam_overdue FROM due
     WHERE due_at<=now() ORDER BY due_at,id LIMIT ${slots}` : sql`
     , ranked AS (
       SELECT *, row_number() OVER (PARTITION BY needs_rawg ORDER BY due_at,id) AS n,
@@ -357,7 +357,7 @@ export function deepRotationCandidates(sql, { excluded, priority, slots, lockCut
     ORDER BY (needs_rawg AND n<=${Math.floor(slots/2)}) DESC, due_at,id LIMIT ${slots}) picked ORDER BY due_at,id`;
   return sql`
     WITH due AS (
-      SELECT g.id,g.title,g.igdb_id,g.last_enriched_at, (g.rawg_id IS NULL OR g.rawg_id<=0) AS unmapped,
+      SELECT g.id,g.title,g.igdb_id,g.rawg_id,g.steam_app_id,g.last_enriched_at, (g.rawg_id IS NULL OR g.rawg_id<=0) AS unmapped,
         ${rotationDueAt(sql, admitted, scoped)} AS due_at,
         ${scoped ? sql`(g.steam_app_id>0 AND g.score_source='steam'
           AND g.steam_total_count=g.review_count AND g.review_count>0

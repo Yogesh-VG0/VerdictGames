@@ -67,6 +67,22 @@ export async function bindRotationLease(tx,id,lease,env=process.env) {
     set_config('verdict.rotation_lease',${lease},true), set_config('verdict.exclusions',${exclusions},true)`;
 }
 
+// The queue may wait behind other provider requests. Compare the exact
+// observation (including PostgreSQL microseconds) in the lease UPDATE so a
+// concurrent refresh wins even when this UPDATE waits for its row lock.
+export function acquireRotationLease(tx, game, now, lockCutoff) {
+  return tx`UPDATE public.games g SET is_refreshing=true, refresh_started_at=${now}
+    WHERE g.id=${game.id} AND g.is_adult IS FALSE
+      AND g.igdb_id=${game.igdb_id} AND g.rawg_id=${game.rawg_id}
+      AND g.steam_app_id IS NOT DISTINCT FROM ${game.steam_app_id}
+      AND g.last_enriched_at IS NOT DISTINCT FROM ${game.queued_enriched_at}::timestamptz
+      AND (g.is_refreshing IS NOT TRUE OR g.refresh_started_at < ${lockCutoff} OR g.refresh_started_at IS NULL)
+      AND NOT EXISTS (SELECT FROM public.maintenance_item_due_state s
+        WHERE s.game_id=g.id AND s.job='re-enrich' AND s.failures>0 AND s.next_attempt_at>now())
+      ${ownedRotationCandidate(tx,true)}
+    RETURNING g.id`;
+}
+
 // The Vercel writer cannot insert mappings. Reject missing claims before
 // spending provider quota or taking a lease. A game owning all three claims
 // still fails ingest if a sibling advertises one of its IDs. Keep the later

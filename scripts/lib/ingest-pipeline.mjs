@@ -31,7 +31,7 @@ import { isReviewedSoftware } from '../../src/lib/utils/public-safety.mjs';
 import { refreshIgdbCatalogue } from './igdb-fallback.mjs';
 import { catalogueCredits, catalogueDrawbacks } from '../../src/lib/external/catalogue-credits.mjs';
 import {steamRefreshPriority} from './steam-refresh-priority.mjs';
-import {bindRotationLease, ownedRotationCandidate} from './vercel-rotation-source.mjs';
+import {acquireRotationLease, bindRotationLease, ownedRotationCandidate} from './vercel-rotation-source.mjs';
 import { runCatalogueWrite } from './guarded-catalogue-write.mjs';
 import { hltbPlaytimeFields, selectHltbPlaytime } from "../../src/lib/external/hltb-playtime.mjs";
 import { ingestionVerdict, getVerdictLabel, normalizedScore, validSteamReviewCounts } from '../../src/lib/utils/scoring.ts';
@@ -954,7 +954,8 @@ export async function reEnrichBatch(sql, { limit = 10, excluded = [] } = {}) {
       FROM cohorts
     )
     SELECT picked.*, summary.catalogue FROM summary LEFT JOIN (
-      SELECT g.id, g.title, g.igdb_id, g.last_enriched_at, g.unmapped FROM candidates g WHERE urgent AND g.id <> ALL(${excluded}::uuid[])
+      SELECT g.id, g.title, g.igdb_id, g.rawg_id, g.steam_app_id, g.last_enriched_at, g.last_enriched_at::text AS queued_enriched_at,
+        g.unmapped FROM candidates g WHERE urgent AND g.id <> ALL(${excluded}::uuid[])
       AND (NOT ${!!excluded.length} OR (g.is_adult IS FALSE AND NOT g.unmapped AND g.igdb_id>0))
       ${ownerCheck}
       AND CASE WHEN g.failures > 0 THEN g.next_attempt_at
@@ -1044,9 +1045,9 @@ export async function reEnrichBatch(sql, { limit = 10, excluded = [] } = {}) {
       const [lk] = process.env.VERDICT_VERCEL_HOME_CHUNK || process.env.CATALOGUE_VERCEL_ROTATION
         ? await sql.begin(async tx => {
           await bindRotationLease(tx,game.id,now);
-          return acquire(tx);
+          return acquireRotationLease(tx,game,now,lockCutoff);
         }) : await acquire(sql);
-      if (!lk) { coverage.locked++; log.push(`SKIP ${game.title} — locked`); continue; }
+      if (!lk) { coverage.locked++; log.push(`SKIP ${game.title} — locked or no longer eligible`); continue; }
     } catch (error) {
       if (isInfrastructureDbError(error)) throw error;
       fail++;
