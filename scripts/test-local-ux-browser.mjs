@@ -147,6 +147,9 @@ try {
     // This visual suite does not test upstream provider APIs. Keep them out of
     // the run rather than consuming provider quota or mistaking outages for UI.
     await stubProviderWidgets(page);
+    const steamRequests = [];
+    const isSteamPanel = request => new URL(request.url()).pathname === '/api/games/ux-fixture-hades/steam-reviews';
+    page.on('request', request => { if (isSteamPanel(request)) steamRequests.push(request); });
     for (const [name, route] of [['home', '/'], ['game', '/game/ux-fixture-hades'], ['search', '/search?q=Hades'], ['explore', '/explore'], ['calendar', '/calendar?month=2026-11'], ['reviews', '/reviews'], ['lists', '/lists'], ['compare', '/compare?g1=ux-fixture-hades'], ['library', '/library']]) {
       const start = Date.now();
       await page.goto(base + route, { waitUntil: 'domcontentloaded', timeout: 45000 });
@@ -245,6 +248,9 @@ try {
           await page.getByRole('button', { name: 'Remove second game' }).click();
           await page.waitForURL(base + '/compare');
         }
+        if (name === 'game' && theme === 'light') {
+          assert.equal(steamRequests.length, 0, 'Steam excerpts stay deferred on the first screen');
+        }
         if (name === 'game' && width === 390) {
           // Phones replace the breadcrumb with the save action and genre links.
           const save = page.getByRole('button', { name: 'Add to Library', exact: true });
@@ -278,6 +284,16 @@ try {
               assert.equal(await carousel.getByRole('tabpanel').getAttribute('aria-labelledby'), await selected.getAttribute('id'));
             }
           }
+        }
+        if (name === 'game' && theme === 'light') {
+          // The trailer test may already have scrolled into the preload margin.
+          if (!steamRequests.length) {
+            await Promise.all([
+              page.waitForRequest(isSteamPanel, { timeout: 10000 }),
+              page.locator('#game-reviews').evaluate(node => node.scrollIntoView({ block: 'end', behavior: 'instant' })),
+            ]);
+          }
+          assert.equal(steamRequests.length, 1, 'Approaching player reviews loads Steam excerpts once');
         }
         if (name === 'library') {
           const trigger = page.getByRole('button', { name: 'Sign In to Get Started' });
