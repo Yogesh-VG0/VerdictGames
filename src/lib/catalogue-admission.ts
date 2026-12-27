@@ -25,12 +25,14 @@ export async function catalogueAdmission(pathname: string, env: NodeJS.ProcessEn
       || !/^[a-f0-9]{64}$/.test(key)) return closed();
   try {
     const nonce = randomUUID();
+    const signal = AbortSignal.timeout(2000);
     const r = await send(endpoint, {
       method: 'POST', cache: 'no-store', credentials: 'omit', redirect: 'error',
       headers: { Authorization: 'Bearer ' + key, 'X-Visibility-Challenge': nonce },
-      signal: AbortSignal.timeout(2000),
+      signal,
     });
-    if (r.status !== 204 || r.headers.get('x-visibility-challenge') !== nonce ||
+    // An in-process service binding can finish even after cancellation.
+    if (signal.aborted || r.status !== 204 || r.headers.get('x-visibility-challenge') !== nonce ||
         r.headers.get('x-visibility-epoch') !== String(epoch) ||
         r.headers.get('x-visibility-exclusions') !== visibilityExclusions ||
         r.headers.get('cache-control') !== 'private, no-store' || r.headers.has('set-cookie')) return closed();

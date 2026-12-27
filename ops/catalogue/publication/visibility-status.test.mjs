@@ -3,7 +3,37 @@ import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
 import { randomUUID, createHash } from 'node:crypto';
-import ledger, { visibilityStatus } from '../edge/visibility-status.mjs';
+import ledger, { boundVisibilityStatus, visibilityStatus } from '../edge/visibility-status.mjs';
+
+test('private transport checks endpoint, challenge and bearer before opening a primary session',async()=>{
+  const endpoint='https://verdictgames-withdrawal-ledger-rehearsal.yogeshvadivel456.workers.dev/internal/visibility';
+  const key='c'.repeat(64);
+  let reads=0;
+  const env={VERDICT_VISIBILITY_ACCESS:key,VISIBILITY:{withSession(mode){
+    assert.equal(mode,'first-primary');
+    reads++;
+    return {prepare:()=>({first:async()=>({epoch:reads,denied:'[]'})})};
+  }}};
+  const headers={Authorization:'Bearer '+key,'X-Visibility-Challenge':randomUUID()};
+  const init={headers,method:'POST',redirect:'manual',signal:new AbortController().signal};
+  for (const patch of [
+    {method:'GET'},{redirect:'follow'},{body:'payload'},{signal:undefined},{signal:AbortSignal.abort()},
+    {headers:{...headers,cookie:'no'}},{headers:{...headers,'X-Visibility-Challenge':'no'}},
+    {headers:{...headers,Authorization:'Bearer '+'d'.repeat(64)}},
+    {headers:Object.assign(Object.create(headers),{a:1,b:1})},
+  ]) assert.equal((await boundVisibilityStatus(endpoint,{...init,...patch},env)).status,404);
+  assert.equal((await boundVisibilityStatus(endpoint+'?other',init,env)).status,404);
+  assert.equal(reads,0);
+  for (const n of [1,2]) {
+    const challenge=randomUUID();
+    const r=await boundVisibilityStatus(endpoint,{...init,headers:{...headers,'X-Visibility-Challenge':challenge}},env);
+    assert.equal(r.status,204);
+    assert.equal(r.headers.get('x-visibility-challenge'),challenge);
+    assert.equal(r.headers.get('x-visibility-epoch'),String(n));
+    assert.equal(r.headers.get('cache-control'),'private, no-store');
+  }
+  assert.equal(reads,2);
+});
 
 test('repeated exclusions never reuse a decision, challenge or epoch', async () => {
   const token = 'a'.repeat(64);

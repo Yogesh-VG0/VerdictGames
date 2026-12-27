@@ -58,6 +58,36 @@ function fixture(window = {}) {
     );
   return { log, check, env, nonce, capturedAt };
 }
+test('timeout closes the gate even if the primary read never settles',async t=>{
+  const {env,check}=fixture();
+  const controller=new AbortController();
+  t.mock.method(AbortSignal,'timeout',()=>controller.signal);
+  env.LEDGER.fetch=()=>{
+    queueMicrotask(()=>controller.abort());
+    return new Promise(()=>{});
+  };
+  let timer;
+  try {
+    const result=await Promise.race([check(),new Promise(resolve=>{
+      timer=setTimeout(()=>resolve({status:'still waiting'}),250);
+    })]);
+    assert.equal(result.status,503);
+  } finally { clearTimeout(timer); }
+});
+
+test('a ledger callback that ignores cancellation cannot approve after timeout',async t=>{
+  const {env,check}=fixture();
+  const controller=new AbortController();
+  t.mock.method(AbortSignal,'timeout',()=>controller.signal);
+  const send=env.LEDGER.fetch;
+  env.LEDGER.fetch=async (...args)=>{
+    const response=await send(...args);
+    controller.abort();
+    return response;
+  };
+  assert.equal((await check()).status,503);
+});
+
 test('each approval uses a different primary challenge and a fixed publication deadline', async () => {
   const { log, check, env, nonce, capturedAt } = fixture();
   for (let i = 0; i < 2; i++) {

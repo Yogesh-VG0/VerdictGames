@@ -17,6 +17,26 @@ test('covers aggregate pages, aliases, RSC, panels, sitemap and nested paths bef
   }
   expect(unstable_doesMiddlewareMatch({config,url:'/_next/static/a.js'})).toBe(false);
 });
+test('a correct proof received after the two second timeout cannot authorize a catalogue read',async()=>{
+  const controller = new AbortController();
+  const timeout = vi.spyOn(AbortSignal,'timeout').mockReturnValue(controller.signal);
+  try {
+    const result = await catalogueAdmission('/',env,async (_url,init)=>{
+      const challenge = new Headers(init?.headers).get('X-Visibility-Challenge')!;
+      controller.abort();
+      return new Response(null,{status:204,headers:{
+        'X-Visibility-Challenge':challenge,'X-Visibility-Epoch':'4',
+        'X-Visibility-Exclusions':expected,'Cache-Control':'private, no-store',
+      }});
+    });
+    expect(timeout).toHaveBeenCalledWith(2000);
+    expect(result?.status).toBe(503);
+    expect(result?.headers.get('cache-control')).toBe('private, no-store');
+  } finally {
+    timeout.mockRestore();
+  }
+});
+
 test('security decisions do not depend on the age of a metadata snapshot',async()=>{
   const send = vi.fn(async (_url: string | URL | Request,init?: RequestInit)=>{
     expect(init?.cache).toBe('no-store');

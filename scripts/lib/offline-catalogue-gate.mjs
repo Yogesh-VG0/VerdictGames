@@ -11,6 +11,22 @@ const closed = () =>
     headers: { 'cache-control': 'private, no-store' },
   });
 
+// A service binding may ignore cancellation while waiting on D1. Stop
+// waiting for approval at the caller's deadline, even if that read continues.
+async function sendChallenge(ledger, endpoint, {signal,method,headers}) {
+  signal.throwIfAborted();
+  let abort;
+  const timeout=new Promise((_,reject)=>{
+    abort=()=>reject(Error('Ledger deadline exceeded'));
+    signal.addEventListener('abort',abort,{once:true});
+  });
+  try {
+    return await Promise.race([timeout,ledger.fetch(endpoint,{method,headers,signal,redirect:'manual'})]);
+  } finally {
+    signal.removeEventListener('abort',abort);
+  }
+}
+
 export function offlinePublicationGate(publication) {
   const { generation, capturedAt, paths } = publication;
   const bounded = 'startsAt' in publication || 'endsAt' in publication;
@@ -68,13 +84,7 @@ export function offlinePublicationGate(publication) {
             VERDICT_VISIBILITY_ENDPOINT: env.VERDICT_VISIBILITY_ENDPOINT,
             VERDICT_VISIBILITY_ACCESS: env.VERDICT_VISIBILITY_ACCESS,
           },
-          (endpoint, options) =>
-            env.LEDGER.fetch(endpoint, {
-              method: options.method,
-              headers: options.headers,
-              signal: options.signal,
-              redirect: 'manual',
-            }),
+          (endpoint, options) => sendChallenge(env.LEDGER,endpoint,options),
         );
         if (denied !== null || Date.now() < startsAt || Date.now() >= deadline) return closed();
         return new Response(null, {
