@@ -1,0 +1,116 @@
+// Offline Next 16.5 pilot only. Compare the receipt with a separately held copy
+// before uploading. This does not establish provider metering or live admission.
+import { createHash } from 'node:crypto';
+import { lstatSync, readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { visibilityExclusions } from '../../src/lib/catalogue-admission.ts';
+
+function requirePilot(condition) {
+  if (!condition) throw Error('Unexpected public pilot artifact');
+}
+const hash = bytes => createHash('sha256').update(bytes).digest('hex');
+const sorted = values => JSON.stringify([...values].sort());
+
+export function inspectPilot(root, { head, inventory, revision, studios = [], stamp, fingerprint, manifest, data, studioFingerprint }) {
+  requirePilot(Buffer.isBuffer(manifest) && Buffer.isBuffer(data) && hash(manifest) === fingerprint);
+  const dataDigest = hash(data);
+  requirePilot(revision === visibilityExclusions && /^[a-f0-9]{40}$/.test(head) &&
+    Number.isSafeInteger(stamp?.started) && stamp.started > 0 &&
+    [stamp.digest, fingerprint, dataDigest, ...(studios.length ? [studioFingerprint] : [])]
+      .every(value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value)));
+  requirePilot(inventory.length === 12 && new Set(inventory.map(row => row.id)).size === 12 &&
+    inventory.every(({id, slug}) => /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(id) &&
+      /^[a-z0-9-]{1,100}$/.test(slug)) &&
+    (!studios.length || sorted(studios) === sorted(['foam-sword','noeye-soft'])));
+  const pack = JSON.parse(manifest);
+  requirePilot(pack.revision === revision && pack.index.length === inventory.length);
+  const ids = new Map();
+  let offset = 0;
+  for (const [i, {id, slug}] of inventory.entries()) {
+    const [key, uuid, start, length, digest] = pack.index[i];
+    requirePilot(slug === key && uuid === id && start === offset &&
+      Number.isSafeInteger(length) && length > 0 && length <= 256 * 1024);
+    const bytes = data.subarray(start, start + length);
+    const row = JSON.parse(bytes);
+    requirePilot(hash(bytes) === digest && row.slug === key && row.id === uuid);
+    ids.set('/game/' + slug, id);
+    offset += length;
+  }
+  requirePilot(offset === data.length && ids.size === 12);
+  const expected = inventory.map(row => '/game/' + row.slug).concat(studios.map(name => '/developers/' + name));
+  const files = {};
+  let bodyBytes = 0, blocks8KiB = 0;
+  const forbidden = new Set([fingerprint, dataDigest, studioFingerprint]);
+  function inspectBytes(bytes) {
+    requirePilot(!bytes.includes('.verdict-build') && !forbidden.has(hash(bytes)));
+  }
+  function read(name, body = false) {
+    const path = join(root, name);
+    const stat = lstatSync(path);
+    requirePilot(stat.isFile() && stat.size > 0 && stat.size <= 4 * 1024 * 1024);
+    const bytes = readFileSync(path);
+    inspectBytes(bytes);
+    files[name] = hash(bytes);
+    if (body) {
+      bodyBytes += bytes.length;
+      blocks8KiB += Math.ceil(bytes.length / 8192);
+    }
+    return bytes;
+  }
+  read('BUILD_ID');
+  const {routes} = JSON.parse(read('prerender-manifest.json'));
+  requirePilot(sorted(Object.keys(routes).filter(path => /^\/(game|developers)\//.test(path))) === sorted(expected));
+  for (const path of expected.sort()) {
+    const collection = path.split('/')[1];
+    const config = routes[path];
+    requirePilot(config.response === 'complete' && config.compute === 'static' &&
+      config.initialRevalidateSeconds === 21600 && config.srcRoute === '/' + collection + '/[slug]' &&
+      config.dataRoute === path + '.rsc');
+    const base = 'server/app' + path;
+    const html = read(base + '.html', true);
+    requirePilot(html.length === config.htmlSize && html.includes('<link rel="canonical" href="https://www.verdict.games' + path + '"'));
+    const flight = read(base + '.rsc', true);
+    if (ids.has(path)) {
+      requirePilot(html.includes(ids.get(path)) && flight.includes(ids.get(path)));
+    }
+    const meta = JSON.parse(read(base + '.meta'));
+    const prefix = '/' + collection;
+    const segments = ['/_tree','/_head','/_index',prefix,prefix + '/$d$slug',prefix + '/$d$slug/__PAGE__'];
+    requirePilot(meta.headers['x-nextjs-prerender'] === '1' && sorted(meta.segmentPaths) === sorted(segments));
+    for (const segment of segments) read(base + '.segments' + segment + '.segment.rsc', true);
+  }
+  let traces = 0;
+  function trace(name) {
+    const path = join(root,name);
+    requirePilot(lstatSync(path).isFile());
+    const bytes = readFileSync(path);
+    const parsed = JSON.parse(bytes);
+    requirePilot(Array.isArray(parsed.files) && !JSON.stringify(parsed).includes('.verdict-build'));
+    files[name] = hash(bytes);
+    traces++;
+  }
+  function walk(dir) {
+    requirePilot(lstatSync(join(root,dir)).isDirectory());
+    for (const entry of readdirSync(join(root,dir), {withFileTypes:true}).sort((a,b) => a.name < b.name ? -1 : 1)) {
+      requirePilot(!entry.isSymbolicLink() && entry.name !== '.verdict-build');
+      const name = dir + '/' + entry.name;
+      if (entry.isDirectory()) walk(name);
+      else if (name.endsWith('.nft.json')) {
+        trace(name);
+      } else if (dir.startsWith('static')) {
+        requirePilot(!/^(?:games|studios)\.(?:json|bin)$/.test(entry.name));
+        inspectBytes(readFileSync(join(root,name)));
+      } else if (/^server\/app\/(game|developers)\/.*\.(html|rsc|meta)$/.test(name)) {
+        requirePilot(Object.hasOwn(files,name));
+      }
+    }
+  }
+  walk('server');
+  walk('static');
+  requirePilot(traces > 0);
+  trace('next-minimal-server.js.nft.json');
+  trace('next-server.js.nft.json');
+  const digest = hash(JSON.stringify([head,revision,inventory.map(r => [r.id,r.slug]),stamp.started,
+    stamp.digest,fingerprint,dataDigest,studioFingerprint,files]));
+  return {head,digest,documents:expected.length,bodyBytes,blocks8KiB,traces};
+}
