@@ -214,3 +214,25 @@ it('waits for the complete directory when the slow-path pattern lookup reaches t
     vi.useRealTimers();
   }
 });
+
+it('shares the optional alias query per slug and freshness mode during a cold burst', async () => {
+  vi.stubEnv('DEVELOPER_DISTINCT_RPC_ENABLED', 'false');
+  vi.stubEnv('DEVELOPER_DIRECTORY_SNAPSHOT_ENABLED', 'false');
+  vi.useFakeTimers();
+  try {
+    fakes.rows.mockImplementation(filter => {
+      if (filter === 'pattern') return [{ d: 'Studio A' }];
+      if (!fakes.hub.mock.calls.length) {
+        return new Promise(resolve => setTimeout(() => resolve([{ d: 'Studio A' }]), 800));
+      }
+      return [safe];
+    });
+    const reads = Promise.all(Array.from({ length: 12 }, (_, i) => loadDeveloperHub('studio-a', i % 2 === 0)));
+    await vi.advanceTimersByTimeAsync(650);
+    expect((await reads).every(hub => hub?.games[0]?.id === safe.id)).toBe(true);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(fakes.rows.mock.calls.filter(([filter]) => filter === 'pattern')).toHaveLength(2);
+  } finally {
+    vi.useRealTimers();
+  }
+});

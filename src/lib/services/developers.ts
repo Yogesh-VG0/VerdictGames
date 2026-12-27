@@ -230,6 +230,7 @@ const hubReader = (revalidate: number, awaitSourceRefresh = false) => compactPub
 const cachedDeveloperHub = hubReader(DEVELOPER_PAGE_REVALIDATE_SECONDS, true);
 const apiDeveloperHub = hubReader(DEVELOPER_API_REVALIDATE_SECONDS);
 
+const coalesceStudioNames = createRelatedReadCoalescer<string[] | undefined>();
 const coalesceDeveloperHub = createRelatedReadCoalescer<DeveloperHub | null>();
 
 export const loadDeveloperHub = cache(async (slug: string, documentRead = false): Promise<DeveloperHub | null> => {
@@ -253,7 +254,10 @@ export const loadDeveloperHub = cache(async (slug: string, documentRead = false)
   } else {
     // Index every spelling once per shared directory refresh, retaining their
     // original order for the canonical name and membership query.
-    names = await resolveStudioNames(slug, loadDeveloperDirectory(documentRead), readStudioNames);
+    // Share the race, including its cancellation controller. Keep document
+    // reads separate so they cannot inherit a stale API response.
+    names = await coalesceStudioNames(JSON.stringify([slug, documentRead]), () =>
+      resolveStudioNames(slug, loadDeveloperDirectory(documentRead), readStudioNames));
   }
   if (slug === valheimDeveloper.slug) names = [...new Set([valheimDeveloper.name, ...names ?? [], valheimDeveloper.oldName])];
   const reviewed = reviewedHubMemberships.find(entry => slugify(entry[4]) === slug);
