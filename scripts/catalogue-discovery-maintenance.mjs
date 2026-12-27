@@ -21,14 +21,15 @@ const sql = connectDb(job);
 const lock = mode === 'upcoming' ? job : 'games-ingest';
 
 async function steamJson(url) {
-  const response = await fetch(url, { signal: AbortSignal.timeout(8000), redirect: 'error' });
+  const headers = new URL(url).origin === 'https://api.steampowered.com' && process.env.STEAM_API_KEY
+    ? { 'x-webapi-key': process.env.STEAM_API_KEY } : undefined;
+  const response = await fetch(url, { headers, signal: AbortSignal.timeout(8000), redirect: 'error' });
   if (!response.ok) throw new Error(`Steam HTTP ${response.status}`);
   return response.json();
 }
 
 async function discoverPopular(cursor) {
   const chartUrl = new URL('https://api.steampowered.com/ISteamChartsService/GetMostPlayedGames/v1/');
-  if (process.env.STEAM_API_KEY) chartUrl.searchParams.set('key', process.env.STEAM_API_KEY);
   const chart = await steamJson(chartUrl);
   if (!Array.isArray(chart?.response?.ranks)) throw new Error('Steam Charts response is incomplete');
   const ids = [...new Set(chart.response.ranks.slice(0, 100).map(row => row.appid)
@@ -91,7 +92,6 @@ async function supplementalDiscovery(slot) {
   if (hour === 8) {
     if (!hasOptionalMaintenanceFetchCapacity('https://api.steampowered.com', 3)) return [];
     const url = new URL('https://api.steampowered.com/ISteamChartsService/GetMostPlayedGames/v1/');
-    if (process.env.STEAM_API_KEY) url.searchParams.set('key', process.env.STEAM_API_KEY);
     const ranks = (await steamJson(url)).response?.ranks?.slice(0, 100) ?? [];
     const ids = ranks.map(row => row.appid).filter(id => Number.isSafeInteger(id) && id > 0 && id <= 2_147_483_647);
     if (!ids.length) return [];

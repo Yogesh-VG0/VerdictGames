@@ -14,6 +14,9 @@ it("keeps genuine zero separate from absent and malformed Steam observations", a
   vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => {
     if (url.includes("/GetSchemaForGame/")) {
       expect(init.redirect).toBe("manual");
+      expect(url).not.toContain("fixture");
+      expect(new URL(url).searchParams.has("key")).toBe(false);
+      expect(new Headers(init.headers).get("x-webapi-key")).toBe("fixture");
       return Response.json({game:{availableGameStats:{achievements}}});
     }
     return Response.json({achievementpercentages:{achievements:[
