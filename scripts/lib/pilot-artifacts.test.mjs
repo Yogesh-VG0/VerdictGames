@@ -5,7 +5,8 @@ import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { packDocuments } from './document-pack.mjs';
 import { visibilityExclusions } from '../../src/lib/catalogue-admission.ts';
-import { checkedPilotAssets, incrementalPilot, inspectPilot } from './pilot-artifacts.mjs';
+import { createHash } from 'node:crypto';
+import { offlineStaticRouting, checkedPilotAssets, incrementalPilot, inspectPilot } from './pilot-artifacts.mjs';
 
 test('pilot receipts bind source, visibility, HTML, Flight, segment bytes and traces', t => {
   const root = mkdtempSync(join(tmpdir(), 'pilot-'));
@@ -113,4 +114,31 @@ test('pilot receipts bind source, visibility, HTML, Flight, segment bytes and tr
   rmSync(join(root,'server/route-cache'),{recursive:true});
   put('server/app/game/unexpected.html','extra');
   assert.throws(inspect);
+});
+
+test('public routing comparison defaults to protection and requires exact reviewed bytes', () => {
+  const name = '/_next/static/chunks/abc-123.js';
+  const bytes = Buffer.from('test');
+  const sha = createHash('sha256').update(bytes).digest('hex');
+  const assets = new Map([[name,bytes],['/catalogue.bin',bytes]]);
+  const review = new Map([[name,sha]]);
+  assert.equal(offlineStaticRouting(assets),true);
+  assert.equal(offlineStaticRouting(new Map(),review),true);
+  assert.deepEqual(offlineStaticRouting(assets,review),['/*','!'+name]);
+  assert.throws(() => offlineStaticRouting(new Map([[name,Buffer.from('drift')]]),review));
+  for (const path of ['/catalogue.bin',name+'?v',name+'*',name+'/../foo.js',
+    name+'.map',name.replace('abc','%2f'),name.replace('chunks','build-id')]) {
+    assert.throws(() => offlineStaticRouting(assets,new Map([[path,sha]])));
+  }
+});
+
+test('local routing stays within 100 patterns with deterministic overflow', () => {
+  const entries = Array.from({length:102},(_,i) =>
+    ['/_next/static/chunks/'+i+'.css',Buffer.alloc(i+1)]);
+  const review = new Map(entries.map(([path,data]) =>
+    [path,createHash('sha256').update(data).digest('hex')]));
+  const rules = offlineStaticRouting(new Map(entries),review);
+  assert.equal(rules.length,100);
+  assert.equal(rules[0],'/*');
+  assert.deepEqual(rules.slice(1),entries.slice(3).reverse().map(([path]) => '!'+path));
 });

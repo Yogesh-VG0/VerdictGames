@@ -186,3 +186,23 @@ function inspect(root, { head, inventory, revision, studios = [], stamp, fingerp
     stamp.digest,fingerprint,dataDigest,studioFingerprint,files]));
   return {head,digest,documents:expected.length,bodyBytes,blocks8KiB,traces};
 }
+
+// Local comparison for a future PUBLIC build only. Never use on a protected
+// preview. Only independently reviewed, identical assets from a build without
+// catalogue inputs qualify. No directory-wide exception and no pack access.
+export function offlineStaticRouting(assets, reviewed = new Map()) {
+  const eligible = [];
+  for (const [name, expected] of reviewed) {
+    requirePilot(typeof name === 'string' && typeof expected === 'string' &&
+      /^[a-f0-9]{64}$/.test(expected) &&
+      /^\/_next\/static\/(?:chunks\/[\w-]+\.(?:js|css)|media\/[\w-]+(?:\.[\w-]+)*\.(?:woff2|ico|png))$/.test(name));
+    const bytes = assets.get(name);
+    if (!bytes) continue;
+    requirePilot(Buffer.isBuffer(bytes) && hash(bytes) === expected);
+    eligible.push({ name, length: bytes.length });
+  }
+  // The first pattern reserves every path for the Worker. With more than
+  // 99 candidates keep overflow on the authenticated path.
+  eligible.sort((a,b) => b.length - a.length || (a.name < b.name ? -1 : 1));
+  return eligible.length ? ['/*', ...eligible.slice(0, 99).map(({name}) => '!' + name)] : true;
+}
