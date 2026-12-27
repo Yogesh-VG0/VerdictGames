@@ -539,6 +539,8 @@ jobs:
            needs.resolve.outputs.job == 'refresh-trending')
         continue-on-error: true
         timeout-minutes: 2
+        env:
+          PUBLIC_REFRESH_JOB: ${{ needs.resolve.outputs.job }}
         run: node scripts/warm-public-pages.mjs
 
   prepare-refreshed-pair:
