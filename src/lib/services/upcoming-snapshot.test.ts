@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-const state = vi.hoisted(() => ({ stored: null as unknown, live: vi.fn() }));
+const state = vi.hoisted(() => ({ reads: 0, stored: null as unknown, live: vi.fn() }));
 vi.mock('@/lib/external/rawg', () => ({ getRawgUpcoming: state.live }));
 vi.mock('next/cache', () => ({ unstable_cache: (read: unknown) => read }));
 vi.mock('@/lib/supabase/server', () => ({ getServerSupabase: () => ({ from: () => {
   const query: Record<string, unknown> = {};
   for (const method of ['select','eq','abortSignal']) query[method] = () => query;
-  query.maybeSingle = async () => ({ data: state.stored, error: null });
+  query.maybeSingle = async () => { state.reads++; return { data: state.stored, error: null }; };
   return query;
 } }) }));
 import { readPublishedOnly, readCalendarUpcomingSnapshot, readUpcomingSnapshot } from './upcoming-snapshot';
@@ -13,9 +13,24 @@ const results = [{ id: 391403, name:'Path of Exile 2', slug:'path-of-exile-2', t
 describe('durable upcoming snapshot', () => {
   beforeEach(() => {
     vi.stubEnv('SUPABASE_SERVICE_ROLE_KEY','synthetic-only'); vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL','http://127.0.0.1');
-    state.stored = null; state.live.mockReset();
+    state.reads = 0; state.stored = null; state.live.mockReset();
   });
   afterEach(() => vi.unstubAllEnvs());
+  it('shares concurrent snapshot misses and retains no settled source copy', async () => {
+    state.stored = { payload: { results, complete: true, count: 1 }, fetched_at: new Date().toISOString() };
+    await Promise.all([readPublishedOnly(), readCalendarUpcomingSnapshot(), readUpcomingSnapshot()]);
+    expect(state.reads).toBe(1);
+    state.stored = null;
+    await expect(readPublishedOnly()).rejects.toThrow();
+    expect(state.reads).toBe(2);
+    expect(state.live).not.toHaveBeenCalled();
+  });
+  it('does not retry the same failed Calendar read before provider recovery', async () => {
+    state.live.mockResolvedValue({ results, count: 1 });
+    expect((await readCalendarUpcomingSnapshot()).results).toEqual(results);
+    expect(state.reads).toBe(1);
+    expect(state.live).toHaveBeenCalledTimes(1);
+  });
   it('keeps Home on complete scheduled snapshots without live fallback', async () => {
     await expect(readPublishedOnly()).rejects.toThrow();
     for (const hours of [-1, 9, 13]) {

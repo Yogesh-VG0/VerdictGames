@@ -2,7 +2,7 @@ import {renderingCachedHome, homepageSignal} from './homepage-budget';
 import { getServerSupabase } from '@/lib/supabase/server';
 import { getRawgUpcoming, type RawgListItem } from '@/lib/external/rawg';
 import { isUpcomingSnapshot } from '@/lib/external/rawg-snapshot.mjs';
-import { unstable_cache } from 'next/cache';
+import { compactPublicCache } from './compact-public-cache';
 import { coalesceCatalogueRead } from '@/lib/db/cached-catalogue';
 
 export const UPCOMING_SNAPSHOT_KEY = 'discovery:rawg:upcoming:v1';
@@ -26,7 +26,7 @@ async function readPublishedUpcomingSnapshot() {
   return stored;
 }
 
-const readCachedPublishedUpcomingSnapshot = unstable_cache(async () => {
+const readCachedPublishedUpcomingSnapshot = compactPublicCache(async () => {
   const stored = await readPublishedUpcomingSnapshot();
   if (!stored?.complete) throw new Error('Published upcoming snapshot unavailable');
   return stored;
@@ -46,10 +46,10 @@ export async function readCalendarUpcomingSnapshot() {
   const stored = await readCachedPublishedUpcomingSnapshot().catch(() => undefined);
   const age = stored ? Date.now() - Date.parse(stored.fetchedAt) : Infinity;
   if (stored && age >= 0 && age <= SNAPSHOT_MAX_AGE_MS) return stored;
-  return readUpcomingSnapshot();
+  return refreshUpcoming(stored);
 }
 
-const readLiveUpcoming = unstable_cache(coalesceCatalogueRead(async () => {
+const readLiveUpcoming = compactPublicCache(coalesceCatalogueRead(async () => {
   const live = await getRawgUpcoming(AbortSignal.timeout(2000));
   if (!isUpcomingSnapshot(live) || live.count !== live.results.length) throw new Error('Invalid upcoming response');
   return { results: live.results, fetchedAt: new Date().toISOString(), complete: true };
@@ -57,6 +57,11 @@ const readLiveUpcoming = unstable_cache(coalesceCatalogueRead(async () => {
 
 export async function readUpcomingSnapshot() {
   const stored = await readCachedPublishedUpcomingSnapshot().catch(() => undefined);
+  return refreshUpcoming(stored);
+}
+
+// Calendar has already attempted the same published read, including on a miss.
+async function refreshUpcoming(stored: Awaited<ReturnType<typeof readCachedPublishedUpcomingSnapshot>> | undefined) {
   const age = stored ? Date.now() - Date.parse(stored.fetchedAt) : Infinity;
   if (stored && age >= 0 && age < REFRESH_AFTER_MS) return stored;
   try {
@@ -69,5 +74,3 @@ export async function readUpcomingSnapshot() {
     throw error;
   }
 }
-
-export const readCachedUpcomingSnapshot = readUpcomingSnapshot;

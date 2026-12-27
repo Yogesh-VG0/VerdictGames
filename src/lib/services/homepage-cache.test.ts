@@ -6,7 +6,7 @@ import { currentHomepageSignal } from './homepage-budget';
 
 const state = vi.hoisted(() => ({ reads: 0, active: 0, peak: 0, aborted: 0, stall: false, dealsReads: 0, heroPools: 0,
   heroSource: undefined as Record<string, unknown>[] | undefined, rows: [] as Record<string, unknown>[] }));
-vi.mock('@/lib/services/upcoming-snapshot', () => ({ readCachedUpcomingSnapshot: async () => ({ results: [] }) }));
+vi.mock('@/lib/services/upcoming-snapshot', () => ({ readPublishedOnly: async () => ({ results: [] }) }));
 vi.mock('@/lib/services/community-ranking', () => ({ readHomepageReleaseRanking: async () => null }));
 vi.mock('@/lib/services/gx-feeds', () => ({ GX_FEEDS_API_CACHE_CONTROL: 's-maxage=300', loadHomepageDeals: async () => {
   state.dealsReads++;
