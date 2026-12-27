@@ -27,9 +27,18 @@ vi.mock('@/lib/supabase/public', () => ({ getPublicSupabase: () => ({ from: () =
 } }) }));
 
 describe('developer directory cache', () => {
+  const require = createRequire(import.meta.url);
+  require('next/dist/server/node-environment');
+
+  it('renders studio pages on demand while retaining the daily data cache', async () => {
+    const page = await import('@/app/developers/[slug]/page');
+    const { DEVELOPER_PAGE_REVALIDATE_SECONDS } = await import('./developers');
+    expect(page.revalidate).toBe(0);
+    expect(page).not.toHaveProperty('generateStaticParams');
+    expect(DEVELOPER_PAGE_REVALIDATE_SECONDS).toBe(24 * 3600);
+  });
+
   it('reuses one directory across concurrent cold hubs and pages without losing aliases', async () => {
-    const require = createRequire(import.meta.url);
-    require('next/dist/server/node-environment');
     const { workAsyncStorage } = require('next/dist/server/app-render/work-async-storage.external');
     const { loadDeveloperHub } = await import('./developers');
     const entries = new Map<string, unknown>();
