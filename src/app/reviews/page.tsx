@@ -80,14 +80,18 @@ export default function ReviewsPage() {
     return () => clearTimeout(timer);
   }, [steamGameQuery]);
 
+  // Detach observers while a tab is hidden or a new title is being typed.
+  // An inactive query alone can retain its previous in-flight request.
+  const suggest = source === "steam" && showSuggestions &&
+    debouncedSteamQuery.length >= 2 && debouncedSteamQuery === steamGameQuery.trim();
   const suggestionsQuery = useQuery({
-    queryKey: ["gameSuggestions", debouncedSteamQuery],
-    queryFn: () => searchGames({ query: debouncedSteamQuery, page: 1 }),
-    enabled: source === "steam" && debouncedSteamQuery.length >= 2 && showSuggestions,
+    queryKey: ["gameSuggestions", suggest ? debouncedSteamQuery : null],
+    queryFn: ({ signal }) => searchGames({ query: debouncedSteamQuery, page: 1 }, signal),
+    enabled: suggest,
     staleTime: 30_000,
   });
 
-  const suggestions = showSuggestions && debouncedSteamQuery === steamGameQuery.trim()
+  const suggestions = suggest
     ? suggestionsQuery.data?.items ?? [] : [];
 
   function selectSteamGame(game: Game) {
@@ -99,12 +103,12 @@ export default function ReviewsPage() {
   }
 
   const { data, isLoading, isError } = useQuery({
-    queryKey: ["globalReviews", sort, platform, user?.id ?? null, page],
-    queryFn: () =>
+    queryKey: source === "community" ? ["globalReviews", sort, platform, user?.id ?? null, page] : ["globalReviews", "inactive"],
+    queryFn: ({ signal }) =>
       getGlobalReviews({
         sort, page,
         platform: platform === "All" ? "All" : platform,
-      }),
+      }, signal),
     enabled: source === "community",
   });
 
@@ -116,15 +120,15 @@ export default function ReviewsPage() {
   });
 
   const steamReviewsQuery = useQuery({
-    queryKey: ["steamReviewsPage", steamGameSlug],
-    queryFn: () => getSteamReviews(steamGameSlug!, 20),
+    queryKey: ["steamReviewsPage", source === "steam" ? steamGameSlug : null],
+    queryFn: ({ signal }) => getSteamReviews(steamGameSlug!, 20, signal),
     enabled: source === "steam" && !!steamGameSlug,
     staleTime: 30 * 60 * 1000,
   });
 
   const editorialQuery = useQuery({
-    queryKey: ["allEditorialReviews", page],
-    queryFn: () => getAllEditorialReviews(page),
+    queryKey: ["allEditorialReviews", source === "editorial" ? page : null],
+    queryFn: ({ signal }) => getAllEditorialReviews(page, signal),
     enabled: source === "editorial",
     staleTime: 60 * 60 * 1000,
   });
