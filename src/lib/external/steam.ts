@@ -391,8 +391,14 @@ export async function getSteamAchievementSchema(
   if (!STEAM_API_KEY) return null;
   try {
     const res = await fetch(
-      `${STEAM_API_BASE}/ISteamUserStats/GetSchemaForGame/v2/?key=${STEAM_API_KEY}&appid=${appId}&l=english`,
-      { redirect: "manual", signal: AbortSignal.timeout(4500), next: { revalidate: 86400 } } // cache 24h — schema rarely changes
+      `${STEAM_API_BASE}/ISteamUserStats/GetSchemaForGame/v2/?appid=${appId}&l=english`,
+      {
+        // Cache dashboards display the request URL.
+        headers: { "x-webapi-key": STEAM_API_KEY },
+        redirect: "manual",
+        signal: AbortSignal.timeout(4500),
+        next: { revalidate: 86400 },
+      }
     );
 
     if (!res.ok) return null;
