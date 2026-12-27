@@ -1,5 +1,9 @@
 import type { HomepageData } from './homepage';
 
+// Player observations normally arrive hourly. Keep the HTML interval below
+// the one-hour delivery health threshold. API freshness is independent.
+export const HOME_DOCUMENT_SECONDS = 40 * 60;
+
 export function verifiedVercelHome(env = process.env) {
   return (env.VERCEL_ENV === 'preview' || env.VERCEL_ENV === 'production') &&
     env.VERDICT_VERIFIED_HOME === '1';

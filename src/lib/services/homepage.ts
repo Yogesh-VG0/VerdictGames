@@ -31,6 +31,7 @@ import { matchReviewedCatalogueRelease, matchReviewedPendingCatalogueRelease } f
  */
 
 import { unstable_cache } from "next/cache";
+import { HOME_DOCUMENT_SECONDS } from "./homepage-isr";
 import { getPublicSupabase } from "@/lib/supabase/public";
 import { readCachedUpcomingSnapshot } from '@/lib/services/upcoming-snapshot';
 import { readHomepageReleaseRanking } from '@/lib/services/community-ranking';
@@ -970,14 +971,14 @@ function evergreenPool(columns: string, evergreenCutoff: string, today: string, 
     .limit(count);
 }
 
-const readEvergreenRevision = unstable_cache(async (cutoff: string, today: string, count: number) =>
+const readEvergreenRevision = homepageCache(async (cutoff: string, today: string, count: number) =>
   withHomepageRailSlot(async () => {
     const { data, error } = await evergreenPool('id,updated_at', cutoff, today, count);
     if (error) throw error;
     return rankedMembership(data).revision;
   }), ['homepage-evergreen-revision-v1'], { revalidate: 15 * 60 });
 
-const readTopRatedMembership = unstable_cache(async (cutoff: string, today: string, count: number) =>
+const readTopRatedMembership = homepageCache(async (cutoff: string, today: string, count: number) =>
   withHomepageRailSlot(async () => {
     const { data, error } = await rankRecentTopRated('id,updated_at', cutoff, today, count);
     if (error) throw error;
@@ -1147,7 +1148,7 @@ function recommendationCandidates(today: string, columns: string, minimumReviews
     .neq("cover_image", "");
 }
 
-const readPrimaryRecommendationIds = unstable_cache(async (today: string) => withHomepageRailSlot(async () => {
+const readPrimaryRecommendationIds = homepageCache(async (today: string) => withHomepageRailSlot(async () => {
   const { data, error } = await recommendationCandidates(today, 'id,updated_at')
     .order("verdict_score", { ascending: false, nullsFirst: false })
     .order("score", { ascending: false })
@@ -1157,7 +1158,7 @@ const readPrimaryRecommendationIds = unstable_cache(async (today: string) => wit
   return rankedMembership(data);
 }), ['homepage-recommendation-primary-membership-v2'], { revalidate: 15 * 60 });
 
-const readDiscoveryRecommendationIds = unstable_cache(async (today: string) => withHomepageRailSlot(async () => {
+const readDiscoveryRecommendationIds = homepageCache(async (today: string) => withHomepageRailSlot(async () => {
   // The score range excludes nulls. Match the existing index's ordering so
   // PostgreSQL can sort ties incrementally and stop at the candidate limit.
   const { data, error } = await recommendationCandidates(today, 'id,updated_at', 250)
@@ -1310,6 +1311,25 @@ async function withHomepageRailSlot<T>(read: () => Promise<T>): Promise<T> {
     }
 }
 
+// Next lowers the route interval to the shortest data read during prerender.
+// Use the same callback, keys and arguments in both contexts. Interactive
+// reads keep their own shorter freshness checks, even during a page refresh.
+function byHomeContext<Args extends unknown[], T>(
+  seconds: number,
+  create: (interval: number) => (...args: Args) => Promise<T>,
+) {
+  const interactive = create(seconds);
+  if (seconds >= HOME_DOCUMENT_SECONDS) return interactive;
+  const documentRead = create(HOME_DOCUMENT_SECONDS);
+  return (...args: Args) => (renderingCachedHome() ? documentRead : interactive)(...args);
+}
+
+function homepageCache<Args extends unknown[], T>(
+  read: (...args: Args) => Promise<T>, keys: string[], options: { revalidate: number },
+) {
+  return byHomeContext<Args, T>(options.revalidate, revalidate => unstable_cache(read, keys, { revalidate }));
+}
+
 function cacheHomepageRail<T, Args extends unknown[]>(
   key: string,
   phase: 'refresh_hero' | 'refresh_trending' | 'refresh_new_releases' | 'refresh_top_rated' | 'refresh_recommendations',
@@ -1330,8 +1350,8 @@ function cacheHomepageRail<T, Args extends unknown[]>(
   // page and route copies differently. Binding gives both the same native
   // callback representation, so the explicit versioned rail key identifies it.
   return key === 'homepage-established-trending-ids-v2'
-    ? unstable_cache(refresh.bind(null), [key], { revalidate })
-    : compactPublicCache(refresh, [key], { revalidate });
+    ? homepageCache(refresh.bind(null), [key], { revalidate })
+    : byHomeContext<Args, T>(revalidate, interval => compactPublicCache(refresh, [key], { revalidate: interval }));
 }
 
 const cachedHero = cacheHomepageRail('homepage-hero-v16', 'refresh_hero', async () => {
@@ -1447,7 +1467,10 @@ const cachedRecommendations = async () => {
   return revision ? cachedRecommendationRows({ ids, revision: today + revision }) : fallbackRecommendations(ids);
 };
 
+// Do not coalesce a document render with an interactive API request. Each
+// must register its own cache intervals and use its own deadlines.
 const readHomepageData = coalesceCatalogueRead(fetchHomepageData);
+const readHomepageDocument = coalesceCatalogueRead(fetchHomepageData);
 
 const MOST_ANTICIPATED_MAX_AGE_MS = 12 * 60 * 60 * 1000;
 const EMPTY_MOST_ANTICIPATED = { data: [] as HomepageAnticipatedGame[], fetchedAt: null };
@@ -1469,7 +1492,7 @@ function isStillAnticipated(game: HomepageAnticipatedGame, today: string): boole
   return timing.value >= today.slice(0, timing.value.length);
 }
 
-const getCachedHomepageMostAnticipated = unstable_cache(
+const getCachedHomepageMostAnticipated = homepageCache(
   coalesceCatalogueRead(async () => {
     const signal = currentHomepageSignal();
     const { loadExplore } = await import('@/lib/services/explore');
@@ -1508,7 +1531,9 @@ export async function loadHomepageDataWithStatus(): Promise<{ data: HomepageData
     return { data: EMPTY_HOMEPAGE_DATA, degraded: true };
   }
 
-  return measureHomepagePhase('homepage_total', () => readCachedCatalogue(readHomepageData, EMPTY_HOMEPAGE_DATA));
+  return measureHomepagePhase('homepage_total', () => readCachedCatalogue(
+    renderingCachedHome() ? readHomepageDocument : readHomepageData, EMPTY_HOMEPAGE_DATA,
+  ));
 }
 
 export async function loadHomepageMostAnticipated(): Promise<HomepageAnticipatedGame[]> {
