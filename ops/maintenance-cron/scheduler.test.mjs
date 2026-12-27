@@ -95,7 +95,10 @@ test("independent catalogue health runs on a native schedule without a maintenan
   assert.ok(schedules.every(cron => !Object.hasOwn(slots, cron)));
   assert.doesNotMatch(health, /workflow_dispatch|resolve\.mjs|claim\.mjs|CATALOGUE_EXTERNAL_CRON_PLAN/);
   assert.match(health, /run: node scripts\/maintenance-health\.mjs/);
-  assert.match(health, /run: node scripts\/check-game-route-health\.mjs/);
+  const successor = readFileSync(new URL("../../.github/workflows/scheduled-maintenance.yml", import.meta.url), "utf8");
+  for (const workflow of [health, successor]) {
+    assert.match(workflow, /^\s*run: xvfb-run -a node scripts\/check-game-route-health\.mjs\s*$/m);
+  }
 });
 
 test("a scoped publication hold leaves existing player ownership intact and blocks catalogue writers", async () => {
