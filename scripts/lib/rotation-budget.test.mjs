@@ -362,3 +362,39 @@ test('PostgreSQL batch retry dates match individual attempts and incomplete batc
   const changed=await pg.query('SELECT 1 FROM maintenance_item_due_state WHERE failures<>2');
   assert.equal(changed.rows.length,0);
 });
+
+test('saturated 50-row reserve uses at most one additional cohort without expanding writes or checkpoints', async () => {
+  const { extendRotationWindow, replacedRotationRows } = await import('./rotation-budget.mjs');
+  const rows = Array.from({length:210}, (_,i)=>({id:i+1,igdb_id:i+1}));
+  const first = rows.slice(0,170);
+  const rejected = new Map(first.slice(1,77).map(r=>[r.id,'nonbase']));
+  rejected.set(1,'absent');
+  const evidence = new Map(first.slice(77).map(r=>[r.id,r]));
+  const before = selectRotationWindow(first,120,evidence,rejected);
+  const extend = (read,allowed=true) => extendRotationWindow(first,rows.slice(170),120,evidence,rejected,read,()=>allowed);
+  assert.equal((await extend(()=>assert.fail(),false)).outcome,'capacity');
+  for (const bad of [null,[{id:2,name:'wrong',game_type:0}], [{id:171,name:'A'},{id:171,name:'A'}]]) {
+    const failed = await extend(()=>bad);
+    assert.equal(failed.outcome,'unavailable');
+    assert.deepEqual(failed.picked,before);
+    assert.equal(evidence.size,93);
+  }
+  let calls=0;
+  const result = await extend(ids=>{
+    calls++;
+    assert.equal(ids.length,25);
+    return ids.slice(0,24).reverse().map(id=>({id,name:'G',game_type:id===173?2:0}));
+  });
+  assert.equal(calls,1);
+  assert.equal(result.substituted,23);
+  assert.equal(result.screened.length,195);
+  assert.equal(new Set(result.picked.map(r=>r.id)).size,120);
+  assert.deepEqual(result.picked.slice(-23),rows.slice(170,194).filter(r=>r.id!==173));
+  assert.ok(result.picked.includes(rows[0]));
+  assert.deepEqual(result.picked.filter(r=>r.id>76&&r.id<=170),before.filter(r=>r.id>76));
+  assert.equal(replacedRotationRows(first,result.picked,rejected).slice(0,50).length,50);
+  assert.equal(rejected.get(195),'absent');
+  assert.equal(rejected.get(173),'nonbase');
+  const unused = await extendRotationWindow(first,rows.slice(170),120,evidence,new Map(),()=>assert.fail(),()=>assert.fail());
+  assert.equal(unused.outcome,'unused');
+});

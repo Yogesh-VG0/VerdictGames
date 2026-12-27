@@ -97,6 +97,43 @@ export function selectRotationWindow(rows, slots, evidence, rejected = new Map()
   return retained.concat(replacements);
 }
 
+// Only the scoped full rotation supplies a tail. Use one optional IGDB
+// cohort when confirmed editions would still occupy ordinary write slots.
+// Keep the initial selection on provider failure or missing capacity.
+export async function extendRotationWindow(pool, tail, slots, evidence, rejected, read, allowed) {
+  const picked = selectRotationWindow(pool, slots, evidence, rejected);
+  const result = { picked, screened: pool, outcome: 'unused' };
+  const blocked = row => rejected.get(Number(row.igdb_id)) === 'nonbase';
+  if (!picked.some(blocked) || !tail.length) return result;
+  if (!allowed()) return { ...result, outcome: 'capacity' };
+  const seen = new Set([...evidence.keys(), ...rejected.keys()]);
+  const candidates = tail.slice(0, 25).filter(row => {
+    const id = Number(row.igdb_id);
+    if (!Number.isSafeInteger(id) || id <= 0 || seen.has(id)) return false;
+    seen.add(id);
+    return true;
+  });
+  if (!candidates.length) return result;
+  const misses = new Map();
+  let extra;
+  try {
+    extra = await collectRotationEvidence(candidates, read, misses);
+  } catch {
+    return { ...result, outcome: 'unavailable' };
+  }
+  for (const [id, game] of extra) evidence.set(id, game);
+  for (const [id, reason] of misses) rejected.set(id, reason);
+  const spare = candidates.filter(row => extra.has(Number(row.igdb_id)));
+  const replacements = [];
+  const retained = picked.filter(row => {
+    if (!blocked(row) || replacements.length === spare.length) return true;
+    replacements.push(spare[replacements.length]);
+    return false;
+  });
+  return { picked: retained.concat(replacements), screened: pool.concat(candidates),
+    outcome: 'screened', substituted: replacements.length };
+}
+
 // Rows whose place went to a verified reserve. Left due, they would head every
 // later window and refill the reserve with the same misses within three slots.
 export function replacedRotationRows(rows, selected, rejected) {
