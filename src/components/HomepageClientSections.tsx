@@ -10,7 +10,7 @@ import {
 } from "@/lib/api";
 import { useAuth } from "@/hooks/useAuth";
 import { cn } from "@/lib/utils";
-import type { GameCardData } from "@/lib/types";
+import type { RailCard } from "@/lib/ui/homepage-props";
 import FadeInSection from "@/components/FadeInSection";
 import GameCard from "@/components/GameCard";
 import HorizontalScroll from "@/components/HorizontalScroll";
@@ -32,8 +32,8 @@ import {
 type DiscoverTab = "new" | "deals" | "free";
 
 interface HomepageClientSectionsProps {
-  initialRecommendations: GameCardData[];
-  initialNewReleases: GameCardData[];
+  initialRecommendations: RailCard[];
+  initialNewReleases: RailCard[];
   shownGameSlugs: string;
 }
 

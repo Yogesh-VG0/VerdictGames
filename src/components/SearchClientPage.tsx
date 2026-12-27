@@ -28,7 +28,8 @@ import { chartFilters, chartFields } from "@/lib/utils/chart-filters.mjs";
 import { CHART_SORTS, chartFor, ACTIVITY_MODES, TOP_RATED_DESCRIPTION, BROWSE_QUERY_EVENT, buildSearchApiPath, buildSearchPagePath, DISCOVERY_MODES, discoveryScopeError,
   hasDiscoveryScope, MINIMUM_REVIEW_COUNTS, normalizeSearchGamesState, parseSearchPageState, SEARCH_GENRE_OPTIONS,
   SITE_SEARCH_EVENT, searchGamesStateToFilters, type ActivityMode, type SearchBrowseTab, type SearchPageState } from "@/lib/search";
-import type { Game, GXDeal, GXFreeGame, GXTopGame, MonetizationType, Platform, SortOption, PaginatedResponse } from "@/lib/types";
+import type { BrowseCard } from "@/lib/ui/homepage-props";
+import type { GXDeal, GXFreeGame, GXTopGame, MonetizationType, Platform, SortOption, PaginatedResponse } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 const chartLabels = { developer: 'Developer', publisher: 'Publisher', fromYear: 'From', toYear: 'Through', minScore: 'Minimum score' };
@@ -158,7 +159,7 @@ interface SearchClientPageProps {
   explore?: boolean;
   yearOptions?: YearOptions | Promise<YearOptions | undefined>;
   initialState: SearchPageState;
-  initialGamesData: PaginatedResponse<Game> | null;
+  initialGamesData: PaginatedResponse<BrowseCard> | null;
   initialDealsData?: GXDeal[] | null;
   initialFreeData?: GXFreeGame[] | null;
   initialTopGamesData?: GXTopGame[] | null;
@@ -297,7 +298,7 @@ function SearchClientPageContent({
   );
   const shouldUseInitialGamesData = browseTab === "games" && searchApiPath === initialSearchApiPath;
 
-  const { data, error, isError, isLoading, isFetching, refetch } = useQuery({
+  const { data, error, isError, isLoading, isFetching, refetch } = useQuery<PaginatedResponse<BrowseCard>>({
     queryKey: ["search", searchApiPath],
     queryFn: ({ signal }) => searchGames(filters, signal),
     enabled: browseTab === "games" && !discoveryError,
