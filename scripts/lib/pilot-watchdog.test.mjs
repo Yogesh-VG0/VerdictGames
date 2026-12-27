@@ -81,6 +81,7 @@ if (process.argv[2] === 'watchdog-child') {
       ['accessDenied', false, 'denial'], ['withdrawalsDenied', undefined, 'denial'],
       ['pending', true, 'unhealthy'], ['generation', 'b'.repeat(64), 'drift'],
       ['bindings', false, 'drift'], ['previews', true, 'drift'],
+      ['enabled', false, 'drift'], ['enabled', undefined, 'drift'],
     ]) {
       const { plan, sample, io, events } = fixture();
       sample[field] = value;

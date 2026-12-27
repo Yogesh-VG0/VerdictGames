@@ -2,6 +2,7 @@
 // of the serving Worker and launcher. No deployment credentials or live adapter.
 import { setTimeout as sleep } from 'node:timers/promises';
 import { pilotInterval } from './pilot-window.mjs';
+import { pilotPressure } from './pilot-telemetry.mjs';
 import { offlinePublicationGate } from './offline-catalogue-gate.mjs';
 
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
@@ -78,16 +79,11 @@ function health(plan, sample, now) {
       sample.at > now || now - sample.at > 30000) return 'stale';
   if (sample.generation !== plan.receipt.generation || sample.pilot !== plan.pilot ||
       sample.ledger !== plan.ledger || sample.previous !== plan.previous ||
-      sample.exclusive !== true || sample.previews !== false ||
+      sample.enabled !== true || sample.exclusive !== true || sample.previews !== false ||
       sample.noOtherIngress !== true || sample.bindings !== true) return 'drift';
   if (sample.accessDenied !== true || sample.withdrawalsDenied !== true) return 'denial';
   if (sample.errors !== 0 || sample.pending !== false) return 'unhealthy';
-  if (![sample.ledgerP99Us, sample.pilotP99Us].every(
-    n => Number.isFinite(n) && n > 0 && n <= 6000)) return 'cpu';
-  if (![sample.requests, sample.rowsRead].every(Number.isSafeInteger) ||
-      sample.requests < 0 || sample.requests >= 70000 ||
-      sample.rowsRead < 0 || sample.rowsRead >= 3500000) return 'budget';
-  return null;
+  return pilotPressure(sample);
 }
 
 export async function watchPilot(input, io, stop) {
