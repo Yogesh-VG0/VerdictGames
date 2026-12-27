@@ -7,6 +7,7 @@ import { unstable_cache } from 'next/cache';
 import { getPublicSupabase } from '@/lib/supabase/public';
 import { correctedScoreIds } from '@/lib/utils/reviewed-igdb-identity.mjs';
 import { chartPostings } from '../../../ops/catalogue/database/discovery-charts.mjs';
+import { catalogueProjection } from './catalogue-projection';
 
 export function checkedExclusions(raw:string) {
   const ids = raw.split(',').sort();
@@ -25,6 +26,7 @@ export const rankColumns = [
   'steam_app_id','steam_total_count','igdb_id','igdb_rating','rawg_id','rawg_rating',
   'rawg_metacritic','critic_score','score_source','community_score','developer','publisher',
 ].join(',');
+const ranked = catalogueProjection(rankColumns);
 
 type Candidate = { steam_app_id?:number|null; id:string; slug:string; verdict_score:number; review_count:number };
 type Rank = { id:string; slug:string; rank:number; platforms:string[] };
@@ -94,7 +96,7 @@ export async function readRankPair<T extends {error: {message:string;code:string
 const ranking = unstable_cache(async (denied:string[],homeOnly=false) => {
   const day = new Date().toISOString().slice(0,10);
   const db = getPublicSupabase();
-  const query = () => db.from('games').select(rankColumns).filter('explore_primary_safe','eq',true).gte('review_count',100)
+  const query = () => db.from('games').select(ranked.select).filter('explore_primary_safe','eq',true).gte('review_count',100)
     .not('id','in','('+denied.join(',')+')');
   // Match the database's DESC NULLS LAST index. The shorter Home window
   // must still prove a complete first page after eligibility filtering.
@@ -109,8 +111,8 @@ const ranking = unstable_cache(async (denied:string[],homeOnly=false) => {
   ]);
   if (prefix.error) throw prefix.error;
   if (extra.error) throw extra.error;
-  const candidates = prefix.data as unknown as Candidate[];
-  const corrections = extra.data as unknown as Candidate[];
+  const candidates = ranked.decode<Candidate>(prefix.data);
+  const corrections = ranked.decode<Candidate>(extra.data);
   if ([...candidates,...corrections].some(row => denied.includes(row.id)))
     throw new Error('Ranking visibility drift');
   return rankCohort(candidates, corrections, day,homeOnly);

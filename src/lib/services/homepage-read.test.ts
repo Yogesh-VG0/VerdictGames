@@ -3,7 +3,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import HeroCarousel from '@/components/HeroCarousel';
 import { createHomepageSlots } from './homepage-slots';
-const state=vi.hoisted(()=>({responses:[] as unknown[],discovery:[] as unknown[], cacheSteps:[] as string[]}));
+const state=vi.hoisted(()=>({ids:[] as string[][],responses:[] as unknown[],discovery:[] as unknown[], cacheSteps:[] as string[]}));
 vi.mock('@/lib/services/upcoming-snapshot',()=>({readCachedUpcomingSnapshot:async()=>({results:state.discovery})}));
 vi.mock('@/lib/services/community-ranking',()=>({readHomepageReleaseRanking:async()=>null}));
 vi.mock('next/cache',()=>({unstable_cache:(read:(...args:unknown[])=>unknown, keys:string[]) =>
@@ -11,12 +11,13 @@ vi.mock('next/cache',()=>({unstable_cache:(read:(...args:unknown[])=>unknown, ke
 vi.mock('@/lib/supabase/public',()=>({getPublicSupabase:()=>({from:()=>{
   const chain:Record<string,unknown>={};
   for(const key of ['select','eq','not','neq','gte','lte','lt','gt','order','limit','in','or','abortSignal'])chain[key]=()=>chain;
+  chain.in=(field:string,ids:string[])=>{if(field==='id') state.ids.push(ids);return chain;};
   chain.then=(resolve:(value:unknown)=>unknown,reject:(error:unknown)=>unknown)=>Promise.resolve(state.responses.shift()).then(resolve,reject);
   return chain;
 }})}));
 import {fetchHomepageTrendingCandidates,fetchHomepageRecommendations,fetchNewReleases,fetchHeroCandidates,fetchHomepageTopRated,readSharedActivityCandidates,rotateHomepageOpening} from './homepage';
 describe('homepage trending read failures',()=>{
- beforeEach(()=>{state.responses=[];state.discovery=[];state.cacheSteps=[]});
+ beforeEach(()=>{state.ids=[];state.responses=[];state.discovery=[];state.cacheSteps=[]});
  it('refills one preferred Top Rated slot from twenty qualified rows without admitting weak or unreleased records',async()=>{
    const released=new Date(Date.now()-46*86400000).toISOString().slice(0,10);
    const base={release_date:released,release_status:'released',description:'A complete standalone action adventure with independent rating evidence and detailed coverage.',
@@ -161,6 +162,19 @@ describe('homepage trending read failures',()=>{
  it('still accepts a genuinely empty successful candidate pool',async()=>{
   state.responses=Array.from({length:4},()=>({data:[],error:null}));
   await expect(fetchHomepageTrendingCandidates()).resolves.toEqual([]);
+ });
+ it('only hydrates missing established cards and restores the rank order', async()=>{
+  const a={id:'activity'}, b={id:'popular'}, c={id:'third'}, d={id:'fourth'};
+  state.responses=[[a],[b],[d,c],[]].map(data=>({data,error:null}));
+  expect(await fetchHomepageTrendingCandidates([b.id,c.id,a.id,d.id])).toEqual([a,b,c,d]);
+  expect(state.ids).toEqual([[c.id,d.id]]);
+ });
+ it('skips a fully covered established read without skipping the editorial check',async()=>{
+  const a={id:'first'}, b={id:'second'}, c={id:'editorial'};
+  state.responses=[[a],[b],[c]].map(data=>({data,error:null}));
+  expect(await fetchHomepageTrendingCandidates([a.id,b.id])).toEqual([a,b,c]);
+  expect(state.ids).toEqual([]);
+  expect(state.responses).toHaveLength(0);
  });
  it('reads the durable review-rank cache before entering the shorter activity cache',async()=>{
   const fresh={id:'activity'};

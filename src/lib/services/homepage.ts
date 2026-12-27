@@ -665,20 +665,26 @@ export async function fetchHomepageTrendingCandidates(establishedIds?: readonly 
   if (popular.error) throw popular.error;
 
   const ids = establishedIds ?? await measureHomepagePhase('database', () => readEstablishedTrendingIds(today));
+  // The selector uses a single pool keyed by game ID. Both live queries
+  // already returned complete cards, including evidence for established games.
+  // Do not transfer or cache those cards again for the review-count cohort.
+  const live = [...(activity.data ?? []), ...(popular.data ?? [])] as unknown as GameRow[];
+  const present = new Set(live.map(row => row.id));
+  const remaining = ids.filter(id => !present.has(id));
   let established: GameRow[] = [];
-  if (ids.length) {
-    const result = await measureHomepagePhase('database', () => base().in('id', ids)
+  if (remaining.length) {
+    const result = await measureHomepagePhase('database', () => base().in('id', remaining)
       .not('steam_app_id', 'is', null).gte('steam_total_count', ESTABLISHED_STEAM_REVIEWS));
     if (result.error) throw result.error;
     const byId = new Map((result.data ?? []).map(row => [(row as unknown as GameRow).id, row as unknown as GameRow]));
-    established = ids.flatMap(id => byId.get(id) ?? []);
+    established = remaining.flatMap(id => byId.get(id) ?? []);
   }
 
   const editorial = await measureHomepagePhase('database', () => base()
     .eq("is_trending_manual", true).order("id").limit(20));
   if (editorial.error) throw editorial.error;
 
-  return [...(activity.data ?? []), ...(popular.data ?? []), ...established, ...(editorial.data ?? [])] as unknown as GameRow[];
+  return [...live, ...established, ...(editorial.data ?? [])] as unknown as GameRow[];
 }
 /* ═══════════════════════════════════════════════════
    New Releases — CONTRACT
