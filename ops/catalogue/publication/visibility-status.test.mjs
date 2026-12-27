@@ -3,7 +3,49 @@ import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
 import { randomUUID, createHash } from 'node:crypto';
-import { visibilityStatus } from '../edge/visibility-status.mjs';
+import ledger, { visibilityStatus } from '../edge/visibility-status.mjs';
+
+test('repeated exclusions never reuse a decision, challenge or epoch', async () => {
+  const token = 'a'.repeat(64);
+  const url = 'https://verdictgames-withdrawal-ledger-rehearsal.yogeshvadivel456.workers.dev/internal/visibility';
+  let reads = 0;
+  async function probe(row, expected, endpoint = url) {
+    const challenge = randomUUID();
+    const before = reads;
+    const response = await ledger.fetch(new Request(endpoint, {
+      method:'POST', headers:{authorization:'Bearer '+token,'X-Visibility-Challenge':challenge},
+    }), {
+      VERDICT_VISIBILITY_ACCESS:token,
+      VISIBILITY:{withSession(mode) {
+        assert.equal(mode,'first-primary');
+        return {prepare:()=>({first:async()=>{
+          reads++;
+          if (row instanceof Error) throw row;
+          return row;
+        }})};
+      }},
+    });
+    assert.equal(reads-before,endpoint===url ? 1 : 0);
+    assert.equal(response.status,expected ? 204 : 404);
+    assert.equal(response.headers.get('cache-control'),'private, no-store');
+    assert.equal(response.headers.get('x-visibility-challenge'),expected ? challenge : null);
+    assert.equal(response.headers.get('x-visibility-epoch'),expected ? String(row.epoch) : null);
+    assert.equal(response.headers.get('x-visibility-exclusions'),
+      expected ? createHash('sha256').update(JSON.stringify(expected)).digest('hex') : null);
+  }
+  const row = {epoch:4,denied:'["z","a"]'};
+  await probe(row,['a','z']);
+  await probe({...row,epoch:5},['a','z']);
+  await probe(row,null,url+'?other');
+  await probe(row,null,'https://other.invalid/internal/visibility');
+  await probe(null,null);
+  await probe(new Error('offline'),null);
+  await probe({...row,epoch:-1},null);
+  for (const denied of [null,'[','[42]',JSON.stringify(Array(65).fill('a'))])
+    await probe({...row,denied},null);
+  await probe({...row,denied:'["z","b"]'},['b','z']);
+  await probe(row,['a','z']);
+});
 
 test('database reservations fence a Vercel read without a signed application lease', async () => {
   const db=new DatabaseSync(':memory:');

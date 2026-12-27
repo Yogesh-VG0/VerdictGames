@@ -8,13 +8,29 @@ const statusQuery = `SELECT epoch,
  AND NOT EXISTS(SELECT 1 FROM visibility_command WHERE source_revision IS NULL)
  AND NOT EXISTS(SELECT 1 FROM source_mutation_barrier WHERE outcome IS NULL)`;
 
+// Memoize only the deterministic conversion of one validated D1 value.
+// Each decision still requires the current primary row, including both barriers.
+let previous;
+function exclusions(raw) {
+  if (typeof raw !== 'string') return null;
+  if (previous?.raw === raw) return previous.digest;
+  const denied = JSON.parse(raw);
+  if (!Array.isArray(denied) || denied.length>64 || !denied.every(id=>typeof id==='string')) return null;
+  const digest = createHash('sha256').update(JSON.stringify(denied.sort())).digest('hex');
+  if (raw.length <= 4096) previous = {raw,digest};
+  return digest;
+}
+
 export async function visibilityStatus(request,env) {
+  return check(request,env,new URL(request.url));
+}
+
+async function check(request,env,url) {
   const headers = new Headers({'Cache-Control':'private, no-store'});
   const reject = () => new Response(null,{status:404,headers});
   const token = env.VERDICT_VISIBILITY_ACCESS;
   const challenge = request.headers.get('X-Visibility-Challenge');
   const auth = request.headers.get('authorization') ?? '';
-  const url = new URL(request.url);
   if (request.method!=='POST' || url.pathname!=='/internal/visibility' || url.search || request.headers.has('transfer-encoding') ||
       (request.headers.has('content-length') && request.headers.get('content-length')!=='0') ||
       !/^[a-f0-9]{64}$/.test(token ?? '') || !/^Bearer [a-f0-9]{64}$/.test(auth) ||
@@ -27,21 +43,23 @@ export async function visibilityStatus(request,env) {
         !(await request.body.getReader().read()).done)) return reject();
     const row = await env.VISIBILITY.withSession('first-primary').prepare(statusQuery).first();
     if (!row || !Number.isSafeInteger(row.epoch) || row.epoch<0) return reject();
-    const denied = JSON.parse(row.denied);
-    if (!Array.isArray(denied) || denied.length>64 || !denied.every(id=>typeof id==='string')) return reject();
+    const digest = exclusions(row.denied);
+    if (!digest) return reject();
     headers.set('X-Visibility-Challenge',challenge);
     headers.set('X-Visibility-Epoch',String(row.epoch));
-    headers.set('X-Visibility-Exclusions',createHash('sha256').update(JSON.stringify(denied.sort())).digest('hex'));
+    headers.set('X-Visibility-Exclusions',digest);
     return new Response(null,{status:204,headers});
   } catch { return reject(); }
 }
 
 // Dedicated entry point with only the visibility database and a read credential.
-export default {
+const ledger = {
   fetch(request,env) {
-    if (new URL(request.url).origin !== 'https://verdictgames-withdrawal-ledger-rehearsal.yogeshvadivel456.workers.dev') {
+    const url = new URL(request.url);
+    if (url.origin !== 'https://verdictgames-withdrawal-ledger-rehearsal.yogeshvadivel456.workers.dev') {
       return new Response(null,{status:404,headers:{'Cache-Control':'private, no-store'}});
     }
-    return visibilityStatus(request,env);
+    return check(request,env,url);
   },
 };
+export default ledger;
