@@ -51,11 +51,14 @@ async function readReviews(request: NextRequest, params: Promise<{ slug: string 
     const supabase = includeUserVotes ? await getAuthSupabase() : getPublicSupabase();
 
     const games = supabase.from("games");
-    const signal = homepageSignal(AbortSignal.timeout(2200));
+    // An empty public page needs only this read. Keep the shared 5.5s deadline
+    // across lookup, pagination and votes, even when the lookup is slow.
+    const signal = homepageSignal(AbortSignal.timeout(includeUserVotes ? 2200 : 3500));
     const gameLookup = includeUserVotes
       ? games.select("id").eq("slug", slug).abortSignal(signal).maybeSingle()
           .then(({data, error}) => ({data: data && {id: data.id, activity: null}, error}))
-      : games.select("id,slug,steam_app_id,current_players,players_updated_at,editorial_reviews(id)")
+      : games.select("id,slug,steam_app_id,current_players,players_updated_at,editorial_reviews(id),reviews(id)")
+          .limit(1, { referencedTable: "reviews" })
           .eq("editorial_reviews.is_published", true)
           .limit(1, { referencedTable: "editorial_reviews" })
           .eq("slug", slug).abortSignal(signal).maybeSingle()
@@ -65,7 +68,10 @@ async function readReviews(request: NextRequest, params: Promise<{ slug: string 
       includeUserVotes ? getCurrentUser({ strict: true }, supabase) : null,
     ]);
 
-    if (gameError) throw gameError;
+    if (gameError) {
+      signal.throwIfAborted();
+      throw gameError;
+    }
 
     if (!gameData) {
       return jsonNotFound("Game");
@@ -98,7 +104,15 @@ async function readReviews(request: NextRequest, params: Promise<{ slug: string 
     query = query.range(start, start + PAGE_SIZE - 1);
 
     stage = "review-page";
-    const { data, error, count } = await query.abortSignal(homepageSignal(AbortSignal.timeout(3500)));
+    // Only the anonymous client can use this left embed. A missing or
+    // malformed embed is not evidence of absence. Preserve exact counts for
+    // populated games even when the requested page is beyond the last one.
+    const activity = gameData.activity;
+    const empty = !includeUserVotes && activity?.slug === slug &&
+      Array.isArray(activity.reviews) && activity.reviews.length === 0;
+    const { data, error, count } = empty
+      ? { data: [], error: null, count: 0 }
+      : await query.abortSignal(homepageSignal(AbortSignal.timeout(3500)));
 
     if (error) throw error;
 
