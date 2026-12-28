@@ -228,7 +228,9 @@ async function fetchCandidateSelection(args: CandidateSelection): Promise<GameRo
   if (args.releasedBy) query = query.lte("release_date", args.releasedBy);
 
   const overall = currentHomepageSignal();
-  const transport = AbortSignal.timeout(2200);
+  // A cold tag containment read can outlast the short exact-match budget.
+  // The caller still bounds the entire queue. Do not retry or drop a tag.
+  const transport = AbortSignal.timeout(args.source === "tag" ? 3500 : 2200);
   const { data, error } = await Promise.resolve(query.limit(args.limit + 1).abortSignal(homepageSignal(transport)))
     .catch(error => { throw relatedDatabaseError(error, transport, overall); }) as unknown as { data: GameRow[] | null; error: unknown };
   if (error) throw relatedDatabaseError(error, transport, overall);
@@ -296,6 +298,11 @@ async function fetchCandidateRows(game: RelatedGameTarget, today: string): Promi
   const groups: Array<{ source: RelatedCandidateSource; rows: GameRow[] }> = [];
   const firstGenre = queries.find(q => q.source === "genre");
   const fallback = queries.find(q => q.source === "fallback");
+  // Start the first tag as soon as a slot opens after the initial pair.
+  // Keep the original indices for deterministic source precedence.
+  const order = queries.map((_, i) => i);
+  const tag = queries.findIndex(q => q.source === "tag");
+  if (tag > 2) order.splice(2, 0, ...order.splice(tag, 1));
   let cursor = 0;
   let stopped = false;
 
@@ -303,7 +310,7 @@ async function fetchCandidateRows(game: RelatedGameTarget, today: string): Promi
   // slowest member of its pair. Merge in selection order, never arrival order.
   async function worker() {
     while (!stopped && cursor < queries.length) {
-      const index = cursor++;
+      const index = order[cursor++];
       const selection = queries[index];
       if (selection === fallback) continue;
       const read = (query: CandidateSelection) =>
