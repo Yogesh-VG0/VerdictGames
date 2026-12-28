@@ -2,7 +2,7 @@
 
 import { rawgRatingEvidence } from "@/lib/utils/preview-evidence";
 import { steamPanelApp, matchingSteamPanel } from "@/lib/services/steam-panel";
-import { detailPlayerObservation, reconcileDetailObservations, type PlayerObservation as PanelObservation } from "@/lib/services/game-detail-observations";
+import { detailPlayerObservation, reconcileDetailObservations } from "@/lib/services/game-detail-observations";
 
 import { useState, useCallback, useRef, useEffect, useLayoutEffect, useSyncExternalStore } from "react";
 import Link from "next/link";
@@ -12,6 +12,7 @@ import { motion } from "framer-motion";
 import {
   refreshGameDetail,
   getGameReviews,
+  type GameReviewsPage,
   getRelatedGames,
   getGameNews,
   getGameAchievements,
@@ -26,7 +27,7 @@ import {
 import dynamic from "next/dynamic";
 import SteamObservationTime from "@/components/SteamObservationTime";
 import type { SteamNewsArticle, SteamAchievementItem } from "@/lib/api";
-import type { Game, PaginatedResponse, Review } from "@/lib/types";
+import type { Game } from "@/lib/types";
 import { formatDate, scoreColor, cn, scoreGlowClass, formatTimeAgo } from "@/lib/utils";
 import { displaySteamReviewEvidence, verdictConfidencePercent } from '@/lib/utils/scoring';
 import { formatReviewedSteamModes } from '@/lib/utils/reviewed-discovery-modes.mjs';
@@ -67,7 +68,7 @@ interface GameDetailClientPageProps {
   initialGame: Game;
   refreshInitialGame?: boolean;
   publishedDeveloperSlug?: string | null;
-  initialReviewsData?: PaginatedResponse<Review> & { observation?: PanelObservation };
+  initialReviewsData?: GameReviewsPage;
   deferredActivity?: boolean;
   initialRelated?: Game[];
   initialNewsData?: SteamNewsData;
@@ -352,15 +353,25 @@ export default function GameDetailClientPage({
     retry: false,
   });
 
+  // Only a successful anonymous lookup can suppress the nearby panel.
+  // Failed lookups and older responses keep the independent editorial read.
+  const editorialAbsent = !publicReviews.isError && publicReviews.data?.noPublishedEditorial === true;
+  const [independentEditorialSlug, setIndependentEditorialSlug] = useState<string | null>(null);
+  const waitingForHint = loadEditorial && publicReviews.isLoading && independentEditorialSlug !== slug;
+  useEffect(() => {
+    if (!waitingForHint) return;
+    const timer = window.setTimeout(() => setIndependentEditorialSlug(slug), 450);
+    return () => window.clearTimeout(timer);
+  }, [waitingForHint, slug]);
   const editorialQuery = useQuery({
     queryKey: ["editorialReviews", slug],
     queryFn: ({ signal }) => getEditorialReviews(slug, signal),
-    enabled: !!game && loadEditorial,
+    enabled: !!game && loadEditorial && !waitingForHint && !editorialAbsent,
     initialData: initialEditorialReviews,
     staleTime: 60 * 60 * 1000,
     retry: false,
   });
-  const editorialReviews = editorialQuery.data;
+  const editorialReviews = editorialAbsent ? [] : editorialQuery.data;
 
   const ACHIEVEMENTS_PER_PAGE = 10;
 

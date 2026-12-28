@@ -360,7 +360,13 @@ export interface Database {
           updated_at?: string;
           published_at?: string | null;
         };
-        Relationships: [];
+        Relationships: [{
+          foreignKeyName: "editorial_reviews_game_id_fkey";
+          columns: ["game_id"];
+          isOneToOne: false;
+          referencedRelation: "games";
+          referencedColumns: ["id"];
+        }];
       };
       game_sources: {
         Row: {
