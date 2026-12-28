@@ -80,7 +80,9 @@ export function createCatalogueWorker(
 
   const pilot = {
     async fetch(req, env) {
-      const path = new URL(req.url).pathname;
+      const url = new URL(req.url);
+      const path = url.pathname;
+      const picker = url.search === '?picker';
       if (
         !/^\/(game|developers)\/[a-z0-9_-]{1,150}$/.test(path) ||
         !Object.hasOwn(table, path) ||
@@ -98,10 +100,10 @@ export function createCatalogueWorker(
       } else {
         const route = decodeCatalogueRoute(table[path], parts);
         const segment = req.headers.get('next-router-segment-prefetch');
-        const i = segment === null ? (flight ? 1 : 0) : route.parts.indexOf(segment);
+        const i = picker ? 8 : segment === null ? (flight ? 1 : 0) : route.parts.indexOf(segment);
         if (
           (segment !== null && (!flight || i < 2)) ||
-          i >= 8 ||
+          (picker ? flight || segment !== null || route.parts[8] !== 'picker' : i >= 8) ||
           !/^[a-f0-9]{64}$/.test(route.sha) ||
           !Number.isSafeInteger(route.length) ||
           route.length < 1 ||
@@ -175,6 +177,7 @@ export function createCatalogueWorker(
     fetch: catalogueRouter({
       origin: 'https://www.verdict.games',
       routes: table,
+      hasPicker: path => decodeCatalogueRoute(table[path], parts).parts[8] === 'picker',
       generation,
       expires,
       pilot,

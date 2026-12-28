@@ -21,6 +21,7 @@ export function buildCatalogueDelivery({ current, index, assets, security, bundl
     assets,
     capturedAt,
     generation,
+    deployment,
     revision: catalogueRevision,
     withdrawn: withdrawnCatalogueFallback,
   });
