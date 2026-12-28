@@ -1,5 +1,6 @@
 "use client";
 
+import { finishAuthNavigation, openDynamicPage } from '@/lib/catalogue-navigation';
 import Link from "next/link";
 import { useRef, useState, useEffect, useCallback, useSyncExternalStore, type KeyboardEvent as ReactKbEvent } from "react";
 import { useRouter, usePathname } from "next/navigation";
@@ -148,7 +149,8 @@ export default function NavbarTop() {
     setSignOutConfirmOpen(false);
     setSidebarOpen(false);
     setProfileDropdownOpen(false);
-  }, [signOut, signOutState]);
+    finishAuthNavigation(router, 'logout');
+  }, [router, signOut, signOutState]);
 
   // Body scroll lock for sidebar
   useEffect(() => {
@@ -269,7 +271,7 @@ export default function NavbarTop() {
     e.preventDefault();
     const games = normalizeSearchGamesState({ query });
     if (pathname === '/search') window.dispatchEvent(new CustomEvent(SITE_SEARCH_EVENT, { detail: games.query }));
-    else if (games.query) router.push(buildSearchPagePath({ browseTab: 'games', games }));
+    else if (games.query) openDynamicPage(router, buildSearchPagePath({ browseTab: 'games', games }));
     setMobileSearchOpen(false);
   }
 
