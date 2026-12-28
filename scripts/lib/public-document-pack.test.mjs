@@ -620,4 +620,22 @@ test('PostgreSQL renewal preserves byte parity through RLS removal, insertion an
   await read(tx => checkPublicDocuments(tx, updated, next.stamp));
   await db.query('UPDATE games SET visible=false WHERE id=$1', [id(100)]);
   await assert.rejects(read(tx => checkPublicDocuments(tx, updated, next.stamp)));
+  const extra = Array.from({ length: 500 }, (_, i) => ({ id: id(i + 252), slug: 'extra-' + i }));
+  await db.query("INSERT INTO games (id,slug,title,is_adult) SELECT id,slug,'Extra',false " +
+    'FROM jsonb_to_recordset($1::jsonb) AS r(id uuid,slug text)', [JSON.stringify(extra)]);
+  const bound = { ...updated, inventory: [...updated.inventory.filter(x => x.id !== id(100)), ...extra] };
+  const grouped = await read(tx => refreshPublicDocuments(tx, bound));
+  const usage = { limit: 1000000, bytes: 0 };
+  await read(tx => checkPublicDocuments(measured(tx, usage), bound, grouped.stamp));
+  assert.ok(usage.bytes > 0 && usage.bytes < 1000);
+  await db.query("UPDATE games SET developer='true'::jsonb WHERE id=$1", [id(504)]);
+  await assert.rejects(read(tx => checkPublicDocuments(tx, bound, grouped.stamp)), /changed/);
+  await db.query("UPDATE games SET developer=NULL WHERE id=$1", [id(504)]);
+  await db.query("INSERT INTO games(id,slug,title,is_adult) VALUES($1,'last','Last',false)", [id(900)]);
+  await assert.rejects(read(tx => checkPublicDocuments(tx, bound, grouped.stamp)), /changed/);
+  const expanded = { ...bound, inventory: [...bound.inventory, { id: id(900), slug: 'last' }] };
+  const admitted = await read(tx => refreshPublicDocuments(tx, expanded));
+  await read(tx => checkPublicDocuments(tx, expanded, admitted.stamp));
+  await db.query('UPDATE games SET visible=false WHERE id=$1', [id(249)]);
+  await assert.rejects(read(tx => checkPublicDocuments(tx, expanded, admitted.stamp)), /changed/);
 });
