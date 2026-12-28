@@ -120,16 +120,34 @@ const snapshot = unstable_cache((async (denied:string[], {day:utcDay}: ReturnTyp
 });
 }).bind(null), ['discovery-public-v10',visibilityExclusions,evidenceRevision], {revalidate:21600,tags:['discovery-index','public-explore']});
 
-let current: {packed:string; index: ReturnType<typeof buildDiscoveryIndex> & ReturnType<typeof browseFacets> & { studios?: StudioEntry[] }} | undefined;
+// Retain only the existing decoded object. A successful current-window read
+// may skip remote cache I/O for one Search freshness interval. The deadline
+// never slides and saved-only or previous-window reads never seed reuse.
+let current: {
+  reuse?: {key:string; started:number};
+  packed:string;
+  index: ReturnType<typeof buildDiscoveryIndex> & ReturnType<typeof browseFacets> & { studios?: StudioEntry[] };
+} | undefined;
 const shareBuild = sharePending<string>();
 async function readIndex() {
   const denied = checkedExclusions(process.env.VERDICT_DISCOVERY_EXCLUSIONS ?? '');
-  const windows = discoveryWindows(Date.now());
-  const build = shareBuild(JSON.stringify([denied,windows.current.id,evidenceRevision]),
-    () => snapshot(denied,windows.current));
-  const packed = await readCurrentOrSaved(build,
-    () => readSavedOnly(() => snapshot(denied,windows.previous)), finishAfterResponse);
-  return decodeIndex(packed);
+  const started = Date.now();
+  const windows = discoveryWindows(started);
+  const key = JSON.stringify([denied,windows.current.id,evidenceRevision]);
+  if (current?.reuse?.key === key && started >= current.reuse.started &&
+      started - current.reuse.started < 300_000) return current.index;
+  const build = shareBuild(key, () => snapshot(denied,windows.current));
+  const result = await readCurrentOrSaved(
+    build.then(packed => ({packed, fresh:true})),
+    async () => ({packed:await readSavedOnly(() => snapshot(denied,windows.previous)), fresh:false}),
+    finishAfterResponse);
+  const index = decodeIndex(result.packed);
+  if (result.fresh && current && index?.rows?.length && index.years &&
+      Array.isArray(index.browse) && Array.isArray(index.upcoming) &&
+      Array.isArray(index.witnesses) && /^[0-9a-f]{64}$/.test(index.revision)) {
+    current.reuse = {key,started};
+  }
+  return index;
 }
 
 // Never join a full index build or start one after a ranking timeout. The
