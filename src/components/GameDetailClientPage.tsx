@@ -6,6 +6,7 @@ import { detailPlayerObservation, reconcileDetailObservations } from "@/lib/serv
 
 import { useState, useCallback, useRef, useEffect, useLayoutEffect, useSyncExternalStore } from "react";
 import Link from "next/link";
+import Form from "next/form";
 import PCPriceCheck from '@/components/PCPriceCheck';
 import { useQuery } from "@tanstack/react-query";
 import { motion } from "framer-motion";
@@ -720,7 +721,15 @@ export default function GameDetailClientPage({
             <span className="text-foreground font-medium truncate">{game.title}</span>
           </nav>
           <div className="flex items-center gap-2 shrink-0">
-          {!isPreviewGame && <Link rel="nofollow" href={`/compare?g1=${encodeURIComponent(game.slug)}`} prefetch={false} className="inline-flex min-h-11 items-center rounded-xl border border-border bg-surface px-3 text-sm font-medium text-foreground hover:bg-elevated transition-colors">Compare</Link>}
+          {/* A selection is a GET form so crawlers see one Compare page, not a URL per title. */}
+          {!isPreviewGame && (
+            <Form action="/compare" prefetch={false}>
+              <input type="hidden" name="g1" value={game.slug} />
+              <button type="submit" className="inline-flex min-h-11 items-center rounded-xl border border-border bg-surface px-3 text-sm font-medium text-foreground hover:bg-elevated transition-colors">
+                Compare
+              </button>
+            </Form>
+          )}
           <div className="relative" ref={shareRef}>
             <button
               onClick={() => { setCopyFailed(false); setShareOpen(!shareOpen); }}

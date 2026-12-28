@@ -295,6 +295,17 @@ try {
           }
           assert.equal(steamRequests.length, 1, 'Approaching player reviews loads Steam excerpts once');
         }
+        if (name === 'game' && theme === 'dark' && width !== 768) {
+          assert.equal(await page.locator('a[href*="/compare?g1="]').count(), 0);
+          const select = page.getByRole('button', { name: 'Compare', exact: true });
+          const target = await select.boundingBox();
+          assert.ok(target && target.height >= 44 && target.x + target.width <= width);
+          if (width === 390) await select.click();
+          else await select.press('Enter');
+          await page.waitForURL(url => url.pathname === '/compare' && url.search === '?g1=ux-fixture-hades');
+          await page.getByRole('region', { name: 'Selected comparison game' })
+            .getByRole('heading', { name: 'Hades', exact: true }).waitFor();
+        }
         if (name === 'library') {
           const trigger = page.getByRole('button', { name: 'Sign In to Get Started' });
           assert.ok(await trigger.evaluate(contrast, 'color') >= 4.5, 'Primary action text contrast');
