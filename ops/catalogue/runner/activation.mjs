@@ -108,7 +108,7 @@ try {
     assert.equal(exact.annotations['workers/tag'], tag);
     verify(exact);
     verifyUploadedModules(exact, candidate, proof, receipt);
-    let rows;
+    let rows, browser;
     phase = 'activation';
     const result = await rehearse({ active, candidate, proof,
       deploy(id) {
@@ -120,14 +120,19 @@ try {
       if (!rows) {
         await wait(12000);
         probe('read');
-        rows = JSON.parse(readFileSync('private-rows.json'));
+        ({ rows, browser } = JSON.parse(readFileSync('private-rows.json')));
+        assert.equal(browser.generation, proof.generation);
+        assert.equal(browser.files, receipt.client.files);
+        assert.equal(browser.bytes, receipt.client.bytes);
+        assert.match(browser.digest, /^[a-f0-9]{64}$/);
+        assert.deepEqual(browser.history, { current:204, session:409, prior:409, offline:503 });
         assert.equal(rows.length, 2);
       }
       return rows.shift();
     } });
     phase = 'persist';
-    writeFileSync('private-rehearsal.json', JSON.stringify({ ...result, freshness }), { flag: 'wx' });
-    console.log(JSON.stringify({ status: 'private-restored', documents: result.documents, generation: result.generation }));
+    writeFileSync('private-rehearsal.json', JSON.stringify({ ...result, freshness, browser }), { flag: 'wx' });
+    console.log(JSON.stringify({ status: 'private-restored', documents: result.documents, browser, generation: result.generation }));
   }
 } catch {
   console.error('Private rehearsal stopped', phase, status || 'validation');

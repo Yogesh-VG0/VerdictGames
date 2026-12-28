@@ -1,0 +1,55 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { qualifyBrowser } from './qualify-browser.mjs';
+import { withBrowserAssets } from '../../../scripts/lib/catalogue-client-edge.mjs';
+import { readBrowserBatch, readHistoryCheck } from '../../../scripts/lib/catalogue-private-readback.mjs';
+import { catalogueRevision } from '../../../src/lib/catalogue-revision.mjs';
+
+test('hosted readback requires every current and rollback asset plus all transition checks', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'catalogue-qa-'));
+  t.after(() => rmSync(root, { recursive:true, force:true }));
+  mkdirSync(join(root, 'chunks'));
+  const generation = '1'.repeat(64);
+  const files = {};
+  let bytes = 0;
+  for (const name of ['chunks/a.js','chunks/b.css','chunks/c.js','chunks/old.js']) {
+    const data = Buffer.from(name);
+    bytes += data.length;
+    writeFileSync(join(root, name), data);
+    files[name] = [createHash('sha256').update(data).digest('hex'), data.length];
+  }
+  const expected = { generation, client:'fixture', expires:200 };
+  const receipt = { generation, client:{ files:4, bytes } };
+  let failure;
+  const env = { LEDGER:{}, VERDICT_VISIBILITY_ACCESS:'fixture', ACTIVE_GENERATION:generation,
+    FLIGHT_GENERATION:generation, PUBLIC_GENERATION:generation, CLIENT_SHA256:expected.client,
+    ASSETS:{ fetch(url) {
+      const name = 'chunks/' + url.split('/').at(-1);
+      if (name.endsWith('old.js') && failure === 'missing') return new Response(null, {status:404});
+      return new Response(failure === 'corrupt' ? name.toUpperCase() : name);
+    } } };
+  const worker = withBrowserAssets({ fetch() { assert.fail('No origin calls'); } }, files);
+  const remote = {
+    async browser(batch) {
+      const result = await readBrowserBatch(worker, env, {}, expected, files, batch, () => 1);
+      if (failure === 'partial') result.entries.pop();
+      if (failure === 'swapped') result.generation = '0'.repeat(64);
+      if (failure === 'type') result.entries[0][3] = 'text/plain';
+      return result;
+    },
+    async history(mode) {
+      return {mode, generation, revision: mode === 'offline' ? null : catalogueRevision,
+        status: mode === failure ? 200 : mode === 'current' ? 204 : mode === 'offline' ? 503 : 409 };
+    },
+  };
+  assert.equal((await qualifyBrowser(remote, receipt, root)).bytes, bytes);
+  for (failure of ['missing','corrupt','partial','swapped','type','session','offline','prior','current'])
+    await assert.rejects(qualifyBrowser(remote, receipt, root), undefined, failure);
+  for (const batch of [-1,1.5,2,'other']) await assert.rejects(remote.browser(batch));
+  await assert.rejects(readHistoryCheck(worker, env, {}, expected, '/other', () => 1), /Unknown transition/);
+  await assert.rejects(readBrowserBatch(worker, env, {}, expected, files, 0, () => 200), /Unavailable/);
+});

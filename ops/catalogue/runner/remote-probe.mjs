@@ -1,6 +1,7 @@
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { qualifyBrowser } from './qualify-browser.mjs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import assert from 'node:assert/strict';
 import { slot } from './rehearse.mjs';
@@ -27,7 +28,9 @@ try {
       const { generation, path, length, expires } = await platform.env.RECEIPT.inspect(family);
       rows.push({ generation, path, length, expires });
     }
-    writeFileSync('private-rows.json', JSON.stringify(rows), { flag: 'wx' });
+    const receipt = JSON.parse(readFileSync('delivery/receipt.json'));
+    const browser = await qualifyBrowser(platform.env.RECEIPT, receipt);
+    writeFileSync('private-rows.json', JSON.stringify({ rows, browser }), { flag: 'wx' });
   }
 } finally {
   await platform?.dispose();

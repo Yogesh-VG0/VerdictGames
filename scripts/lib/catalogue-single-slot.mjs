@@ -50,11 +50,14 @@ export function singleSlotDelivery(directory, tree, graphs, bundle, isolated = f
         resolveDir: import.meta.dirname,
         contents: "import catalogue from 'sealed:catalogue'; import { withBrowserAssets } from './catalogue-client-edge.mjs';" +
           "import { WorkerEntrypoint } from 'cloudflare:workers';" +
-          "import { readPrivateDocument } from './catalogue-private-readback.mjs';" +
-          'const worker = withBrowserAssets(catalogue,' + JSON.stringify(files) + ');' +
+          "import { readPrivateDocument, readBrowserBatch, readHistoryCheck } from './catalogue-private-readback.mjs';" +
+          'const files=' + JSON.stringify(files) + ', probe=' + JSON.stringify(probe) + ';' +
+          'const worker = withBrowserAssets(catalogue,files);' +
           (isolated ? 'export default {fetch(){return new Response(null,{status:404})}};' : 'export default worker;') +
           'export class CatalogueReceipt extends WorkerEntrypoint { inspect(family) {' +
-          'return readPrivateDocument(worker,this.env,this.ctx,' + JSON.stringify(probe) + ',family); } }',
+          'return readPrivateDocument(worker,this.env,this.ctx,probe,family); }' +
+          (isolated ? 'browser(batch){return readBrowserBatch(worker,this.env,this.ctx,probe,files,batch)}' +
+            'history(mode){return readHistoryCheck(worker,this.env,this.ctx,probe,mode)}' : '') + '}',
       },
       platform: 'neutral', format: 'esm', bundle: true, minify: true, write: false,
       external: ['cloudflare:workers', 'node:crypto', 'sealed:catalogue'],
