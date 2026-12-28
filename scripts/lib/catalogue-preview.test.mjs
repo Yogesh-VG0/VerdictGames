@@ -1,3 +1,4 @@
+import { stripTypeScriptTypes } from 'node:module';
 import { execFileSync } from 'node:child_process';
 import { stageCataloguePreview, stageNextTrial } from './catalogue-preview.mjs';
 import { test } from 'node:test';
@@ -96,7 +97,10 @@ test('stages just the new release and retains earlier immutable assets for open 
   const staged = stageNextTrial(overlay, next, prev, inputs);
   assert.equal(staged.files, 1);
   for (const file of ['src/proxy.ts', 'src/trial.mjs', 'next.config.ts']) {
-    execFileSync(process.execPath, ['--check', join(overlay, file)]);
+    const code = readFileSync(join(overlay, file), 'utf8');
+    execFileSync(process.execPath, ['--input-type=module', '--check'], {
+      input: file.endsWith('.ts') ? stripTypeScriptTypes(code) : code,
+    });
   }
   assert.deepEqual(readdirSync(join(overlay, 'public')), ['vg-catalogue']);
   const trialSource = readFileSync(join(overlay, 'src/trial.mjs'), 'utf8');
