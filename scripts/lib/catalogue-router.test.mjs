@@ -271,3 +271,12 @@ test('expired documents can only request a reload through an independent positiv
     assert.equal(response.body, null);
   }
 });
+
+test('private readback never reaches the origin when the generation expires or compatibility fails', async () => {
+  const { get, dynamic } = setup(reply, Date.now() - 1);
+  const flags = { ...env, PRIVATE_READBACK: true };
+  const history = { 'x-verdict-pilot-generation': generation, 'x-verdict-history':crypto.randomUUID() };
+  for (const req of [request(history, '', '', 'HEAD'), request(), request({cookie:'session=test'})])
+    assert.equal((await get(req, flags)).status, 503);
+  assert.equal(dynamic.length, 0);
+});

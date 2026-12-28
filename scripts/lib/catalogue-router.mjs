@@ -77,7 +77,7 @@ export function catalogueRouter({
   generation,
   expires,
   pilot,
-  dynamic,
+  dynamic: originFetch,
   security,
   deployment,
 }) {
@@ -87,7 +87,7 @@ export function catalogueRouter({
     !Number.isSafeInteger(expires) ||
     !/^[a-f0-9]{64}$/.test(generation) ||
     !/^vgcat-[a-f0-9]{32}$/.test(deployment) ||
-    typeof dynamic !== 'function' ||
+    typeof originFetch !== 'function' ||
     typeof pilot?.fetch !== 'function' ||
     !securityKeys.every((key) => security?.[key]) ||
     /localhost|127\.0\.0\.1/.test(security['Content-Security-Policy'])
@@ -95,6 +95,9 @@ export function catalogueRouter({
     throw Error('Invalid catalogue deployment');
   }
   return async function dispatch(req, env, ctx) {
+    // No private RPC may leave the Worker for the public origin, including
+    // a check racing an expired generation or an incompatible client.
+    const dynamic = env.PRIVATE_READBACK ? () => closed() : originFetch;
     const url = new URL(req.url),
       h = req.headers;
     if (url.origin !== site || /^\/[a-f0-9]{64}\.bin$/i.test(url.pathname)) return closed(404);
