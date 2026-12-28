@@ -1,5 +1,3 @@
-import { randomUUID } from 'node:crypto';
-
 // An epoch changes on reservation, before any source write. Changing this
 // binding requires a reviewed build and an empty previous-epoch data cache.
 const epoch = 4;
@@ -26,7 +24,7 @@ export async function catalogueAdmission(pathname: string, env: NodeJS.ProcessEn
   if (endpoint !== 'https://verdictgames-withdrawal-ledger-rehearsal.yogeshvadivel456.workers.dev/internal/visibility'
       || !/^[a-f0-9]{64}$/.test(key)) return closed();
   try {
-    const nonce = randomUUID();
+    const nonce = crypto.randomUUID();
     const r = await send(endpoint, {
       method: 'POST', cache: 'no-store', credentials: 'omit', redirect: 'error',
       headers: { Authorization: 'Bearer ' + key, 'X-Visibility-Challenge': nonce },

@@ -1,19 +1,19 @@
 /**
  * VERDICT.GAMES — Rate Limiting Proxy
  *
- * Per-instance burst limits plus shared atomic limits for writes and search.
+ * Per-instance burst limits plus shared atomic limits for writes.
  * Different limits for public reads, authenticated writes, and sensitive endpoints.
  *
  * Managed WAF protections run before application execution.
  *
- * Next.js 16.x: middleware.ts renamed to proxy.ts (see migration docs).
+ * Next 16 proxy.ts only runs in Node. This trial uses the deprecated
+ * middleware.ts entry point to measure Edge CPU with the same admission policy.
  */
 
 import { NextRequest, NextResponse } from "next/server";
 import { isMutation, isTrustedMutationOrigin, rateLimitBucket } from "@/lib/security/request";
-import { createHmac } from 'node:crypto';
+import { consumeMutationLimit, proxyWithdrawal } from '@/lib/security/proxy-checks';
 import { catalogueAdmission } from '@/lib/catalogue-admission';
-import { withdrawnCatalogueFallback } from '@/lib/catalogue-withdrawal-fallback';
 import { previewEdgeGX } from '@/lib/services/preview-edge-gx';
 
 import { WINDOW_SECONDS, checkRateLimit, getConfigForPath } from '@/lib/security/burst';
@@ -27,9 +27,9 @@ function getClientIdentifier(request: NextRequest): string {
 
 // ── Proxy ──
 
-export async function proxy(request: NextRequest) {
+export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
-  const denial = withdrawnCatalogueFallback(pathname);
+  const denial = await proxyWithdrawal(pathname);
   if (denial) return denial;
 
   if (isMutation(request.method)) {
@@ -58,24 +58,25 @@ export async function proxy(request: NextRequest) {
 
   let { allowed, remaining, resetAt } = checkRateLimit(key, config);
 
-  // Shared atomic limits protect writes and expensive search across instances.
+  // Shared atomic limits protect writes across instances.
   // Cached game pages avoid this DB call entirely; managed WAF runs first.
   // Public reads retain the local burst limit and managed WAF protection.
   // Do not write to Postgres before serving a cacheable search response.
   const sharedLimit = isMutation(method);
-  if (allowed && sharedLimit && process.env.SUPABASE_SERVICE_ROLE_KEY && process.env.NEXT_PUBLIC_SUPABASE_URL) {
-    const bucket = createHmac('sha256', process.env.CRON_SECRET || process.env.SUPABASE_SERVICE_ROLE_KEY).update(key).digest('hex');
+  if (allowed && sharedLimit &&
+      (process.env.VERCEL === '1' || process.env.VERCEL_ENV ||
+       (process.env.SUPABASE_SERVICE_ROLE_KEY && process.env.NEXT_PUBLIC_SUPABASE_URL))) {
     try {
-      // Only trusted mutations use the shared Postgres limit. Keep the
-      // service client out of the initialization path for public documents.
-      const { getServerSupabase } = await import('@/lib/supabase/server');
-      const { data, error } = await getServerSupabase().rpc('consume_api_rate_limit', {
-        p_bucket: bucket, p_limit: config.limit, p_window: WINDOW_SECONDS,
-      }).abortSignal(AbortSignal.timeout(5000));
-      if (error || !data?.[0]) throw new Error('Rate-limit storage unavailable');
-      allowed = data[0].allowed;
-      remaining = data[0].remaining;
-      resetAt = Date.parse(data[0].reset_at);
+      if (!process.env.SUPABASE_SERVICE_ROLE_KEY || !process.env.NEXT_PUBLIC_SUPABASE_URL) {
+        throw new Error('Missing shared rate-limit configuration');
+      }
+      const result = await consumeMutationLimit(
+        process.env.NEXT_PUBLIC_SUPABASE_URL,
+        process.env.SUPABASE_SERVICE_ROLE_KEY,
+        process.env.CRON_SECRET || process.env.SUPABASE_SERVICE_ROLE_KEY,
+        key, config.limit, WINDOW_SECONDS,
+      );
+      ({ allowed, remaining, resetAt } = result);
     } catch (error) {
       console.warn('[Rate limit] Shared storage unavailable', {
         type: error instanceof Error ? error.name : 'RPC_ERROR',

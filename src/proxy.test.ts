@@ -1,4 +1,4 @@
-﻿import { NextRequest } from 'next/server';
+import { NextRequest } from 'next/server';
 import { afterEach, expect, test, vi } from 'vitest';
 
 afterEach(() => {
@@ -7,7 +7,7 @@ afterEach(() => {
 });
 
 test('unchanged request headers need no override and response keeps rate limits', async () => {
-  const { proxy } = await import('./proxy');
+  const { middleware: proxy } = await import('./middleware');
   const req = new NextRequest('https://example.org/api/games/test', {
     headers: { cookie: 'session=fixture', authorization: 'Bearer fixture' },
   });
@@ -23,7 +23,7 @@ test('unchanged request headers need no override and response keeps rate limits'
 });
 
 test('full stores keep live limits, recycle expired windows and move renewed entries to the back', async () => {
-  const { proxy } = await import('./proxy');
+  const { middleware: proxy } = await import('./middleware');
   const now = vi.spyOn(Date, 'now').mockReturnValue(100000);
   const req = new NextRequest('https://example.org/api/auth/me');
   const read = (id: number) => {
@@ -49,7 +49,7 @@ test('full stores keep live limits, recycle expired windows and move renewed ent
 
 test('only the exact robots path skips the catalogue proxy among these routes', async () => {
   const { unstable_doesMiddlewareMatch: matches } = await import('next/experimental/testing/server');
-  const { config } = await import('./proxy');
+  const { config } = await import('./middleware');
   for (const url of ['/robots.txt', '/robots.txt?check=1']) {
     expect(matches({ config, url }), url).toBe(false);
   }
@@ -64,7 +64,7 @@ test('only the exact robots path skips the catalogue proxy among these routes', 
 
 test('catalogue client assets skip middleware while documents and data require admission', async () => {
   const { unstable_doesMiddlewareMatch: matches } = await import('next/experimental/testing/server');
-  const { config } = await import('./proxy');
+  const { config } = await import('./middleware');
   const base = '/vg-catalogue/_next/static/';
   for (const path of ['chunks/abc-1.js?dpl=test', 'chunks/abc_2.css', 'media/ui.abc.woff2',
     'media/a.png', 'media/favicon.1.ico', 'a'.repeat(40) + '/_buildManifest.js']) {
