@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import robots from './robots';
 
-it('defaults to denial and permits only Google indexing and Semrush on public pages', () => {
+it('limits bulk discovery and preserves inspection and direct link previews', () => {
   const { rules, sitemap } = robots();
   expect(rules).toEqual([
     { userAgent: '*', disallow: '/' },
@@ -11,9 +11,22 @@ it('defaults to denial and permits only Google indexing and Semrush on public pa
         'SemrushBot', 'SiteAuditBot', 'SemrushBot-BA', 'SemrushBot-SI',
         'SemrushBot-SWA', 'SemrushBot-OCOB', 'SemrushBot-FT', 'SemrushBot-ESI',
       ],
-      allow: '/', disallow: ['/api/', '/admin/'],
+      allow: '/', disallow: [
+        '/api/', '/admin/', '/auth/', '/settings', '/library',
+        '/search?*q=', '/search?*page=', '/search?*platform=', '/search?*publisher=',
+        '/search?*developer=', '/search?*genre=', '/explore?*page=', '/explore?*pageSize=',
+        '/explore?*platform=', '/calendar?*month=', '/compare?',
+      ],
+    },
+    {
+      userAgent: [
+        'Google-InspectionTool', 'Discordbot', 'WhatsApp', 'TelegramBot', 'redditbot',
+        'Slackbot', 'Slackbot-LinkExpanding', 'LinkedInBot', 'Twitterbot', 'facebookexternalhit', 'Facebot',
+      ],
+      allow: '/', disallow: ['/api/', '/admin/', '/auth/', '/settings', '/library'],
     },
     { userAgent: 'Google-Extended', disallow: '/' },
+    { userAgent: 'Applebot-Extended', disallow: '/' },
   ]);
   expect(sitemap).toEqual([
     'https://www.verdict.games/sitemap.xml',

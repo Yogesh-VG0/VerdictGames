@@ -14,7 +14,6 @@ import { isMutation, isTrustedMutationOrigin, rateLimitBucket } from "@/lib/secu
 import { createHmac } from 'node:crypto';
 import { catalogueAdmission } from '@/lib/catalogue-admission';
 import { withdrawnCatalogueFallback } from '@/lib/catalogue-withdrawal-fallback';
-import { getServerSupabase } from '@/lib/supabase/server';
 import { previewEdgeGX } from '@/lib/services/preview-edge-gx';
 
 import { WINDOW_SECONDS, checkRateLimit, getConfigForPath } from '@/lib/security/burst';
@@ -67,6 +66,9 @@ export async function proxy(request: NextRequest) {
   if (allowed && sharedLimit && process.env.SUPABASE_SERVICE_ROLE_KEY && process.env.NEXT_PUBLIC_SUPABASE_URL) {
     const bucket = createHmac('sha256', process.env.CRON_SECRET || process.env.SUPABASE_SERVICE_ROLE_KEY).update(key).digest('hex');
     try {
+      // Only trusted mutations use the shared Postgres limit. Keep the
+      // service client out of the initialization path for public documents.
+      const { getServerSupabase } = await import('@/lib/supabase/server');
       const { data, error } = await getServerSupabase().rpc('consume_api_rate_limit', {
         p_bucket: bucket, p_limit: config.limit, p_window: WINDOW_SECONDS,
       }).abortSignal(AbortSignal.timeout(5000));
