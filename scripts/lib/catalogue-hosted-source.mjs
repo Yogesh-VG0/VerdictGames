@@ -1,0 +1,102 @@
+import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
+import { gzipSync, gunzipSync } from 'node:zlib';
+import { catalogueRevision } from '../../src/lib/catalogue-revision.mjs';
+
+const digest = bytes => createHash('sha256').update(bytes).digest('hex');
+const aad = Buffer.from('Yogesh-VG0/VerdictGames:main:source:v1:' + catalogueRevision);
+const limit = 12 * 1024 ** 2;
+function key(value) {
+  if (!/^[0-9a-f]{64}$/.test(value || '')) throw Error('Missing checkpoint secret');
+  return Buffer.from(value, 'hex');
+}
+
+// Only an encrypted anonymous source projection may leave a runner. This is
+// never evidence that a generation is active, fresh or cleared for serving.
+export function sealSource(record, secret) {
+  const nonce = randomBytes(12);
+  const cipher = createCipheriv('aes-256-gcm', key(secret), nonce);
+  cipher.setAAD(aad);
+  const body = cipher.update(gzipSync(JSON.stringify(record)));
+  const bytes = Buffer.concat([nonce, body, cipher.final(), cipher.getAuthTag()]);
+  if (bytes.length > limit) throw Error('Source checkpoint too large');
+  return bytes;
+}
+
+export function restoreSource(bytes, secret, now = Date.now()) {
+  if (bytes.length < 29 || bytes.length > limit) throw Error('Invalid checkpoint length');
+  const decipher = createDecipheriv('aes-256-gcm', key(secret), bytes.subarray(0, 12));
+  decipher.setAAD(aad);
+  decipher.setAuthTag(bytes.subarray(-16));
+  const body = Buffer.concat([decipher.update(bytes.subarray(12, -16)), decipher.final()]);
+  const record = JSON.parse(gunzipSync(body, { maxOutputLength: 64 * 1024 ** 2 }));
+  const { baseline, pinnedDigest } = record;
+  if (!Number.isSafeInteger(baseline?.started) || baseline.started > now * 1000 ||
+      now * 1000 - baseline.started > 48 * 3600e6 ||
+      digest(JSON.stringify(baseline)) !== pinnedDigest) throw Error('Untrusted source checkpoint');
+  return record;
+}
+
+// A separate keyset read decides membership. For stable pages transfer a
+// digest only, including the page length and final cursor. Changed pages
+// supply their full ordered identifiers in the same anonymous transaction.
+export async function inventoryFor(tx, baseline) {
+  const known = baseline?.rows.map(({ item: { id, slug } }) => ({ id, slug })) ?? [];
+  const result = [];
+  let cursor = '00000000-0000-0000-0000-000000000000';
+  for (let page = 0; page <= 20; page++) {
+    const prior = known.slice(page * 500, page * 500 + 500);
+    const hash = rows => digest(rows.map(x => x.id + ':' + x.slug).join('\n'));
+    const [r] = await tx.unsafe(`
+      WITH page AS MATERIALIZED (
+        SELECT id, slug FROM public.games WHERE id > $1::uuid ORDER BY id LIMIT 500
+      ), summary AS (
+        SELECT count(*)::int AS n, encode(sha256(convert_to(coalesce(
+          string_agg(id::text || ':' || slug, chr(10) ORDER BY id), ''), 'UTF8')), 'hex') AS fingerprint FROM page
+      )
+      SELECT n, fingerprint, CASE WHEN fingerprint <> $2::text THEN
+        (SELECT json_agg(page ORDER BY id) FROM page) END AS changed FROM summary`, [cursor, hash(prior)]);
+    const rows = r.changed ?? (r.n ? prior : []);
+    if (rows.length !== r.n || r.n > 500 || hash(rows) !== r.fingerprint) throw Error('Invalid inventory page');
+    for (const row of rows) {
+      if (row.id <= cursor || !/^[a-z0-9-]{1,100}$/.test(row.slug)) throw Error('Invalid inventory row');
+      result.push(row);
+      cursor = row.id;
+    }
+    if (r.n < 500 && result.length && result.length <= 10000) return result;
+  }
+  throw Error('Unexpected public inventory size');
+}
+
+export function connectionOptions(value, project, ca) {
+  const url = new URL(value);
+  const pooled = /^aws-[0-9]+-[a-z0-9-]+\.pooler\.supabase\.com$/.test(url.hostname) &&
+    url.username.endsWith('.' + project);
+  const direct = url.hostname === 'db.' + project + '.supabase.co';
+  if (!/^[a-z0-9]{20}$/.test(project) || !(pooled || direct) || !url.password ||
+      !['postgres:', 'postgresql:'].includes(url.protocol) || url.pathname !== '/postgres' ||
+      !['', '5432', '6543'].includes(url.port)) throw Error('Wrong database binding');
+  return {
+    host: url.hostname, port: Number(url.port || 5432), user: decodeURIComponent(url.username),
+    password: decodeURIComponent(url.password), database: 'postgres', max: 1, prepare: false,
+    fetch_types: false, connect_timeout: 8, ssl: { rejectUnauthorized: true, servername: url.hostname,
+      ...(direct ? { ca } : {}) }, onnotice() {},
+  };
+}
+
+export async function anonymousRead(sql, meter, job) {
+  return sql.begin('isolation level repeatable read read only', async tx => {
+    await tx.unsafe("set local statement_timeout='1200ms'");
+    await tx.unsafe("set local lock_timeout='100ms'");
+    await tx.unsafe("set local transaction_timeout='75s'");
+    await tx.unsafe('set local role anon');
+    const [context] = await tx.unsafe("select current_user as role, row_security_active('public.games') as rls, current_setting('transaction_read_only') as ro");
+    if (context.role !== 'anon' || !context.rls || context.ro !== 'on') throw Error('Unsafe reader');
+    return job({ async unsafe(query, args) {
+      if (++meter.queries > 95) throw Error('Statement budget');
+      const rows = await tx.unsafe(query, args);
+      meter.bytes += Buffer.byteLength(JSON.stringify(rows));
+      if (meter.bytes > meter.limit) throw Error('Read budget');
+      return rows;
+    } });
+  });
+}
