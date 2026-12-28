@@ -48,3 +48,21 @@ test('fail closed before publishing conflicting, untrusted or private files', t 
   assert.throws(() => stageCatalogueClient(dest, [current]), /digest/);
   assert.deepEqual(readdirSync(dest), []);
 });
+
+test('private checkpoint retains client assets only and refuses drift or missing files', async t => {
+  const { archiveClient, restoreClient } = await import('./catalogue-client-checkpoint.mjs');
+  const { dest, graph } = workspace(t);
+  const old = graph('old');
+  const prior = archiveClient({ ...old, checked: { client: old.sha256 }, release: { expires: 1 }, paths: ['/game/foo'] });
+  assert.equal(prior.paths, undefined);
+  const target = join(dirname(dest), 'restored');
+  const restored = restoreClient(JSON.parse(JSON.stringify(prior)), target);
+  assert.equal(restored.release.expires, 1);
+  assert.deepEqual(stageCatalogueClient(dest, [graph('new'), { ...restored, sha256: old.sha256 }]), { files: 1, bytes: 2 });
+  assert.throws(() => restoreClient(prior, target));
+  assert.throws(() => restoreClient({ ...prior, files: [] }, target + '-missing'), /Incomplete/);
+  assert.throws(() => restoreClient({ ...prior, files: ['YQ=='] }, target + '-drift'), /drift/);
+  const bad = Buffer.from(JSON.stringify([['../bad.js', hash('ok')]]));
+  assert.throws(() => restoreClient({ ...prior, checked: { client: hash(bad) },
+    manifest: bad.toString('base64') }, target + '-bad'), /Unexpected client path/);
+});

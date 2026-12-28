@@ -5,6 +5,8 @@ import { anonymousRead, connectionOptions, inventoryFor, restoreSource, sealSour
 import { captureRenewal, stageCapturedRenewal } from './lib/catalogue-renewal.mjs';
 import { checkPublicDocuments } from './lib/public-document-pack.mjs';
 
+import { archiveClient, restoreClient } from './lib/catalogue-client-checkpoint.mjs';
+
 const env = process.env;
 const meter = { queries: 0, bytes: 0, limit: 1_000_000 };
 let sql;
@@ -31,6 +33,7 @@ try {
     return captureRenewal(tx, { inventory, renderer, baseline: prior?.baseline, pinnedDigest: prior?.pinnedDigest });
   });
   let staged, single;
+  let client = prior?.client;
   if (env.RENDER === 'true') {
     phase = 'browser-identity';
     const { browserSettings, createRenderer } = await import('../ops/catalogue/runner/render.mjs');
@@ -39,8 +42,11 @@ try {
       new URL('../ops/catalogue/runner/package.json', import.meta.url))('esbuild');
     const browser = browserSettings(sourceProjectRef, env.BROWSER_ANON);
     const render = createRenderer({ directory: env.RUNNER_TEMP + '/catalogue', head: env.GITHUB_SHA, renderer, browser });
+    phase = 'client-restore';
+    const previous = client ? restoreClient(client, 'previous-client') : undefined;
     phase = 'render';
     staged = await stageCapturedRenewal('delivery', plan, {
+      previous,
       render: async inputs => {
         const result = await render(inputs);
         phase = 'pack';
@@ -57,15 +63,18 @@ try {
     phase = 'atomic-assets';
     const { singleSlotDelivery } = await import('./lib/catalogue-single-slot.mjs');
     const { catalogueDeliveryDigest } = await import('./lib/catalogue-schedule.mjs');
-    const current = staged.current;
-    single = singleSlotDelivery('delivery', catalogueDeliveryDigest('delivery'),
-      [{ root: current.root, manifest: current.manifest, sha256: current.checked.client }], buildSync);
+    const { inspectTrial } = await import('./lib/catalogue-preview.mjs');
+    const { graphs } = inspectTrial(staged.current, previous);
+    single = singleSlotDelivery('delivery', catalogueDeliveryDigest('delivery'), graphs, buildSync);
+    // Only an uploaded, independently read-back private version can become
+    // the prior private client. Restore selects successful jobs exclusively.
+    if (env.PRIVATE_STAGE === 'true') client = archiveClient(staged.current);
   } else {
     phase = 'freshness';
     await anonymousRead(sql, meter, tx => checkPublicDocuments(tx, plan.scope, plan.stamp));
   }
   phase = 'persistence';
-  const bytes = sealSource({ baseline: plan.baseline, pinnedDigest: plan.baselineDigest }, env.SOURCE_KEY);
+  const bytes = sealSource({ baseline: plan.baseline, pinnedDigest: plan.baselineDigest, client }, env.SOURCE_KEY);
   const saved = restoreSource(bytes, env.SOURCE_KEY);
   if (saved.pinnedDigest !== plan.baselineDigest) throw Error();
   writeFileSync('source.enc', bytes, { flag: 'wx', mode: 0o600 });
