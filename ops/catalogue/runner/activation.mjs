@@ -2,7 +2,8 @@ import { verifyFreshness } from './freshness.mjs';
 import { authorizeSlot } from './trial-policy.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { recoverBase, recoverCandidate, rollbackTarget } from './service.mjs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { setTimeout as wait } from 'node:timers/promises';
 import { closed, rehearse, restoreInterrupted, slot } from './rehearse.mjs';
 import { verifyUploadedModules } from './verify-upload.mjs';
@@ -53,7 +54,7 @@ try {
     try {
       execFileSync(process.execPath, ['ops/catalogue/runner/remote-probe.mjs', mode], {
         timeout: 65000, killSignal: 'SIGKILL', stdio: 'pipe', env: {
-          PATH: env.PATH, HOME: env.RUNNER_TEMP, CI: 'true', WRANGLER_SEND_METRICS: 'false',
+          SERVICE_RUN: env.SERVICE_RUN ?? 'false', PATH: env.PATH, HOME: env.RUNNER_TEMP, CI: 'true', WRANGLER_SEND_METRICS: 'false',
           CLOUDFLARE_ACCOUNT_ID: accountId, CLOUDFLARE_API_TOKEN: token,
         },
       });
@@ -64,6 +65,10 @@ try {
       throw Error();
     }
   }
+  const retain = env.SERVICE_RUN === 'true';
+  const read = path => JSON.parse(readFileSync(path));
+  const prior = retain ? read('service-prior.json') : null;
+  const base = retain && process.argv[2] !== 'preflight' ? read('service-base.json').id : closed;
   phase = 'isolation';
   const domain = await api(script + '/subdomain');
   assert.equal(domain.enabled, false);
@@ -71,11 +76,24 @@ try {
   assert.deepEqual((await api(script + '/schedules')).schedules, []);
   if (['recover','preflight'].includes(process.argv[2])) {
     phase = 'recovery';
-    if (await restoreInterrupted({ active, deploy, version, verify })) console.log('Restored closed slot');
+    if (retain && process.argv[2] === 'preflight') {
+      const id = await recoverBase({ active, deploy, version, verify, prior, async lookup(run) {
+        const res = await fetch('https://api.github.com/repos/Yogesh-VG0/VerdictGames/actions/runs/' + run,
+          { headers:{authorization:'Bearer ' + env.GH_TOKEN}, redirect:'error', signal:AbortSignal.timeout(8000) });
+        assert.ok(res.ok);
+        return res.json();
+      } });
+      writeFileSync('service-base.json', JSON.stringify({id}), {flag:'wx'});
+    } else if (retain) {
+      if (existsSync('service-candidate.json')) {
+        const { candidate, projection } = read('service-candidate.json');
+        await recoverCandidate({ active, deploy, candidate, base, prior, projection });
+      }
+    } else if (await restoreInterrupted({ active, deploy, version, verify })) console.log('Restored closed slot');
     if (process.argv[2] === 'preflight') {
       phase = 'remote preflight';
       probe('preflight');
-      console.log('Verified private binding on closed version');
+      console.log('Verified private HTTP isolation');
     }
   } else {
     assert.equal(process.argv[2], 'activate');
@@ -86,11 +104,11 @@ try {
     assert.equal(proof.closedVersion, closed);
     const receipt = JSON.parse(readFileSync('delivery/receipt.json'));
     const freshness = verifyFreshness(proof, JSON.parse(readFileSync("freshness.json")));
-    const tag = 'isolated-check-' + proof.run;
+    const tag = (retain ? 'isolated-live-' : 'isolated-check-') + proof.run;
     const latest = await version('latest');
     assert.equal(latest.id, proof.id);
     assert.equal(latest.annotations['workers/tag'], 'catalogue-' + proof.run);
-    assert.equal(await active(), closed);
+    assert.equal(await active(), base);
     const key = env.LEDGER_READ?.trim();
     assert.ok(/^[0-9a-f]{64}$/.test(key));
     const secret = text => ({ type: 'secret_text', text });
@@ -108,9 +126,12 @@ try {
     assert.equal(exact.annotations['workers/tag'], tag);
     verify(exact);
     verifyUploadedModules(exact, candidate, proof, receipt);
-    let rows, browser;
+    if (retain) writeFileSync('service-candidate.json',
+      JSON.stringify({ candidate, projection:freshness.projection }), {flag:'wx'});
+    let rows, browser, binding;
     phase = 'activation';
-    const result = await rehearse({ active, candidate, proof,
+    const result = await rehearse({ active, candidate, proof, base, retain,
+      rollback: () => rollbackTarget(base, prior, freshness.projection),
       deploy(id) {
         // Never expire permission to restore the closed version.
         if (id === candidate) verifyFreshness(proof, freshness);
@@ -120,7 +141,8 @@ try {
       if (!rows) {
         await wait(12000);
         probe('read');
-        ({ rows, browser } = JSON.parse(readFileSync('private-rows.json')));
+        ({ rows, browser, binding } = JSON.parse(readFileSync('private-rows.json')));
+        if (retain) assert.equal(binding, proof.generation);
         assert.equal(browser.generation, proof.generation);
         assert.equal(browser.files, receipt.client.files);
         assert.equal(browser.bytes, receipt.client.bytes);
@@ -131,8 +153,8 @@ try {
       return rows.shift();
     } });
     phase = 'persist';
-    writeFileSync('private-rehearsal.json', JSON.stringify({ ...result, freshness, browser }), { flag: 'wx' });
-    console.log(JSON.stringify({ status: 'private-restored', documents: result.documents, browser, generation: result.generation }));
+    writeFileSync('private-rehearsal.json', JSON.stringify({ ...result, freshness, browser, binding, base }), { flag: 'wx' });
+    console.log(JSON.stringify({ status: retain ? 'private-serving' : 'private-restored', documents: result.documents, browser, generation: result.generation }));
   }
 } catch {
   console.error('Private rehearsal stopped', phase, status || 'validation');

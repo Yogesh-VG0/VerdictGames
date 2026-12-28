@@ -94,3 +94,23 @@ test('long scheduler outage with proven expiry can request recovery but never an
     assert.deepEqual(posts, ['expired','empty'].includes(scenario) ? [{ref:'main',inputs:{watchdog:true}}] : []);
   }
 });
+
+test('an early source-only receipt cannot postpone the independent service deadline', async () => {
+  for (const minutes of [150,155,260]) {
+    const posts = [];
+    const clock = { name:'service-clock-v1-' + (now - minutes * 60000), workflow_run:{id:1},
+      size_in_bytes:200,expired:false };
+    const send = async (url,req) => {
+      if(req.method==='POST'){
+        posts.push(JSON.parse(req.body));
+        return new Response(null,{status:204});
+      }
+      return Response.json(url.includes('artifacts') ? {artifacts:[checkpoint,clock]} : {workflow_runs:[run(55)]});
+    };
+    const result = await watchCatalogue({CATALOGUE_WATCHDOG:'enabled'},{send,now:()=>now,credential:async()=>'test'});
+    assert.equal(result,minutes < 155 ? 'current':'recover');
+    assert.equal(posts.length, minutes < 155 ? 0:1);
+  }
+  assert.equal(recoveryDecision([run(5)],{...checkpoint,serviceStarted:0},now),'cooldown');
+  assert.equal(recoveryDecision([run(240)],{...checkpoint,serviceStarted:now},now),'recover');
+});

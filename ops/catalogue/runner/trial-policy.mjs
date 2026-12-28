@@ -11,6 +11,10 @@ export function authorizeSlot(env) {
   assert.equal(env.GITHUB_REF, 'refs/heads/main');
   assert.equal(env.GITHUB_RUN_ATTEMPT, '1');
   assert.match(env.GITHUB_RUN_ID, /^\d+$/);
+  if (env.SERVICE_RUN === 'true') {
+    assert.equal(env.SERVICE_POLICY, 'isolated-v1');
+    assert.ok(autoSource(env));
+  }
   if (autoSource(env)) {
     assert.equal(env.SOURCE_SCHEDULE, 'enabled');
     assert.equal(env.RUN_PRIVATE, 'true');

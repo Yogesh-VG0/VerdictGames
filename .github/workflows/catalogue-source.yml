@@ -47,6 +47,7 @@ jobs:
       WATCHDOG: ${{ inputs.watchdog }}
       APP_ACTOR: ${{ vars.CATALOGUE_EXTERNAL_CRON_ACTOR_ID }}
       SOURCE_SCHEDULE: ${{ vars.CATALOGUE_SOURCE_SCHEDULE }}
+      SERVICE_POLICY: ${{ vars.CATALOGUE_CONTINUOUS_DELIVERY }}
       REHEARSAL_SERIES: ${{ vars.CATALOGUE_PRIVATE_TRIAL }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -64,7 +65,7 @@ jobs:
           SOURCE_KEY: ${{ secrets.CATALOGUE_SOURCE_CHECKPOINT_KEY }}
         run: node ops/catalogue/runner/restore.mjs
       - run: npm ci --omit=dev --ignore-scripts --no-fund --no-audit
-      - name: Bound unattended private activation checks
+      - name: Select a bounded trial or qualified service renewal
         id: trial
         env:
           SOURCE_KEY: ${{ secrets.CATALOGUE_SOURCE_CHECKPOINT_KEY }}
@@ -79,6 +80,7 @@ jobs:
           RUN_PRIVATE: ${{ steps.trial.outputs.run }}
           PROJECT_CONFIG: ${{ secrets.CATALOGUE_PUBLISHER_CONFIG }}
           WORKER_TOKEN: ${{ secrets.CATALOGUE_PUBLISHER_WORKER_WRITE_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           test "${{ (inputs.private_stage || steps.trial.outputs.run == 'true') }}" = true && test "${{ (inputs.render || steps.trial.outputs.run == 'true') }}" = true || exit 1
           node ops/catalogue/runner/activation.mjs preflight
@@ -147,14 +149,21 @@ jobs:
           WORKER_TOKEN: ${{ secrets.CATALOGUE_PUBLISHER_WORKER_WRITE_TOKEN }}
           LEDGER_READ: ${{ secrets.CATALOGUE_LEDGER_READ }}
         run: node ops/catalogue/runner/activation.mjs activate
-      - name: Check private rollback after cancellation or failed activation
-        if: always() && (inputs.rehearse || steps.trial.outputs.run == 'true') && hashFiles('private-upload.json') != ''
-        timeout-minutes: 2
+      - name: Bind the verified service pointer to the authenticated source checkpoint
+        id: service
+        if: env.SERVICE_POLICY == 'isolated-v1'
         env:
           RUN_PRIVATE: ${{ steps.trial.outputs.run }}
-          PROJECT_CONFIG: ${{ secrets.CATALOGUE_PUBLISHER_CONFIG }}
-          WORKER_TOKEN: ${{ secrets.CATALOGUE_PUBLISHER_WORKER_WRITE_TOKEN }}
-        run: node ops/catalogue/runner/activation.mjs recover
+          SOURCE_KEY: ${{ secrets.CATALOGUE_SOURCE_CHECKPOINT_KEY }}
+        run: node ops/catalogue/runner/commit-service.mjs
+      - name: Expose the service clock independently of source-only refreshes
+        if: steps.service.outputs.captured != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: service-clock-v1-${{ steps.service.outputs.captured }}
+          path: service-clock.json
+          if-no-files-found: error
+          retention-days: 7
       - name: Persist verified private activation and rollback
         if: (inputs.rehearse || steps.trial.outputs.run == 'true')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -178,3 +187,11 @@ jobs:
           if-no-files-found: error
           retention-days: ${{ steps.checkpoint.outputs.retention }}
           compression-level: 0
+      - name: Check private rollback after cancellation or failed activation
+        if: always() && (env.SERVICE_RUN != 'true' || failure() || cancelled()) && (inputs.rehearse || steps.trial.outputs.run == 'true') && hashFiles('private-upload.json') != ''
+        timeout-minutes: 2
+        env:
+          RUN_PRIVATE: ${{ steps.trial.outputs.run }}
+          PROJECT_CONFIG: ${{ secrets.CATALOGUE_PUBLISHER_CONFIG }}
+          WORKER_TOKEN: ${{ secrets.CATALOGUE_PUBLISHER_WORKER_WRITE_TOKEN }}
+        run: node ops/catalogue/runner/activation.mjs recover

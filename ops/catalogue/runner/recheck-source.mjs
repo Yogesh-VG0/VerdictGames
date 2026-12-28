@@ -23,7 +23,7 @@ try {
   verifyFreshness(proof, { ...binding, checked: started, queries, bytes });
   sql = postgres(connectionOptions(env.SOURCE_URL, sourceProjectRef, env.SOURCE_CA));
   await anonymousRead(sql, meter, tx => checkPublicDocuments(tx, { inventory, revision: baseline.revision }, stamp));
-  const observation = verifyFreshness(proof, { ...binding, checked: Date.now(),
+  const observation = verifyFreshness(proof, { ...binding, checked: Date.now(), projection: stamp.digest,
     queries: meter.queries, bytes: meter.bytes });
   writeFileSync('freshness.json', JSON.stringify(observation), { flag: 'wx', mode: 0o600 });
   console.log('Post-upload projection matched. Total statements', meter.queries, 'response bytes', meter.bytes);

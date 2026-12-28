@@ -5,7 +5,7 @@ export const slot = 'verdictgames-catalogue-browser-qa';
 
 // Every call re-reads the live pointer. Never overwrite another release,
 // including after an ambiguous POST timeout or an interrupted readback.
-export async function rehearse({ active, deploy, inspect, candidate, proof, now = Date.now }) {
+export async function rehearse({ active, deploy, inspect, candidate, proof, retain = false, base = closed, rollback = () => closed, now = Date.now }) {
   assert.match(candidate, /^[a-f0-9-]{36}$/);
   assert.ok(candidate !== closed && candidate !== proof.id);
   assert.equal(proof.active, false);
@@ -14,7 +14,10 @@ export async function rehearse({ active, deploy, inspect, candidate, proof, now 
   assert.equal(proof.expires - proof.capturedAt, 21600000);
   assert.match(proof.generation, /^[a-f0-9]{64}$/);
   assert.ok(proof.capturedAt <= now() && proof.expires > now() + 10800000);
-  assert.equal(await active(), closed);
+  if (!retain) assert.equal(base, closed);
+  assert.notEqual(base, candidate);
+  assert.equal(await active(), base);
+  let serving = false;
   const documents = [];
   try {
     await deploy(candidate);
@@ -29,12 +32,19 @@ export async function rehearse({ active, deploy, inspect, candidate, proof, now 
       documents.push({ path: row.path, length: row.length });
     }
     assert.equal(await active(), candidate);
+    serving = retain;
   } finally {
-    const current = await active();
-    if (current === candidate) await deploy(closed);
-    assert.equal(await active(), closed);
+    if (!serving) {
+      const current = await active();
+      const target = rollback();
+      assert.ok(target === closed || target === base);
+      if (current === candidate) {
+        await deploy(target);
+        assert.equal(await active(), target);
+      } else assert.equal(current, base);
+    }
   }
-  return { ...proof, candidate, documents, restored: closed, completedAt: now(), public: false };
+  return { ...proof, candidate, documents, serving, restored: serving ? null : closed, completedAt: now(), public: false };
 }
 
 export async function restoreInterrupted({ active, deploy, version, verify }) {
