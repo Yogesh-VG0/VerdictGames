@@ -147,6 +147,19 @@ try {
     // This visual suite does not test upstream provider APIs. Keep them out of
     // the run rather than consuming provider quota or mistaking outages for UI.
     await stubProviderWidgets(page);
+    if (width === 390 && theme === 'dark') {
+      // The real catalogue marker survives hydration. Cover only the two
+      // packaged documents, leaving the dynamic Compare page untouched.
+      for (const path of ['/game/ux-fixture-hades', '/compare?g1=ux-fixture-hades']) {
+        await page.route(url => url.href === base + path, async route => {
+          if (!route.request().isNavigationRequest()) return route.fallback();
+          const response = await route.fetch();
+          await route.fulfill({ response, headers: {
+            ...response.headers(), 'server-timing': 'verdict-pilot;desc="' + 'a'.repeat(64) + '"',
+          } });
+        }, { times: 1 });
+      }
+    }
     const steamRequests = [];
     const isSteamPanel = request => new URL(request.url()).pathname === '/api/games/ux-fixture-hades/steam-reviews';
     page.on('request', request => { if (isSteamPanel(request)) steamRequests.push(request); });
@@ -305,7 +318,6 @@ try {
             if (new URL(request.url()).pathname === '/compare') transitions.push(request.resourceType());
           };
           if (width === 390) {
-            await page.evaluate(() => document.documentElement.setAttribute('data-dpl-id', 'vgcat-' + 'a'.repeat(32)));
             page.on('request', observe);
           }
           if (width === 390) await select.click();
@@ -315,7 +327,6 @@ try {
             .getByRole('heading', { name: 'Hades', exact: true }).waitFor();
           if (width === 390) {
             assert.deepEqual(transitions, ['document'], 'A packaged game skips the incompatible Compare Flight request');
-            await page.evaluate(() => document.documentElement.setAttribute('data-dpl-id', 'vgcat-' + 'a'.repeat(32)));
             await page.waitForFunction(() => {
               const button = document.querySelector('button[aria-label="Remove first game"]');
               return button && Object.keys(button).some(key => key.startsWith('__reactProps'));
