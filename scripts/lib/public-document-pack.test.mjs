@@ -595,6 +595,22 @@ test('PostgreSQL renewal preserves byte parity through RLS removal, insertion an
   const updated = { ...scope, inventory: [{ id: id(0), slug: 'added' }, ...before.slice(0, 250)
     .map(r => r.id === id(249) ? { ...r, slug: 'changed' } : r)] };
   const next = await renew(updated);
+  const { boundedProjection } = await import('./catalogue-hosted-source.mjs');
+  const meter = { limit: 1000000, bytes: 0 };
+  const measured = (tx, m) => ({ unsafe: (sql, args) => /row_to_json|json_agg/i.test(sql)
+    ? boundedProjection(tx, m, sql, args) : tx.unsafe(sql, args) });
+  const limited = await read(tx => refreshPublicDocuments(measured(tx, meter), updated, first.baseline, first.baselineDigest));
+  assert.equal(limited.reused, 249);
+  assert.deepEqual(limited.data, next.data);
+  const small = meter.bytes;
+  const rebuilt = await read(tx => refreshPublicDocuments(measured(tx, meter), updated));
+  assert.deepEqual(rebuilt.data, next.data);
+  assert.deepEqual(rebuilt.manifest, next.manifest);
+  assert.equal(rebuilt.stamp.digest, next.stamp.digest);
+  assert.ok(small > 0 && meter.bytes > 2 * small);
+  const tooSmall = { limit: 100, bytes: 0 };
+  await assert.rejects(read(tx => refreshPublicDocuments(measured(tx, tooSmall), updated)), /Read budget/);
+  assert.equal(tooSmall.bytes, 0);
   const full = await read(tx => refreshPublicDocuments(tx, updated));
   assert.equal(next.reused, 249);
   assert.deepEqual(next.manifest, full.manifest);
