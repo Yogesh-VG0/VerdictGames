@@ -1,3 +1,4 @@
+import { watchCatalogue } from './catalogue-watchdog.mjs';
 import { externalOwns, matchesSlot, parsePlan, workflowCron } from "./slots.mjs";
 import { dispatchCredential } from "./dispatch-credential.mjs";
 
@@ -16,6 +17,10 @@ export async function dispatchScheduled(controller, env, {
   const time = Math.floor(scheduledTime / 60_000) * 60_000;
   const age = now() - time;
   if (age < 0 || age > maxDispatchAgeMs) return;
+  // Minute nine is reserved in the existing trigger and owns no writer.
+  if (new Date(time).getUTCMinutes() === 9 && ['observe', 'enabled'].includes(env.CATALOGUE_WATCHDOG)) {
+    return watchCatalogue(env, { send, now });
+  }
   const plan = parsePlan(env.CATALOGUE_EXTERNAL_CRON_PLAN);
   const cron = plan?.schedules.find(schedule => matchesSlot(schedule, time));
   if (!externalOwns(plan, cron, time)) return;
