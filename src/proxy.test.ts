@@ -47,14 +47,14 @@ test('full stores keep live limits, recycle expired windows and move renewed ent
   expect((await read(0)).headers.get('x-ratelimit-remaining')).toBe('8');
 });
 
-test('only exact public metadata paths skip the catalogue proxy', async () => {
+test('only the exact robots path skips the catalogue proxy among these routes', async () => {
   const { unstable_doesMiddlewareMatch: matches } = await import('next/experimental/testing/server');
   const { config } = await import('./proxy');
-  for (const url of ['/robots.txt', '/robots.txt?check=1', '/manifest.json', '/manifest.json?v=2']) {
+  for (const url of ['/robots.txt', '/robots.txt?check=1']) {
     expect(matches({ config, url }), url).toBe(false);
   }
   for (const url of [
-    '/robotsXtxt', '/robots.txt/child', '/manifest.json.bak', '/manifest.json/child',
+    '/manifest.json', '/manifest.json?v=2', '/robotsXtxt', '/robots.txt/child', '/manifest.json.bak', '/manifest.json/child',
     '/sitemap.xml', '/sitemap-community.xml', '/game/robots.txt', '/developers/manifest.json',
     '/game/portal-2?_rsc=test', '/api/games/portal-2', '/api/auth/me', '/api/admin', '/search', '/',
   ]) {
