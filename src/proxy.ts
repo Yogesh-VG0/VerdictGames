@@ -117,8 +117,8 @@ export async function proxy(request: NextRequest) {
   return response;
 }
 
-// The static robots file contains no catalogue data. Keep sitemaps,
-// dynamic metadata and every nested or lookalike path behind admission.
+// Only static client files are served from the catalogue asset prefix.
+// HTML, Flight, packs, sitemaps and dynamic metadata still require admission.
 export const config = {
-  matcher: ["/((?!_next/static/|_next/image$|favicon[.]ico$|robots[.]txt$|icon-32[.]png$|icon-192[.]png$|icon-512[.]png$|icon-maskable-512[.]png$|VERDICT_LOGO_main[.]png$|og-default[.]png$).*)"],
+  matcher: ["/((?!_next/static/|vg-catalogue/_next/static/(?:chunks/[a-zA-Z0-9_-]+[.](?:js|css)|media/[a-zA-Z0-9_.-]+[.](?:woff2|png|ico)|[a-f0-9]{40}/_(?:buildManifest|ssgManifest|clientMiddlewareManifest)[.]js)$|_next/image$|favicon[.]ico$|robots[.]txt$|icon-32[.]png$|icon-192[.]png$|icon-512[.]png$|icon-maskable-512[.]png$|VERDICT_LOGO_main[.]png$|og-default[.]png$).*)"],
 };

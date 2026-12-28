@@ -61,3 +61,17 @@ test('only the exact robots path skips the catalogue proxy among these routes', 
     expect(matches({ config, url }), url).toBe(true);
   }
 });
+
+test('catalogue client assets skip middleware while documents and data require admission', async () => {
+  const { unstable_doesMiddlewareMatch: matches } = await import('next/experimental/testing/server');
+  const { config } = await import('./proxy');
+  const base = '/vg-catalogue/_next/static/';
+  for (const path of ['chunks/abc-1.js?dpl=test', 'chunks/abc_2.css', 'media/ui.abc.woff2',
+    'media/a.png', 'media/favicon.1.ico', 'a'.repeat(40) + '/_buildManifest.js']) {
+    expect(matches({ config, url: base + path }), path).toBe(false);
+  }
+  for (const path of ['game/a.html', 'a.bin', 'page.rsc', 'chunks/private.json', 'chunks/a.js.map',
+    'chunks/a.js/child', 'chunks/a.rsc', 'media/a.html', 'unknown/a.js', 'chunks/a.js.bin']) {
+    expect(matches({ config, url: base + path }), path).toBe(true);
+  }
+});
