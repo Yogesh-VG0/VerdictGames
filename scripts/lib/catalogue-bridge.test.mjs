@@ -12,7 +12,20 @@ test('preview credentials stay inside the bridge and session requests never reac
   let n = 0;
   let send = async (url, o) => {
     n++;
-    assert.equal(url, 'https://verdictgames-catalogue-release.yogeshvadivel456.workers.dev' + path);
+    assert.equal(
+      url,
+      'https://verdictgames-catalogue-release.yogeshvadivel456.workers.dev/internal/catalogue',
+    );
+    assert.equal(o.method, 'POST');
+    assert.deepEqual(JSON.parse(o.body), [
+      path,
+      deployment,
+      generation,
+      'doc',
+      null,
+      null,
+      'identity',
+    ]);
     assert.equal(o.headers.get('x-vg-origin'), process.env.VERDICT_CATALOGUE_ORIGIN_KEY);
     assert(!o.headers.has('x-vercel-protection-bypass'));
     assert.equal(o.redirect, 'manual');
@@ -111,4 +124,86 @@ test('preview credentials stay inside the bridge and session requests never reac
     assert.equal(failure.headers.get('x-vg-bridge'), stage === 'input' ? 'denied-input' : 'denied');
     assert.equal(await failure.text(), '');
   }
+});
+
+import { createCatalogueOrigin } from './catalogue-origin.mjs';
+
+test('fixed RPC only reconstructs approved versions and explicit representation fields', async (t) => {
+  const deployment = 'vgcat-' + '3'.repeat(32),
+    generation = 'a'.repeat(64),
+    path = '/developers/studio';
+  const key = crypto.randomBytes(32).toString('hex');
+  const env = process.env;
+  t.after(() => {
+    process.env = env;
+  });
+  process.env = { ...env, VERCEL_ENV: 'preview', VERDICT_CATALOGUE_ORIGIN_KEY: key };
+  const bindings = { CATALOGUE_ORIGIN_KEY: key, APPROVED_GENERATION: generation };
+  const received = [];
+  const origin = createCatalogueOrigin({
+    deployment,
+    generation,
+    index: { [path]: 1 },
+    expires: Date.now() + 60000,
+    dispatch: async (req) => {
+      received.push(req);
+      return new Response('flight', {
+        headers: {
+          'content-type': 'text/x-component',
+          'cache-control': 'private, no-store',
+          'x-nextjs-deployment-id': deployment,
+        },
+      });
+    },
+  });
+  const endpoint =
+    'https://verdictgames-catalogue-release.yogeshvadivel456.workers.dev/internal/catalogue';
+  const bridge = createPreviewBridge({ deployment, generation, paths: [path] }, (url, opts) => {
+    assert.equal(url, endpoint);
+    assert.deepEqual([...opts.headers.keys()], ['accept-encoding', 'content-type', 'x-vg-origin']);
+    return origin.fetch(new Request(url, opts), bindings);
+  });
+  const r = await bridge(
+    new Request('https://preview.invalid' + path + '?_rsc=aB2', {
+      headers: {
+        'x-vg-catalogue-trial': deployment,
+        'x-deployment-id': deployment,
+        rsc: '1',
+        'next-router-segment-prefetch': '/_head',
+        'x-vercel-protection-bypass': 'ignored',
+      },
+    }),
+  );
+  assert.equal(await r.text(), 'flight');
+  assert.equal(received[0].url, 'https://www.verdict.games' + path);
+  assert.deepEqual(
+    [...received[0].headers.keys()],
+    ['next-router-segment-prefetch', 'rsc', 'x-deployment-id'],
+  );
+  const ask = (body, extra = {}) =>
+    origin.fetch(
+      new Request(endpoint, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-vg-origin': key, ...extra },
+        body: JSON.stringify(body),
+      }),
+      bindings,
+    );
+  const doc = [path, deployment, generation, 'doc', null, null, 'identity'];
+  for (const headers of [
+    { 'x-vg-origin': '0'.repeat(64) },
+    { cookie: 'a=b' },
+    { authorization: 'a' },
+  ])
+    assert.equal((await ask(doc, headers)).status, 404);
+  for (const [i, v] of [
+    [0, '/game/other'],
+    [3, 'POST'],
+    [4, '/_head'],
+    [5, 'bad'],
+    [6, 'br'],
+  ])
+    assert.equal((await ask(doc.with(i, v))).status, 404);
+  for (const i of [1, 2]) assert.equal((await ask(doc.with(i, 'stale'))).status, 503);
+  assert.equal(received.length, 1);
 });

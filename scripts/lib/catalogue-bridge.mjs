@@ -74,20 +74,26 @@ export function createPreviewBridge({ deployment, generation, paths }, send = fe
         'ready',
       );
     }
-    const outgoing = new Headers({ 'accept-encoding': 'identity', 'x-vg-origin': key });
-    for (const k of [
-      'rsc',
-      'x-deployment-id',
-      'next-router-segment-prefetch',
-      'x-verdict-history',
-      'x-verdict-pilot-generation',
-    ]) {
-      if (h.has(k)) outgoing.set(k, h.get(k));
-    }
+    const payload = [
+      url.pathname,
+      deployment,
+      history ? h.get('x-verdict-pilot-generation') : generation,
+      history ? 'history' : rsc ? 'flight' : 'doc',
+      h.get('next-router-segment-prefetch'),
+      h.get('x-verdict-history'),
+      'identity',
+    ];
+    const body = JSON.stringify(payload);
+    if (body.length > 1024) return closed(409, 'input');
     try {
-      const res = await send(origin + url.pathname + url.search, {
-        method: req.method,
-        headers: outgoing,
+      const res = await send(origin + '/internal/catalogue', {
+        method: 'POST',
+        headers: new Headers({
+          'x-vg-origin': key,
+          'content-type': 'application/json',
+          'accept-encoding': 'identity',
+        }),
+        body,
         redirect: 'manual',
         cache: 'no-store',
         signal: AbortSignal.timeout(5500),
