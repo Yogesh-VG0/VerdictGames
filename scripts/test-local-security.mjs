@@ -174,6 +174,13 @@ try {
     const visible = await client.from('editorial_reviews').select('id').in('id', editorialIds);
     check(!visible.error && visible.data.length === expected, 'editorial publication/admin RLS survives private role restriction');
   }
+  const publicReviews = '/api/games/security-fixture-' + run + '/reviews?public=1';
+  const emptyPage = await api(publicReviews, null);
+  assert.equal(emptyPage.response.status, 200);
+  privateHeaders(emptyPage.response);
+  assert.equal(emptyPage.body.data.total, 0);
+  assert.deepEqual(emptyPage.body.data.items, []);
+  assert.equal(emptyPage.body.data.hasMore, false);
   const { data: review, error: reviewError } = await admin.from('reviews').insert({
     game_id: game.id, profile_id: a.profileId, rating: 85, title: 'Disposable security review', body: 'Temporary local fixture for cache isolation.', platform: 'PC',
   }).select('id').single();
@@ -183,6 +190,14 @@ try {
     { review_id: review.id, profile_id: b.profileId, value: -1 },
   ]);
   assert.ifError(voteError);
+  const populated = await api(publicReviews, a);
+  assert.equal(populated.response.status, 200);
+  privateHeaders(populated.response);
+  assert.equal(populated.body.data.total, 1);
+  assert.equal(populated.body.data.items[0].id, review.id);
+  assert.equal(populated.body.data.items[0].userVote, 0);
+  assert.equal('reviews' in populated.body.data, false);
+
 
   for (const [user, expected] of [[a, 1], [b, -1], [null, 0]]) {
     for (const path of ['/api/reviews', `/api/games/security-fixture-${run}/reviews`, `/api/profile/${a.username}/reviews`]) {
