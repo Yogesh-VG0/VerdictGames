@@ -196,3 +196,33 @@ export function stageNextTrial(out, current, previous, { proxy, configSource }) 
     throw err;
   }
 }
+// Standalone static deployment. A private pack can never be reached via an
+// asset-first route, even if CDN path normalization changes.
+export function stageCatalogueAssets(out, current, previous) {
+  if (existsSync(out)) throw Error('Output already exists');
+  const { graphs } = inspectTrial(current, previous);
+  const tmp = mkdtempSync(join(dirname(out), '.catalogue-client-'));
+  try {
+    const dir = join(tmp, 'public');
+    mkdirSync(dir);
+    const inventory = stageCatalogueClient(dir, graphs);
+    const headers = [
+      '/vg-catalogue/_next/static/*',
+      '  Cache-Control: public, max-age=31536000, immutable',
+      '  X-Content-Type-Options: nosniff',
+      '  X-Robots-Tag: noindex',
+      '',
+    ];
+    writeFileSync(join(dir, '_headers'), headers.join('\n'), { flag: 'wx' });
+    const config = {
+      workers_dev: false,
+      preview_urls: false,
+      assets: { directory: './public', html_handling: 'none', not_found_handling: 'none' },
+    };
+    writeFileSync(join(tmp, 'wrangler.json'), JSON.stringify(config), { flag: 'wx' });
+    renameSync(tmp, out);
+    return { ...inventory, current: graphs[0].sha256, previous: graphs[1]?.sha256 ?? null };
+  } finally {
+    rmSync(tmp, { force: true, recursive: true });
+  }
+}

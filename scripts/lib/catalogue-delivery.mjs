@@ -3,7 +3,9 @@ import { gzipSync } from 'node:zlib';
 import { catalogueRevision } from '../../src/lib/catalogue-revision.mjs';
 import { withdrawnCatalogueFallback } from '../../src/lib/catalogue-withdrawal-fallback.ts';
 import { compileCatalogueRoutes } from './catalogue-routes.mjs';
-import { inspectTrial } from './catalogue-preview.mjs';
+import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { inspectTrial, stageCatalogueAssets } from './catalogue-preview.mjs';
 
 // Offline bundler. Use the same approved release and client receipt as the
 // preview. No environment variables, API credentials or public route bindings.
@@ -92,4 +94,40 @@ export function buildCatalogueDelivery({ current, index, assets, security, bundl
     },
   };
   return { config, script, bytes, digest: createHash('sha256').update(script).digest('hex') };
+}
+
+// Publishable files are split into two independent directories. Nothing in the
+// public tree can contain an HTML/Flight pack, Worker source or release metadata.
+export function stageCatalogueDelivery(out, options) {
+  if (existsSync(out)) throw Error('Output already exists');
+  const { current, previous, assets } = options;
+  const { config, script, bytes, digest } = buildCatalogueDelivery(options);
+  const tmp = mkdtempSync(join(dirname(out), '.delivery-'));
+  try {
+    const client = stageCatalogueAssets(join(tmp, 'client'), current, previous);
+    const worker = join(tmp, 'catalogue');
+    const packs = join(worker, 'assets');
+    mkdirSync(packs, { recursive: true });
+    let storage = 0;
+    for (const [key, file] of assets) {
+      if (!/^\/[a-f0-9]{64}\.bin$/.test(key) ||
+          '/' + createHash('sha256').update(file).digest('hex') + '.bin' !== key)
+        throw Error('Pack drift during staging');
+      storage += file.length;
+      writeFileSync(join(packs, key.slice(1)), file, { flag: 'wx' });
+    }
+    writeFileSync(join(worker, config.main), script, { flag: 'wx' });
+    writeFileSync(join(worker, 'wrangler.json'), JSON.stringify(config), { flag: 'wx' });
+    const { generation, deployment, capturedAt, expires } = current.release;
+    if (Date.now() < capturedAt || Date.now() >= expires) throw Error('Expired while staging');
+    const receipt = {
+      generation, deployment, capturedAt, expires, client, active: false,
+      worker: { digest, gzip: bytes, files: assets.size, storage },
+    };
+    writeFileSync(join(tmp, 'receipt.json'), JSON.stringify(receipt), { flag: 'wx' });
+    renameSync(tmp, out);
+    return receipt;
+  } finally {
+    rmSync(tmp, { force: true, recursive: true });
+  }
 }

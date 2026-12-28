@@ -1,6 +1,6 @@
 import { stripTypeScriptTypes } from 'node:module';
 import { execFileSync } from 'node:child_process';
-import { stageCataloguePreview, stageNextTrial } from './catalogue-preview.mjs';
+import { stageCatalogueAssets, stageCataloguePreview, stageNextTrial } from './catalogue-preview.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -137,4 +137,18 @@ test('stages just the new release and retains earlier immutable assets for open 
   const source = readFileSync(join(out, 'functions/vgbridge.func/index.js'), 'utf8');
   assert(source.includes(next.release.generation) && !source.includes(prev.release.generation));
   assert.throws(() => stageCataloguePreview(out, next, prev), /exists/);
+  const client = join(dest, 'client');
+  assert.throws(() => stageCatalogueAssets(client, next, copy), /advance/);
+  const assets = stageCatalogueAssets(client, next, prev);
+  assert.deepEqual(assets, { files: 1, bytes: 2, current: next.checked.client, previous: prev.checked.client });
+  assert.deepEqual(readdirSync(client).sort(), ['public', 'wrangler.json']);
+  assert.deepEqual(readdirSync(join(client, 'public')).sort(), ['_headers', 'vg-catalogue']);
+  const cfg = JSON.parse(readFileSync(join(client, 'wrangler.json'), 'utf8'));
+  assert.equal(cfg.workers_dev, false);
+  assert.equal(cfg.preview_urls, false);
+  assert.equal(cfg.main, undefined);
+  assert.equal(cfg.routes, undefined);
+  assert.equal(cfg.assets.not_found_handling, 'none');
+  assert.match(readFileSync(join(client, 'public/_headers'), 'utf8'), /immutable/);
+  assert.throws(() => stageCatalogueAssets(client, next), /exists/);
 });

@@ -132,8 +132,8 @@ test('packed Worker checks the live revision after asset I/O and never falls bac
   }
 });
 
-test('delivery build binds the route inventory, client and source and starts with no public routes', async () => {
-  const { buildCatalogueDelivery } = await import('./catalogue-delivery.mjs');
+test('delivery build binds the route inventory, client and source and starts with no public routes', async (t) => {
+  const { buildCatalogueDelivery, stageCatalogueDelivery } = await import('./catalogue-delivery.mjs');
   const { catalogueRevision } = await import('../../src/lib/catalogue-revision.mjs');
   const source = release(catalogueRevision, Date.now()-2000);
   const { capturedAt, generation, index, assets } = source;
@@ -156,6 +156,26 @@ test('delivery build binds the route inventory, client and source and starts wit
   const args = { current, index, assets, security,
     bundle: opts => ({outputFiles:[{text:opts.stdin.contents}]}) };
   const { config, script } = buildCatalogueDelivery(args);
+  const fs = await import('node:fs');
+  const { join } = await import('node:path');
+  const root = fs.mkdtempSync(join((await import('node:os')).tmpdir(), 'vg-release-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const out = join(root, 'release');
+  const manifest = Buffer.from(JSON.stringify([['chunks/a.js',hash('client')]]));
+  const full = { ...args, current: { ...current, root, manifest, checked: { ...checked, client: hash(manifest) } } };
+  fs.mkdirSync(join(root,'chunks'));
+  fs.writeFileSync(join(root,'chunks/a.js'), 'wrong');
+  assert.throws(() => stageCatalogueDelivery(out, full), /digest/);
+  assert.deepEqual(fs.readdirSync(root), ['chunks']);
+  fs.writeFileSync(join(root,'chunks/a.js'), 'client');
+  const receipt = stageCatalogueDelivery(out, full);
+  assert.equal(receipt.active, false);
+  assert.equal(receipt.worker.files, 2);
+  assert.equal(receipt.client.files, 1);
+  assert.deepEqual(fs.readdirSync(join(out,'client/public')).sort(), ['_headers','vg-catalogue']);
+  assert.equal(fs.readdirSync(join(out,'catalogue/assets')).length, 2);
+  assert.equal(hash(fs.readFileSync(join(out,'catalogue/index.mjs'))), receipt.worker.digest);
+  assert.throws(() => stageCatalogueDelivery(out, full), /already exists/);
   assert(script.includes(checked.client));
   assert.equal(config.workers_dev,false);
   assert.equal(config.preview_urls,false);
