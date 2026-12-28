@@ -207,3 +207,80 @@ test('fixed RPC only reconstructs approved versions and explicit representation 
   for (const i of [1, 2]) assert.equal((await ask(doc.with(i, 'stale'))).status, 503);
   assert.equal(received.length, 1);
 });
+
+test('Next retains private and incompatible requests and never retries an origin denial', async (t) => {
+  const { createNextTrial } = await import('./catalogue-bridge.mjs');
+  const restore = {
+    VERCEL_ENV: process.env.VERCEL_ENV,
+    VERDICT_CATALOGUE_ORIGIN_KEY: process.env.VERDICT_CATALOGUE_ORIGIN_KEY,
+  };
+  t.after(() => {
+    for (const [k, v] of Object.entries(restore)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  });
+  process.env.VERCEL_ENV = 'preview';
+  process.env.VERDICT_CATALOGUE_ORIGIN_KEY = '7'.repeat(64);
+  const deployment = 'vgcat-' + '1'.repeat(32);
+  const path = '/game/preview';
+  const config = { deployment, paths: [path], generation: '2'.repeat(64) };
+  let count = 0;
+  const send = async () => {
+    count++;
+    return new Response(null, { status: 503, headers: { 'cache-control': 'private, no-store' } });
+  };
+  const trial = createNextTrial(config, Date.now() + 60000, send);
+  const req = (headers = {}, suffix = '', method = 'GET') =>
+    new Request('https://private.invalid' + path + suffix, {
+      method,
+      headers: { 'x-vg-catalogue-trial': deployment, ...headers },
+    });
+  for (const key of [
+    'cookie',
+    'authorization',
+    'next-action',
+    'range',
+    'x-vg-origin',
+    'x-prerender-revalidate',
+    'x-http-method-override',
+    'x-middleware-subrequest',
+    'next-url',
+    'next-router-state-tree',
+    'next-router-prefetch',
+    'next-router-segment-prefetch',
+    'x-deployment-id',
+  ]) {
+    assert.equal(await trial(req({ [key]: 'canary' })), null, key);
+  }
+  const flight = { rsc: '1', 'x-deployment-id': deployment };
+  for (const request of [
+    req({}, '?rawgId=9'),
+    req({}, '/more'),
+    req({}, '', 'POST'),
+    req({}, '', 'HEAD'),
+    req({ rsc: '1' }),
+    req(flight, '?_rsc=x&extra=1'),
+    req({ 'x-vg-catalogue-trial': 'old' }),
+  ]) {
+    assert.equal(await trial(request), null);
+  }
+  const expired = createNextTrial(config, Date.now() - 1, send);
+  const history = {
+    'x-verdict-history': crypto.randomUUID(),
+    'x-verdict-pilot-generation': config.generation,
+  };
+  assert.equal(await expired(req()), null);
+  assert.equal((await expired(req(history, '', 'HEAD'))).status, 503);
+  assert.equal((await trial(req({ ...history, cookie: 'private' }, '', 'HEAD'))).status, 503);
+  process.env.VERCEL_ENV = 'production';
+  assert.equal(await trial(req()), null);
+  assert.equal(count, 0);
+  process.env.VERCEL_ENV = 'preview';
+  for (const request of [req(), req(flight, '?_rsc=x'), req(history, '', 'HEAD')]) {
+    const result = await trial(request);
+    assert.equal(result.status, 503);
+    assert.equal(result.headers.get('cache-control'), 'private, no-store');
+  }
+  assert.equal(count, 3);
+});

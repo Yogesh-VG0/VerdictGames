@@ -151,3 +151,62 @@ export function createPreviewBridge({ deployment, generation, paths }, send = fe
     }
   };
 }
+
+// Only called by a separately staged Next preview. A null result resumes the
+// ordinary Next proxy, including mutation, visibility and session checks.
+export function createNextTrial(candidate, expires, send) {
+  const bridge = createPreviewBridge(candidate, send);
+  const paths = new Set(candidate.paths);
+  return async function trial(req) {
+    const h = req.headers;
+    const url = new URL(req.url);
+    if (
+      process.env.VERCEL_ENV !== 'preview' ||
+      h.get('x-vg-catalogue-trial') !== candidate.deployment ||
+      !paths.has(url.pathname) ||
+      !['GET', 'HEAD'].includes(req.method)
+    )
+      return null;
+
+    const history = h.has('x-verdict-history') || h.has('x-verdict-pilot-generation');
+    const decline = () => (history ? closed(503, 'history') : null);
+    if (
+      [
+        'authorization',
+        'cookie',
+        'next-action',
+        'range',
+        'x-vg-origin',
+        'x-prerender-revalidate',
+        'x-http-method-override',
+        'x-middleware-subrequest',
+      ].some((key) => h.has(key)) ||
+      !Number.isSafeInteger(expires) ||
+      Date.now() >= expires
+    )
+      return decline();
+
+    if (history) return bridge(req);
+    if (req.method !== 'GET') return null;
+    if (h.has('rsc')) {
+      if (
+        h.get('rsc') !== '1' ||
+        h.get('x-deployment-id') !== candidate.deployment ||
+        (url.search && !/^\?_rsc=[a-zA-Z0-9_-]{1,96}$/.test(url.search))
+      )
+        return null;
+    } else if (
+      url.search ||
+      [
+        'next-router-segment-prefetch',
+        'next-router-prefetch',
+        'next-router-state-tree',
+        'next-url',
+        'x-deployment-id',
+      ].some((key) => h.has(key))
+    )
+      return null;
+    // A denial or failed live visibility check must never retry through Next.
+    return bridge(req);
+  };
+}
