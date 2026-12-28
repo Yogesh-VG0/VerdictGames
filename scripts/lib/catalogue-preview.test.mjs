@@ -1,0 +1,103 @@
+import { stageCataloguePreview } from './catalogue-preview.mjs';
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, dirname } from 'node:path';
+
+const hash = (data) => createHash('sha256').update(data).digest('hex');
+
+function workspace(t) {
+  const base = tmpdir();
+  const dir = mkdtempSync(join(base, 'vg-client-'));
+  t.after(() => {
+    assert.equal(dirname(dir), base);
+    rmSync(dir, { recursive: true });
+  });
+  const dest = join(dir, 'public');
+  mkdirSync(dest);
+  function graph(name, data = 'ok', path = 'chunks/a.js') {
+    const root = join(dir, name);
+    mkdirSync(join(root, 'chunks'), { recursive: true });
+    writeFileSync(join(root, 'chunks/a.js'), data);
+    const manifest = Buffer.from(JSON.stringify([[path, hash(data)]]));
+    return { root, manifest, sha256: hash(manifest) };
+  }
+  return { graph, dest };
+}
+
+test('stages just the new release and retains earlier immutable assets for open tabs', (t) => {
+  const { graph, dest } = workspace(t);
+  const out = join(dest, 'output');
+  const paths = ['/game/first', '/developers/studio'];
+  const batch = (name, ms) => {
+    const g = graph(name);
+    const deployment = 'vgcat-' + name.repeat(32);
+    const digest = hash(name);
+    return {
+      ...g,
+      paths,
+      checked: {
+        client: g.sha256,
+        digest,
+        pathDigest: hash(JSON.stringify([...paths].sort())),
+        routes: 2,
+        deployment,
+      },
+      release: {
+        active: false,
+        files: 2,
+        source: digest,
+        capturedAt: ms,
+        expires: ms + 21600000,
+        generation: hash('generation' + name),
+        deployment,
+      },
+    };
+  };
+  const now = Date.now();
+  const next = batch('b', now),
+    prev = batch('a', now - 1000);
+  assert.throws(() => stageCataloguePreview(out, next, next), /advance/);
+  assert.throws(() => stageCataloguePreview(out, prev, next), /advance/);
+  assert.throws(
+    () => stageCataloguePreview(out, { ...next, paths: ['/game/bad', paths[1]] }),
+    /candidate/,
+  );
+  assert.throws(() => stageCataloguePreview(out, batch('c', now - 21600000)), /candidate/);
+  assert.throws(() => stageCataloguePreview(out, { ...next, checked: prev.checked }), /receipt/);
+  const copy = {
+    ...prev,
+    release: { ...prev.release, deployment: next.release.deployment },
+    checked: { ...prev.checked, deployment: next.release.deployment },
+  };
+  assert.throws(() => stageCataloguePreview(out, next, copy), /advance/);
+  assert.deepEqual(readdirSync(dest), []);
+  assert.throws(
+    () =>
+      stageCataloguePreview(out, {
+        ...next,
+        release: { ...next.release, generation: [next.release.generation] },
+      }),
+    /receipt/,
+  );
+  const result = stageCataloguePreview(out, next, prev);
+  assert.equal(result.files, 1);
+  const config = JSON.parse(readFileSync(join(out, 'config.json'), 'utf8'));
+  assert.equal(config.routes.length, 9);
+  const rules = config.routes.filter((r) => r.dest);
+  for (const r of rules) {
+    assert.equal(r.dest, '/vgbridge');
+    for (const key of ['cookie', 'authorization', 'x-vg-origin', 'next-action', 'range'])
+      assert(r.missing.some((x) => x.key === key));
+    assert(
+      r.has.some(
+        (x) => x.key === 'x-vg-catalogue-trial' && x.value === '^' + next.release.deployment + '$',
+      ),
+    );
+  }
+  const source = readFileSync(join(out, 'functions/vgbridge.func/index.js'), 'utf8');
+  assert(source.includes(next.release.generation) && !source.includes(prev.release.generation));
+  assert.throws(() => stageCataloguePreview(out, next, prev), /exists/);
+});
