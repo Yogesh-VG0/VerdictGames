@@ -2,6 +2,12 @@ import { pilotGeneration } from './catalogue-navigation';
 import { cataloguePickerSlug } from './catalogue-picker.mjs';
 import { catalogueRevision } from './catalogue-revision.mjs';
 
+declare global {
+  interface Window {
+    __vgHistoryReady?: (verify: () => void) => void;
+  }
+}
+
 // Stop a restored page from painting cached results before the current
 // withdrawal revision is known. No history writes or scroll changes.
 export function guardCatalogueHistory() {
@@ -93,13 +99,16 @@ export function guardCatalogueHistory() {
   const onHide = (event: PageTransitionEvent) => {
     if (event.persisted) cover();
   };
-  window.addEventListener('popstate', verify, true);
+  window.addEventListener('popstate', verify, { capture: true });
   window.addEventListener('pageshow', onShow);
   window.addEventListener('pagehide', onHide);
+  // verify() installs the modal synchronously before its first await. Attach
+  // every live listener before retiring the pre-hydration cover.
+  window.__vgHistoryReady?.(() => { void verify(); });
   return () => {
     active?.abort();
     active = undefined;
-    window.removeEventListener('popstate', verify, true);
+    window.removeEventListener('popstate', verify, { capture: true });
     window.removeEventListener('pageshow', onShow);
     window.removeEventListener('pagehide', onHide);
     reveal();

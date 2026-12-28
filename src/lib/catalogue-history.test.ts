@@ -1,4 +1,6 @@
 import { afterEach, expect, test, vi } from 'vitest';
+import { runInNewContext } from 'node:vm';
+import { catalogueBootstrap } from './catalogue-bootstrap';
 import { guardCatalogueHistory } from './catalogue-history';
 import { catalogueRevision } from './catalogue-revision.mjs';
 
@@ -10,7 +12,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function restore(markers: string[], approved: string | null, pathname = '/game/example', search = '') {
+function restore(markers: string[], approved: string | null, pathname = '/game/example', search = '', early: Event[] = []) {
   const dialog = {
     open: false, setAttribute() {}, addEventListener() {}, append() {}, remove() {},
     showModal() { this.open = true; }, close() { this.open = false; },
@@ -18,6 +20,7 @@ function restore(markers: string[], approved: string | null, pathname = '/game/e
   const button = {hidden: false, focus: vi.fn()};
   vi.stubGlobal('window', Object.assign(new EventTarget(), {setTimeout, clearTimeout}));
   vi.stubGlobal('document', {
+    documentElement: {hidden: false},
     createElement: (tag: string) => tag === 'dialog' ? dialog : tag === 'button' ? button : {setAttribute() {}},
     body: {append() {}},
   });
@@ -37,11 +40,14 @@ function restore(markers: string[], approved: string | null, pathname = '/game/e
       ...(approved && {'x-verdict-pilot-generation': approved}),
     }});
   });
+  runInNewContext(catalogueBootstrap, { window, document });
+  for (const event of early) window.dispatchEvent(event);
+  const coveredBeforeHydration = document.documentElement.hidden;
   const cleanup = guardCatalogueHistory();
   // Changing the current timing data must never retarget the saved document.
   serverTiming.splice(0, serverTiming.length, {name:'verdict-pilot', description:b});
-  window.dispatchEvent(new Event('popstate'));
-  return {dialog, button, requests, targets, cleanup};
+  if (!early.length) window.dispatchEvent(new Event('popstate'));
+  return {dialog, button, requests, targets, cleanup, coveredBeforeHydration};
 }
 
 test.each([
@@ -105,4 +111,31 @@ test('does not reveal a new selection when an earlier history verification compl
     expect(dialog.open).toBe(true);
     expect(button.hidden).toBe(false);
   } finally { cleanup(); }
+});
+
+test.each([a, b, null])('early Compare traversal waits for live approval %s', async approved => {
+  const events = [new Event('popstate'), Object.assign(new Event('pageshow'), { persisted: true })];
+  const state = restore([a], approved, '/compare', '?g1=portal-2', events);
+  try {
+    expect(state.coveredBeforeHydration).toBe(true);
+    expect(document.documentElement.hidden).toBe(false);
+    expect(state.dialog.open).toBe(true);
+    expect(state.targets).toEqual(['https://pilot.invalid/compare?g1=portal-2']);
+    expect(window.__vgHistoryReady).toBeUndefined();
+    await Promise.resolve();
+    expect(state.dialog.open).toBe(approved !== a);
+    expect(state.button.hidden).toBe(approved === a);
+  } finally { state.cleanup(); }
+});
+
+test('ordinary initial pageshow never creates an extra visibility request', () => {
+  const state = restore([], null, '/game/example', '', [Object.assign(new Event('pageshow'), { persisted: false })]);
+  try {
+    expect(state.coveredBeforeHydration).toBe(false);
+    expect(state.targets).toEqual([]);
+    expect(state.dialog.open).toBe(false);
+    window.dispatchEvent(new Event('popstate'));
+    expect(state.requests).toHaveLength(1);
+    expect(document.documentElement.hidden).toBe(false);
+  } finally { state.cleanup(); }
 });
