@@ -72,7 +72,7 @@ try {
     const { catalogueDeliveryDigest } = await import('./lib/catalogue-schedule.mjs');
     const { inspectTrial } = await import('./lib/catalogue-preview.mjs');
     const { graphs } = inspectTrial(staged.current, previous);
-    single = singleSlotDelivery('delivery', catalogueDeliveryDigest('delivery'), graphs, buildSync, env.REHEARSE === 'true');
+    single = singleSlotDelivery('delivery', catalogueDeliveryDigest('delivery'), graphs, buildSync, env.REHEARSE === 'true', env.SERVICE_RUN === 'true');
     // Only an uploaded, independently read-back private version can become
     // the prior private client. Restore selects successful jobs exclusively.
     if (env.PRIVATE_STAGE === 'true') client = archiveClient(staged.current);
@@ -82,7 +82,10 @@ try {
   }
   phase = 'persistence';
   const trials = prior?.trials ?? [];
-  if (env.RUN_PRIVATE === 'true') {
+  if (env.SERVICE_RUN === 'true') {
+    if (env.RUN_PRIVATE !== 'true' || trials.length !== 2 || !single || !client ||
+        env.REHEARSE !== 'true' || env.SERVICE_POLICY !== 'isolated-v1') throw Error();
+  } else if (env.RUN_PRIVATE === 'true') {
     if (!single || !client || trials.length >= 2 || env.REHEARSE !== 'true') throw Error();
     // This checkpoint can only leave the runner after both remote documents
     // and the closed rollback have been verified, in a successful main job.
@@ -93,7 +96,7 @@ try {
     run: env.GITHUB_RUN_ID, commit: env.GITHUB_SHA, generation: single.generation,
     stamp: plan.stamp, queries: meter.queries, bytes: meter.bytes,
   } : undefined;
-  const bytes = sealSource({ uploadCheck, baseline: plan.baseline, pinnedDigest: plan.baselineDigest, client, trials }, env.SOURCE_KEY);
+  const bytes = sealSource({ service: prior?.service, uploadCheck, baseline: plan.baseline, pinnedDigest: plan.baselineDigest, client, trials }, env.SOURCE_KEY);
   const saved = restoreSource(bytes, env.SOURCE_KEY);
   if (saved.pinnedDigest !== plan.baselineDigest) throw Error();
   writeFileSync('source.enc', bytes, { flag: 'wx', mode: 0o600 });

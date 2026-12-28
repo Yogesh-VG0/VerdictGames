@@ -1,4 +1,5 @@
 import { createRequire } from 'node:module';
+import { gunzipSync } from 'node:zlib';
 import { join } from 'node:path';
 import { qualifyBrowser } from './qualify-browser.mjs';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
@@ -6,13 +7,15 @@ import { tmpdir } from 'node:os';
 import assert from 'node:assert/strict';
 import { slot } from './rehearse.mjs';
 
+const service = process.env.SERVICE_RUN === 'true';
 const remote = process.argv[2] === 'read';
 assert.ok(remote || process.argv[2] === 'preflight');
 const configPath = join(mkdtempSync(join(tmpdir(), 'catalogue-binding-')), 'wrangler.json');
 writeFileSync(configPath, JSON.stringify({ name: slot, compatibility_date: '2026-11-10',
   workers_dev: false, preview_urls: false,
   services: [{ binding: 'RECEIPT', service: slot, remote: true,
-    ...(remote ? { entrypoint: 'CatalogueReceipt' } : {}) }] }));
+    ...(remote ? { entrypoint: 'CatalogueReceipt' } : {}) },
+    ...(service && remote ? [{ binding: 'SERVICE', service: slot, remote: true, entrypoint: 'CatalogueService' }] : [])] }));
 const { getPlatformProxy } = createRequire(new URL('../staging/package.json', import.meta.url))('wrangler');
 let platform;
 try {
@@ -30,7 +33,40 @@ try {
     }
     const receipt = JSON.parse(readFileSync('delivery/receipt.json'));
     const browser = await qualifyBrowser(platform.env.RECEIPT, receipt);
-    writeFileSync('private-rows.json', JSON.stringify({ rows, browser }), { flag: 'wx' });
+    let binding;
+    if (service) {
+      for (const current of [false, true]) {
+        const nonce = crypto.randomUUID();
+        const r = await platform.env.SERVICE.fetch('https://www.verdict.games/game/portal-2', {
+          method:'HEAD', redirect:'manual', headers: {
+            'x-verdict-history':nonce, 'x-verdict-pilot-generation':receipt.generation,
+            ...(current && { 'x-verdict-service-generation':receipt.generation }),
+          },
+        });
+        assert.equal(r.status, current ? 204 : 503);
+        assert.equal(r.headers.get('cache-control'), 'private, no-store');
+        assert.equal(r.headers.get('x-verdict-history'), current ? nonce : null);
+        assert.equal(r.headers.get('x-verdict-pilot-generation'), current ? receipt.generation : null);
+      }
+      for (const row of rows) {
+        const url = 'https://www.verdict.games' + row.path;
+        const response = await platform.env.SERVICE.fetch(url, {
+          redirect:'manual', headers:{ 'x-verdict-service-generation':receipt.generation,
+            'x-verdict-service-format':'gzip', 'accept-encoding':'gzip' },
+        });
+        assert.equal(response.status, 200);
+        assert.equal(response.headers.get('cache-control'), 'private, no-store');
+        assert.equal(response.headers.get('x-nextjs-deployment-id'), receipt.deployment);
+        for (const key of ['x-vercel-id','location','set-cookie','x-robots-tag']) assert.ok(!response.headers.has(key));
+        // The local Wrangler transport may decode a service response.
+        const bytes = Buffer.from(await response.arrayBuffer());
+        const body = bytes[0] === 31 && bytes[1] === 139 ? gunzipSync(bytes, {maxOutputLength:2000000}) : bytes;
+        assert.equal(body.length, row.length);
+        assert.ok(body.includes('rel="canonical" href="' + url + '"') && body.includes('</html>'));
+      }
+      binding = receipt.generation;
+    }
+    writeFileSync('private-rows.json', JSON.stringify({ rows, browser, binding }), { flag: 'wx' });
   }
 } finally {
   await platform?.dispose();

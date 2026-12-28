@@ -32,12 +32,14 @@ try {
     assert.equal(data.success, true);
     return data.result;
   }
+  const baseVersion = env.SERVICE_RUN === 'true' ? read('service-base.json').id : closedVersion;
+  assert.match(baseVersion, /^[a-f0-9-]{36}$/);
   async function verifyClosed() {
     phase = 'deployment';
     const active = (await get('/deployments')).deployments[0].versions;
     assert.equal(active.length, 1);
     assert.equal(active[0].percentage, 100);
-    assert.equal(active[0].version_id, closedVersion);
+    assert.equal(active[0].version_id, baseVersion);
     phase = 'visibility';
     const sub = await get('/subdomain');
     assert.equal(sub.enabled, false);

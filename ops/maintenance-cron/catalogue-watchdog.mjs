@@ -18,7 +18,12 @@ export function recoveryDecision(runs, checkpoint, now) {
       checkpoint.workflow_run?.id !== success.id || !(checkpoint.size_in_bytes > 0 && checkpoint.size_in_bytes <= 13000000) ||
       (age(success) >= 47 * 60 * minute && !(age(success) < 167 * 60 * minute &&
         Date.parse(checkpoint.expires_at) > now + 30 * minute))) return 'missing';
-  if (age(success) < 195 * minute) return 'current';
+  // A newer source-only job does not extend a live generation's lease.
+  // This marker can only accelerate a repair, never delay the source check.
+  const serviceDue = checkpoint.serviceStarted !== undefined &&
+    (!Number.isSafeInteger(checkpoint.serviceStarted) || checkpoint.serviceStarted > now ||
+      now - checkpoint.serviceStarted >= 155 * minute);
+  if (!serviceDue && age(success) < 195 * minute) return 'current';
   if (runs.some(r => age(r) < 40 * minute)) return 'cooldown';
   if (runs.filter(r => age(r) < 6 * 60 * minute && r.conclusion === 'failure').length >= 2) return 'limited';
   return 'recover';
@@ -44,7 +49,13 @@ export async function watchCatalogue(env, { send = fetch, now = Date.now, creden
     if (!run || !Number.isSafeInteger(run.id)) return;
     const data = await github(api + '/runs/' + run.id + '/artifacts?per_page=5');
     const matches = data.artifacts.filter(a => a.name === 'sealed-source-v1');
-    return matches.length === 1 && matches[0].workflow_run?.id === run.id ? matches[0] : undefined;
+    if (matches.length !== 1 || matches[0].workflow_run?.id !== run.id) return;
+    const clocks = data.artifacts.filter(a => a.name?.startsWith('service-clock-v1-'));
+    if (!clocks.length) return matches[0];
+    const stamp = /^service-clock-v1-(\d{13})$/.exec(clocks[0].name);
+    const trusted = clocks.length === 1 && clocks[0].workflow_run?.id === run.id &&
+      clocks[0].expired === false && clocks[0].size_in_bytes > 0 && stamp;
+    return { ...matches[0], serviceStarted: trusted ? Number(stamp[1]) : 0 };
   }
   const latest = runs.find(r => r.conclusion === 'success');
   const checkpoint = await receipt(latest);

@@ -9,7 +9,8 @@ const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 
 // The original private delivery and the Worker source never enter the
 // binding. Only a fresh verified delivery can construct the combined version.
-export function singleSlotDelivery(directory, tree, graphs, bundle, isolated = false) {
+export function singleSlotDelivery(directory, tree, graphs, bundle, isolated = false, service = false) {
+  if (service && !isolated) throw Error('Service must be private');
   const out = directory + '-single';
   if (existsSync(out) || tree !== catalogueDeliveryDigest(directory)) throw Error('Delivery drift');
   const read = name => JSON.parse(readFileSync(join(directory, name)));
@@ -53,7 +54,12 @@ export function singleSlotDelivery(directory, tree, graphs, bundle, isolated = f
           "import { readPrivateDocument, readBrowserBatch, readHistoryCheck } from './catalogue-private-readback.mjs';" +
           'const files=' + JSON.stringify(files) + ', probe=' + JSON.stringify(probe) + ';' +
           'const worker = withBrowserAssets(catalogue,files);' +
-          (isolated ? 'export default {fetch(){return new Response(null,{status:404})}};' : 'export default worker;') +
+          (isolated ? "export default {fetch(){return new Response(null,{status:404,headers:{'cache-control':'private, no-store'}})}};" : 'export default worker;') +
+          (service ? "export class CatalogueService extends WorkerEntrypoint {fetch(req) {" +
+            "if(req.headers.get('x-verdict-service-generation')!==probe.generation || Date.now()>=probe.expires)" +
+            "return new Response(null,{status:503,headers:{'cache-control':'private, no-store'}});" +
+            "if(req.headers.get('x-verdict-service-format')==='gzip')req=new Request(req,{cf:{clientAcceptEncoding:'gzip'}});" +
+            "return worker.fetch(req,{...this.env,PRIVATE_READBACK:true},this.ctx)}};" : '') +
           'export class CatalogueReceipt extends WorkerEntrypoint { inspect(family) {' +
           'return readPrivateDocument(worker,this.env,this.ctx,probe,family); }' +
           (isolated ? 'browser(batch){return readBrowserBatch(worker,this.env,this.ctx,probe,files,batch)}' +
