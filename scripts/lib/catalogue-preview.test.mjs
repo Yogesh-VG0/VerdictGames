@@ -86,7 +86,7 @@ test('stages just the new release and retains earlier immutable assets for open 
   );
   const overlay = join(dest, 'trial');
   const inputs = {
-    proxy: readFileSync(new URL('../../src/proxy.ts', import.meta.url), 'utf8'),
+    proxy: readFileSync(new URL('../../src/middleware.ts', import.meta.url), 'utf8'),
     configSource: readFileSync(new URL('../../next.config.ts', import.meta.url), 'utf8'),
   };
   assert.throws(() => stageNextTrial(overlay, next, prev, { ...inputs, proxy: '' }), /Unexpected/);
@@ -96,7 +96,7 @@ test('stages just the new release and retains earlier immutable assets for open 
   );
   const staged = stageNextTrial(overlay, next, prev, inputs);
   assert.equal(staged.files, 1);
-  for (const file of ['src/proxy.ts', 'src/trial.mjs', 'next.config.ts']) {
+  for (const file of ['src/middleware.ts', 'src/trial.mjs', 'next.config.ts']) {
     const code = readFileSync(join(overlay, file), 'utf8');
     execFileSync(process.execPath, ['--input-type=module', '--check'], {
       input: file.endsWith('.ts') ? stripTypeScriptTypes(code) : code,
@@ -107,7 +107,7 @@ test('stages just the new release and retains earlier immutable assets for open 
   assert(
     trialSource.includes(next.release.generation) && !trialSource.includes(prev.release.generation),
   );
-  const proxy = readFileSync(join(overlay, 'src/proxy.ts'), 'utf8');
+  const proxy = readFileSync(join(overlay, 'src/middleware.ts'), 'utf8');
   assert(
     proxy.indexOf('if (denial) return denial;') < proxy.indexOf('await catalogueTrial(request)'),
   );

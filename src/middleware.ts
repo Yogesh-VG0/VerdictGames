@@ -13,6 +13,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isMutation, isTrustedMutationOrigin, rateLimitBucket } from "@/lib/security/request";
 import { consumeMutationLimit, proxyWithdrawal } from '@/lib/security/proxy-checks';
+import { catalogueRevision } from '@/lib/catalogue-revision.mjs';
 import { catalogueAdmission } from '@/lib/catalogue-admission';
 import { previewEdgeGX } from '@/lib/services/preview-edge-gx';
 
@@ -40,6 +41,27 @@ export async function middleware(request: NextRequest) {
     if (contentType && !['application/json', 'multipart/form-data'].includes(contentType)) {
       return NextResponse.json({ error: 'Unsupported content type' }, { status: 415 });
     }
+  }
+
+  // Back/Forward may restore a document without an RSC request.
+  const challenge = request.headers.get('x-verdict-history');
+  if (request.method === 'HEAD' && challenge && !/^\/(?:api|_next)(?:\/|$)/.test(pathname)) {
+    const headers = {
+      'Cache-Control': 'private, no-store', 'CDN-Cache-Control': 'no-store',
+      'Vercel-CDN-Cache-Control': 'no-store',
+    };
+    // Only the generation-bound trial handler may confirm a packaged page.
+    if (request.headers.has('x-verdict-pilot-generation')) {
+      return new NextResponse(null, { status: 503, headers });
+    }
+    if (!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(challenge)) {
+      return new NextResponse(null, { status: 400, headers });
+    }
+    const closed = await catalogueAdmission(pathname, process.env);
+    if (closed) return closed;
+    return new NextResponse(null, { status: 204, headers: {
+      ...headers, 'X-Verdict-History': challenge, 'X-Verdict-Revision': catalogueRevision,
+    } });
   }
 
   // HTML, RSC and metadata can be served from cache without reaching a

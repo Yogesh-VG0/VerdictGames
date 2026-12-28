@@ -159,6 +159,7 @@ export function stageNextTrial(out, current, previous, { proxy, configSource }) 
       if (value.split(marker).length !== 2) throw Error('Unexpected Next preview source');
       return value.replace(marker, replacement);
     };
+    if (!proxy.includes('export async function middleware(')) throw Error('Unexpected entry point');
     const guard = '  if (denial) return denial;';
     const options = 'const nextConfig: NextConfig = {';
     if (proxy.includes('trial.mjs') || configSource.includes('skipProxyUrlNormalize'))
@@ -175,7 +176,7 @@ export function stageNextTrial(out, current, previous, { proxy, configSource }) 
     mkdirSync(join(tmp, 'src'));
     mkdirSync(join(tmp, 'public'));
     writeFileSync(
-      join(tmp, 'src/proxy.ts'),
+      join(tmp, 'src/middleware.ts'),
       "import catalogueTrial from './trial.mjs';\n" + appProxy,
     );
     writeFileSync(join(tmp, 'next.config.ts'), nextConfig);

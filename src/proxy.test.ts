@@ -75,3 +75,25 @@ test('catalogue client assets skip middleware while documents and data require a
     expect(matches({ config, url: base + path }), path).toBe(true);
   }
 });
+
+test('history checks bind the revision and never substitute for the packaged pilot', async () => {
+  const { middleware } = await import('./middleware');
+  const { catalogueRevision } = await import('./lib/catalogue-revision.mjs');
+  const id = crypto.randomUUID();
+  const check = (extra = {}) => middleware(new NextRequest('https://example.org/game/portal-2', {
+    method: 'HEAD', headers: { 'x-verdict-history': id, ...extra },
+  }));
+  const response = await check();
+  expect(response.status).toBe(204);
+  expect(response.headers.get('x-verdict-revision')).toBe(catalogueRevision);
+  expect(response.headers.get('x-verdict-history')).toBe(id);
+  expect(response.headers.get('cache-control')).toContain('no-store');
+  expect((await check({ 'x-verdict-pilot-generation': 'a'.repeat(64) })).status).toBe(503);
+  expect((await check({ 'x-verdict-history': 'invalid' })).status).toBe(400);
+  vi.stubEnv('VERDICT_VISIBILITY_TRIAL', '1');
+  try {
+    expect((await check()).status).toBe(503);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
