@@ -58,3 +58,39 @@ test('missing latest artifact uses a retained successful source, with cooldown a
     assert.deepEqual(posts,problem ? [] : [{ref:'main',inputs:{watchdog:true}}]);
   }
 });
+
+test('long scheduler outage with proven expiry can request recovery but never an unreserved export', async () => {
+  const age = days => new Date(now - days * 86400000).toISOString();
+  const old = { ...run(8 * 1440, 'success', 52403895298), updated_at: age(8) };
+  const expired = { name:'sealed-source-v1', expired:true, created_at:age(8) };
+  const marker = { name:'catalogue-rebuild-reservation-v1', created_at:age(30) };
+  const page = (...artifacts) => ({ total_count:artifacts.length, artifacts });
+  for (const scenario of ['expired','empty','observed','recent','reserved','partial','unknown','live','failure','queued']) {
+    const posts = [];
+    const send = async (url, req) => {
+      if (req.method === 'POST') {
+        posts.push(JSON.parse(req.body));
+        return new Response(null, { status:204 });
+      }
+      if (url.includes('name=catalogue-rebuild')) return Response.json(scenario === 'reserved' ? page(marker) : page());
+      if (url.includes('name=sealed-source')) {
+        if (scenario === 'empty') return Response.json(page());
+        if (scenario === 'partial') return Response.json({ ...page(expired), total_count: 2 });
+        return Response.json(page({ ...expired, expired: scenario !== 'live' }));
+      }
+      if (url.includes('artifacts')) return Response.json(page());
+      if (url.includes('status=success')) return Response.json({ workflow_runs: scenario === 'unknown' ? [] :
+        [{ ...old, updated_at: scenario === 'recent' ? age(6) : age(8) }] });
+      const runs = [old];
+      if (scenario === 'failure') runs.unshift({ ...run(120,'failure',2), updated_at:age(0.1) });
+      if (scenario === 'queued') runs.unshift({ ...run(1,'failure',2), status:'queued' });
+      return Response.json({workflow_runs:runs});
+    };
+    const result = watchCatalogue({ CATALOGUE_WATCHDOG: scenario === 'observed' ? 'observe' : 'enabled' },
+      { send, now:()=>now, credential:async ()=>'test' });
+    if (['expired','empty','observed'].includes(scenario)) assert.equal(await result,'expired');
+    else if (scenario === 'queued') assert.equal(await result,'busy');
+    else await assert.rejects(result,/requires recovery/);
+    assert.deepEqual(posts, ['expired','empty'].includes(scenario) ? [{ref:'main',inputs:{watchdog:true}}] : []);
+  }
+});

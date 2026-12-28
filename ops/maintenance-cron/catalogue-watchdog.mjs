@@ -1,3 +1,4 @@
+import { retentionExpired } from './recovery-retention.mjs';
 ﻿import { dispatchCredential } from './dispatch-credential.mjs';
 
 const api = 'https://api.github.com/repos/Yogesh-VG0/VerdictGames/actions';
@@ -51,12 +52,23 @@ export async function watchCatalogue(env, { send = fetch, now = Date.now, creden
   if (result === 'missing') {
     // Only on failure, check a bounded list of retained seeds. The runner
     // independently verifies ownership, success, ZIP digest and decryption.
-    const { artifacts } = await github(api + '/artifacts?name=sealed-source-v1&per_page=25');
+    const page = await github(api + '/artifacts?name=sealed-source-v1&per_page=100');
+    const { artifacts } = page;
     const retained = artifacts.filter(a => a.workflow_run?.head_branch === 'main' && !a.expired &&
       a.workflow_run.id !== latest?.id && Number.isSafeInteger(a.workflow_run.id) &&
       Date.parse(a.expires_at) > now() + 30 * minute)
       .sort((a,b) => Date.parse(b.created_at) - Date.parse(a.created_at));
-    const successes = retained.length ? (await github(workflow + '/runs?branch=main&status=success&per_page=10')).workflow_runs : [];
+    // A long outage can leave no retained checkpoint and no GitHub schedule.
+    // Ask the runner for recovery only after a full day without any attempt.
+    // The runner rechecks history and must reserve capacity before reading.
+    const prolonged = runs.length > 0 && runs.every(r => r.status === 'completed' &&
+      Date.parse(r.updated_at) <= now() - 86400000) && artifacts.every(a => a.expired === true);
+    const successes = retained.length || prolonged ?
+      (await github(workflow + '/runs?branch=main&status=success&per_page=10')).workflow_runs : [];
+    if (prolonged) {
+      const reservations = await github(api + '/artifacts?name=catalogue-rebuild-reservation-v1&per_page=100');
+      if (retentionExpired(successes, page, reservations, now())) result = 'expired';
+    }
     for (const item of retained) {
       const run = successes.find(r => r.id === item.workflow_run.id);
       if (!run) continue;
@@ -65,7 +77,7 @@ export async function watchCatalogue(env, { send = fetch, now = Date.now, creden
       if (result !== 'missing') break;
     }
   }
-  if (result === 'recover' && env.CATALOGUE_WATCHDOG === 'enabled') {
+  if (['recover', 'expired'].includes(result) && env.CATALOGUE_WATCHDOG === 'enabled') {
     await github(workflow + '/dispatches', { ref: 'main', inputs: { watchdog: true } });
   }
   console.info(JSON.stringify({ sourceWatchdog: result, mode: env.CATALOGUE_WATCHDOG }));

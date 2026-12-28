@@ -20,3 +20,9 @@ After the same finite ownership plan is configured on both providers, use `node 
 For ongoing hosted dispatch, the Worker can request a short-lived token from a GitHub App installation limited to the VerdictGames repository and Actions write permission. Configure `GITHUB_DISPATCH_APP_CLIENT_ID` and `GITHUB_DISPATCH_APP_INSTALLATION_ID` on the Worker and store the PKCS#8 PEM as the `GITHUB_DISPATCH_APP_PRIVATE_KEY` Worker secret. Verify the app's actual workflow actor ID in a bounded slot with the existing ownership and receipt checks before extending ownership. [GitHub App installation authentication](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/authenticating-as-a-github-app-installation)
 
 No production scheduler, variable, secret or subscription is changed by the local plan generator.
+
+## Source recovery after prolonged inactivity
+
+Minute nine checks source receipts independently of the writer. The normal repair threshold is 195 minutes. When no usable checkpoint remains, a repair request requires a full day without an attempt, seven days since successful source work, complete evidence that retained checkpoints have expired and no rebuild reservation in the last 31 days. The dispatcher sends only the standard watchdog request. GitHub independently checks the repository, caller, policy and retention history, then persists a reservation before a source read. This path cannot render, activate or change public routing.
+
+Set CATALOGUE_WATCHDOG to observe to suspend external repair requests. Remove CATALOGUE_DISASTER_RECOVERY to stop emergency exports while retaining incremental checks. Do not delete reservations to force retries. If the workflow is disabled or credentials expire, restore those dependencies and confirm a new sealed-source-v1 receipt before counting recovery. Retain dynamic serving until publication checks pass.
