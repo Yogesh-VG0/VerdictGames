@@ -176,7 +176,13 @@ export function createNextTrial(candidate, expires, send) {
     )
       return null;
 
-    const history = h.has('x-verdict-history') || h.has('x-verdict-pilot-generation');
+    // An ordinary Next document may share a pathname with a packaged page.
+    // Only its own middleware may confirm the live revision on Back/Forward.
+    const packaged = h.has('x-verdict-pilot-generation');
+    if (req.method === 'HEAD' && !packaged) return null;
+    if (packaged && h.get('x-verdict-pilot-generation') !== candidate.generation)
+      return closed(503, 'history');
+    const history = h.has('x-verdict-history') || packaged;
     const decline = () => (history ? closed(503, 'history') : null);
     if (
       [

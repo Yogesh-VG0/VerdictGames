@@ -279,6 +279,17 @@ test('Next retains private and incompatible requests and never retries an origin
     'x-verdict-history': crypto.randomUUID(),
     'x-verdict-pilot-generation': config.generation,
   };
+  const ordinary = { 'x-verdict-history': crypto.randomUUID() };
+  for (const headers of [
+    ordinary,
+    { ...ordinary, cookie: 'private' },
+    { ...ordinary, authorization: 'Bearer test' },
+  ]) {
+    assert.equal(await trial(req(headers, '', 'HEAD')), null);
+    assert.equal(await expired(req(headers, '', 'HEAD')), null);
+  }
+  const stale = { ...history, 'x-verdict-pilot-generation': 'f'.repeat(64) };
+  assert.equal((await trial(req(stale, '', 'HEAD'))).status, 503);
   assert.equal(await expired(req()), null);
   assert.equal((await expired(req(history, '', 'HEAD'))).status, 503);
   assert.equal((await trial(req({ ...history, cookie: 'private' }, '', 'HEAD'))).status, 503);
