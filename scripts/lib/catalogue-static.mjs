@@ -6,6 +6,22 @@ const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 const pathPattern = /^(?:chunks\/[a-zA-Z0-9_-]+\.(?:js|css)|media\/[a-zA-Z0-9_.-]+\.(?:woff2|png|ico)|[a-f0-9]{40}\/_(?:buildManifest|ssgManifest|clientMiddlewareManifest)\.js)$/;
 const sensitive = /fixture-only|127\.0\.0\.1:54321|sb_secret_[a-zA-Z0-9_-]{10}|service_role|\.verdict-build|-----BEGIN [A-Z ]*PRIVATE KEY/;
 
+export function clientEntries(manifest, sha256) {
+  if (!Buffer.isBuffer(manifest) || manifest.length > 256 * 1024 || digest(manifest) !== sha256)
+    throw Error('Invalid release receipt');
+  const entries = JSON.parse(manifest.toString('utf8'));
+  if (!Array.isArray(entries) || !entries.length || entries.length > 512) throw Error('Invalid client inventory');
+  const seen = new Set();
+  for (const entry of entries) {
+    if (!Array.isArray(entry) || entry.length !== 2) throw Error('Invalid client entry');
+    const [path] = entry;
+    if (typeof path !== 'string' || !pathPattern.test(path) || path.includes('..') || seen.has(path))
+      throw Error('Unexpected client path');
+    seen.add(path);
+  }
+  return entries;
+}
+
 function verifyText(bytes) {
   const text = bytes.toString('utf8');
   if (sensitive.test(text)) throw Error('Unsafe catalogue client data');
@@ -26,18 +42,8 @@ export function stageCatalogueClient(publicDir, graphs) {
   const assets = new Map();
   let size = 0;
   for (const { root, manifest, sha256 } of graphs) {
-    if (!Buffer.isBuffer(manifest) || manifest.length > 256 * 1024 ||
-        digest(manifest) !== sha256 || !lstatSync(root).isDirectory()) throw Error('Invalid release receipt');
-    const entries = JSON.parse(manifest.toString('utf8'));
-    if (!Array.isArray(entries) || !entries.length || entries.length > 512) throw Error('Invalid client inventory');
-    const seen = new Set();
-    for (const entry of entries) {
-      if (!Array.isArray(entry) || entry.length !== 2) throw Error('Invalid client entry');
-      const [path, expected] = entry;
-      if (typeof path !== 'string' || !pathPattern.test(path) || path.includes('..') || seen.has(path)) {
-        throw Error('Unexpected client path');
-      }
-      seen.add(path);
+    if (!lstatSync(root).isDirectory()) throw Error('Invalid release receipt');
+    for (const [path, expected] of clientEntries(manifest, sha256)) {
       if (!lstatSync(join(root, path.split('/')[0])).isDirectory()) throw Error('Invalid client directory');
       const file = join(root, path);
       const stat = lstatSync(file);
