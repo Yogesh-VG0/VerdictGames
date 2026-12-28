@@ -460,6 +460,8 @@ async function publicSnapshot(
     let query = 'SELECT ' + projection + pageSource;
     if (previous) {
       const known = Object.fromEntries(previous.filter(r => r.signature).map(({ item, signature }) => [item.id, signature]));
+      // Bind the encoded map as text. Postgres.js serializes a jsonb parameter
+      // again, turning the map into a scalar and returning every row as changed.
       args.push(JSON.stringify(known));
       // Project and sign each row once. Only changed rows cross the network
       // in full. The driver still checks the ordered IDs against its baseline.
@@ -468,7 +470,7 @@ async function publicSnapshot(
         ' SELECT count(*)::int AS n, max(id::text COLLATE "C") AS last,' +
         " encode(sha256(convert_to(coalesce(string_agg(signature, '' ORDER BY id), ''),'UTF8')),'hex') AS digest," +
         " coalesce(json_agg(json_build_object('id', id, 'signature', signature, 'item', body) ORDER BY id)" +
-        ' FILTER (WHERE ($' + args.length + '::jsonb ->> id::text) IS DISTINCT FROM signature),' +
+        ' FILTER (WHERE ($' + args.length + '::text::jsonb ->> id::text) IS DISTINCT FROM signature),' +
         " '[]'::json) AS changes FROM signed";
     }
     const response = await tx.unsafe(query, args);

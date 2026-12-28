@@ -479,6 +479,10 @@ test('full refresh reuses only pinned rows and binds live-only identities and st
       const offset = sql.includes('WHERE id >') ? 250 : 0;
       if (offset) assert.equal(args[0], rows[offset - 1].id);
       const delta = sql.includes('WITH page AS MATERIALIZED');
+      if (delta) {
+        assert.equal(typeof args.at(-1), 'string');
+        assert.ok(sql.includes('$' + args.length + '::text::jsonb ->> id::text'));
+      }
       const known = delta ? JSON.parse(args.at(-1)) : {};
       const batch = rows.slice(offset, offset + 250).map(item => ({
         id: item.id, signature: hash(item), item: known[item.id] === hash(item) ? null : item,
