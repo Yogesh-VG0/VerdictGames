@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { gunzipSync, gzipSync } from 'node:zlib';
-import { compileCatalogueRoutes, decodeCatalogueRoute } from './catalogue-routes.mjs';
+import { appendCataloguePicker, compileCatalogueRoutes, decodeCatalogueRoute } from './catalogue-routes.mjs';
 
 const hash = b => createHash('sha256').update(b).digest('hex');
 
@@ -191,4 +191,31 @@ test('delivery build binds the route inventory, client and source and starts wit
   ]) assert.throws(() => buildCatalogueDelivery({...args,current:{...current,...change}}));
   assert.throws(() => buildCatalogueDelivery({...args,security:{}}));
   assert.throws(() => buildCatalogueDelivery({...args,bundle:()=>({outputFiles:[]})}));
+});
+
+
+test('a picker is bound to its selection, game pack, client and generation', () => {
+  const args = release();
+  const path = '/game/example';
+  const entry = args.index[path];
+  const key = '/' + entry.sha + '.bin';
+  const file = args.assets.get(key);
+  const deployment = 'vgcat-' + 'a'.repeat(32);
+  const html = Buffer.from(String.raw`<html data-dpl-id="${deployment}">
+    <link rel="canonical" href="https://www.verdict.games/compare"/>
+    <a href="/game/example"></a><button aria-label="Remove first game"></button>
+    <script>{\"g1\":\"example\",\"g2\":\"\",</script></html>`);
+  const { pack, entry: next } = appendCataloguePicker(path, entry, file, html, deployment);
+  assert.throws(() => appendCataloguePicker('/game/another', entry, file, html, deployment));
+  assert.throws(() => appendCataloguePicker('/developers/example', entry, file, html, deployment));
+  assert.throws(() => appendCataloguePicker(path, next, pack, html, deployment));
+  args.assets.delete(key);
+  args.assets.set('/' + next.sha + '.bin', pack);
+  args.index[path] = next;
+  args.deployment = deployment;
+  assert.throws(() => compileCatalogueRoutes(args), /generation mismatch/);
+  args.generation = hash(JSON.stringify([args.revision, args.capturedAt, args.index]));
+  assert.throws(() => compileCatalogueRoutes({ ...args, deployment: 'vgcat-' + 'b'.repeat(32) }));
+  const { table, parts } = compileCatalogueRoutes(args);
+  assert.deepEqual(decodeCatalogueRoute(table[path], parts), next);
 });

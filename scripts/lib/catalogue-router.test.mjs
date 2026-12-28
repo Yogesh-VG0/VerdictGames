@@ -37,12 +37,13 @@ function reply(req) {
     },
   });
 }
-function setup(fetch = reply, expires = Date.now() + 60000) {
+function setup(fetch = reply, expires = Date.now() + 60000, hasPicker) {
   const dynamic = [],
     packed = [];
   const route = catalogueRouter({
     origin,
     routes: { [path]: 'entry' },
+    hasPicker,
     generation,
     expires,
     deployment,
@@ -172,4 +173,26 @@ test('private origin failures cannot trigger a dynamic retry or a cacheable resp
   for (const url of [origin + '/' + '9'.repeat(64) + '.bin', 'https://other.invalid' + path])
     assert.equal((await get(new Request(url))).status, 404);
   assert.equal(dynamic.length, 0);
+});
+
+test('only the exact anonymous single picker can use its own game pack', async () => {
+  const selected = '/compare?g1=stellaris';
+  const picker = (target = selected, headers = {}) =>
+    Object.assign(new Request(origin + target, { headers }), { cf: { clientAcceptEncoding: 'gzip' } });
+  const { get, packed, dynamic } = setup(reply, undefined, (key) => key === path);
+  assert.equal((await get(picker())).status, 200);
+  assert.equal(packed[0].url, 'https://pilot.invalid/game/stellaris?picker');
+  for (const req of [
+    picker(selected + '&g2=example'), picker(selected + '&g1=x'), picker('/compare?g1=%73tellaris'),
+    picker('/compare?g1=missing'), picker(selected, { cookie: 'session=fixture' }),
+    picker(selected, { authorization: 'fixture' }), picker(selected, { rsc: '1' }),
+    picker(path + '?picker'), picker('/compare/stellaris'),
+  ]) {
+    await get(req);
+    assert.equal(dynamic.at(-1), req);
+  }
+  assert.equal((await get(picker(selected, flight))).status, 409);
+  assert.equal(await (await get(picker(), {})).text(), 'dynamic');
+  assert.equal(await (await setup().get(picker())).text(), 'dynamic');
+  assert.equal(packed.length, 1);
 });

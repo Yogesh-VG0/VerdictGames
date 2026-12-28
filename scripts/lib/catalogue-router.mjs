@@ -54,6 +54,7 @@ function acceptsPackedBytes(value) {
 export function catalogueRouter({
   origin,
   routes,
+  hasPicker = () => false,
   generation,
   expires,
   pilot,
@@ -78,12 +79,15 @@ export function catalogueRouter({
     const url = new URL(req.url),
       h = req.headers;
     if (url.origin !== site || /^\/[a-f0-9]{64}\.bin$/i.test(url.pathname)) return closed(404);
+    // Only a canonical single selection may share the game's admission.
+    const selection = url.pathname === '/compare' && /^\?g1=([a-z0-9-]{1,100})$/.exec(url.search);
+    const path = selection ? '/game/' + selection[1] : url.pathname;
     const enabled =
       env.PUBLIC_GENERATION === generation &&
       env.ACTIVE_GENERATION === generation &&
       env.FLIGHT_GENERATION === generation &&
       Date.now() < expires &&
-      Object.hasOwn(routes, url.pathname);
+      Object.hasOwn(routes, path) && (!selection || hasPicker(path));
     const history = h.has('x-verdict-pilot-generation');
     const flight = h.has('rsc');
     const client = h.get('x-deployment-id');
@@ -94,7 +98,7 @@ export function catalogueRouter({
         !enabled ||
         privateRequest ||
         req.method !== 'HEAD' ||
-        url.search ||
+        (url.search && !selection) ||
         flight ||
         !h.has('x-verdict-history') ||
         h.get('x-verdict-pilot-generation') !== generation
@@ -110,6 +114,7 @@ export function catalogueRouter({
         acceptsPackedBytes(req.cf?.clientAcceptEncoding);
       if (flight) {
         if (!pinned) return dynamic(req);
+        if (selection) return closed(409);
         // Never mix an old asset graph with a new Flight tree.
         if (
           !compatible ||
@@ -120,7 +125,7 @@ export function catalogueRouter({
           return closed(409);
       } else if (
         !compatible ||
-        url.search ||
+        (url.search && !selection) ||
         client !== null ||
         navigationHeaders.some((k) => h.has(k))
       ) {
@@ -140,7 +145,7 @@ export function catalogueRouter({
     // No origin retry after selection, including on withdrawal or a missing asset.
     try {
       const res = await pilot.fetch(
-        new Request('https://pilot.invalid' + url.pathname, {
+        new Request('https://pilot.invalid' + path + (selection ? '?picker' : ''), {
           method: req.method,
           headers,
         }),
