@@ -1,3 +1,4 @@
+import { packSnapshot, unpackSnapshot } from './discovery-codec';
 import { expect, it } from 'vitest';
 import { buildDiscoveryIndex, selectDiscoveryPage } from './public-discovery-index.mjs';
 
@@ -56,4 +57,16 @@ it('rejects invalid input, duplicate identities and unsupported mode evidence',(
   expect(()=>select('sort=highest-rated&minScore=0')).toThrow('query');
   expect(()=>select('sort=verdict-250')).toThrow('query');
   expect(()=>build([{...games[0],slug:games[1].slug},...games.slice(1)])).toThrow('identity');
+});
+
+it('preserves discovery cursor continuation and all page results after compression', () => {
+  const first = build();
+  const restored = unpackSnapshot(packSnapshot(first)!);
+  expect(restored).toStrictEqual(first);
+  const query = new URLSearchParams('sort=highest-rated');
+  const next = selectDiscoveryPage(first,query).nextCursor;
+  expect(next).toBeTruthy();
+  query.set('page','2');
+  query.set('after',String(next));
+  expect(selectDiscoveryPage(restored,query)).toStrictEqual(selectDiscoveryPage(first,query));
 });

@@ -10,7 +10,7 @@ vi.mock('./explore-query', () => ({ readCataloguePage: mock.rpc }));
 vi.mock('./public-verdict-ranks', () => ({ checkedExclusions: mock.checked, rankColumns: 'id,slug,title' }));
 vi.mock('next/cache', () => ({
   unstable_cache: (read: (...args: unknown[]) => unknown, keys: string[]) =>
-    (...args: unknown[]) => keys.includes('discovery-public-v10')
+    (...args: unknown[]) => keys.includes('discovery-public-v11')
       ? Promise.resolve(mock.cache() ?? read(...args)) : read(...args),
 }));
 vi.mock('../supabase/public', () => ({ getPublicSupabase: () => ({ from: mock.from }) }));

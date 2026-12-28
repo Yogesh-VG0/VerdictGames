@@ -27,6 +27,9 @@ export async function GET(
   }
   const limit = Number(limits[0] ?? 4);
 
+  // Preserve the original 4500 + 3500 ms end-to-end read ceiling. A fast
+  // target lookup leaves more time for the bounded candidate query queue.
+  const deadline = performance.now() + 8000;
   let stage: RelatedStage = "game-resolution";
   try {
     const target = await boundedHomepageRead(4500, () => loadRelatedGameTarget(slug));
@@ -36,7 +39,9 @@ export async function GET(
     }
 
     stage = "candidate-lookup";
-    const related = await boundedHomepageRead(3500, () => getRelatedGamesForGame(target, limit));
+    const remaining = Math.floor(deadline - performance.now());
+    if (remaining <= 0) throw new DOMException("Related lookup expired", "TimeoutError");
+    const related = await boundedHomepageRead(remaining, () => getRelatedGamesForGame(target, limit));
 
     return NextResponse.json(
       { success: true, data: related },
