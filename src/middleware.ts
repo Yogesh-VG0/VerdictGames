@@ -13,6 +13,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isMutation, isTrustedMutationOrigin, rateLimitBucket } from "@/lib/security/request";
 import { consumeMutationLimit, proxyWithdrawal } from '@/lib/security/proxy-checks';
+import { cataloguePickerSlug } from '@/lib/catalogue-picker.mjs';
 import { catalogueRevision } from '@/lib/catalogue-revision.mjs';
 import { catalogueAdmission } from '@/lib/catalogue-admission';
 import { previewEdgeGX } from '@/lib/services/preview-edge-gx';
@@ -50,16 +51,36 @@ export async function middleware(request: NextRequest) {
       'Cache-Control': 'private, no-store', 'CDN-Cache-Control': 'no-store',
       'Vercel-CDN-Cache-Control': 'no-store',
     };
-    // Only the generation-bound trial handler may confirm a packaged page.
-    if (request.headers.has('x-verdict-pilot-generation')) {
-      return new NextResponse(null, { status: 503, headers });
-    }
     if (!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(challenge)) {
       return new NextResponse(null, { status: 400, headers });
     }
-    const closed = await catalogueAdmission(pathname, process.env);
+    // After a routing rollback the origin can authorize discarding a
+    // package, never revealing it. Compare inherits its game's withdrawal.
+    const archived = request.headers.get('x-verdict-pilot-generation');
+    let target = pathname;
+    if (archived !== null) {
+      const { origin, search } = request.nextUrl;
+      const picker = cataloguePickerSlug(pathname, search);
+      const site = request.headers.get('sec-fetch-site');
+      if (origin !== 'https://www.verdict.games' || !/^[a-f0-9]{64}$/.test(archived) ||
+          (!picker && (search || !/^\/(?:game|developers)\/[a-z0-9_-]{1,150}$/.test(pathname))) ||
+          (site !== null && site !== 'same-origin') ||
+          ['authorization', 'range', 'rsc', 'next-action', 'x-deployment-id', 'next-url',
+            'next-router-prefetch', 'next-router-state-tree', 'next-router-segment-prefetch',
+            'x-http-method-override', 'x-middleware-subrequest', 'x-prerender-revalidate',
+            'x-vg-origin'].some(key => request.headers.has(key))) {
+        return new NextResponse(null, { status: 503, headers });
+      }
+      if (picker) {
+        target = '/game/' + picker;
+        const withdrawn = await proxyWithdrawal(target);
+        if (withdrawn) return withdrawn;
+      }
+    }
+    const closed = await catalogueAdmission(target, process.env);
     if (closed) return closed;
-    return new NextResponse(null, { status: 204, headers: {
+    return new NextResponse(null, { status: archived ? 409 : 204, headers: {
+      ...(archived && { 'X-Verdict-Reload': archived }),
       ...headers, 'X-Verdict-History': challenge, 'X-Verdict-Revision': catalogueRevision,
     } });
   }

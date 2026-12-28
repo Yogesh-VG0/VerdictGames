@@ -97,3 +97,31 @@ test('history checks bind the revision and never substitute for the packaged pil
     vi.unstubAllEnvs();
   }
 });
+
+test('origin rollback can request a guarded reload but never restore a package', async () => {
+  const { middleware } = await import('./middleware');
+  const id = crypto.randomUUID();
+  const generation = 'b'.repeat(64);
+  const check = (path: string, extra = {}) => middleware(new NextRequest('https://www.verdict.games' + path, {
+    method: 'HEAD', headers: { 'x-verdict-history': id, 'x-verdict-pilot-generation': generation,
+      cookie: 'session=changed', ...extra },
+  }));
+  for (const path of ['/game/example', '/developers/example', '/compare?g1=example']) {
+    const response = await check(path);
+    expect(response.status).toBe(409);
+    expect(response.headers.get('x-verdict-history')).toBe(id);
+    expect(response.headers.get('x-verdict-reload')).toBe(generation);
+    expect(response.headers.get('cache-control')).toBe('private, no-store');
+  }
+  for (const path of ['/compare?g1=a&g1=b', '/game/example?q=1', '/admin', '/'])
+    expect((await check(path)).status).toBe(503);
+  for (const key of ['authorization', 'rsc', 'sec-fetch-site', 'x-verdict-pilot-generation'])
+    expect((await check('/game/example', { [key]: 'invalid' })).status).toBe(503);
+  vi.stubEnv('VERDICT_VISIBILITY_TRIAL', '1');
+  vi.stubEnv('VERDICT_VISIBILITY_ACCESS', '');
+  try {
+    expect((await check('/compare?g1=example')).status).toBe(503);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});

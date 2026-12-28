@@ -1,6 +1,8 @@
 import { cataloguePickerSlug } from '../../src/lib/catalogue-picker.mjs';
 
 // Only for same-zone catalogue routes. Never serve the storage namespace.
+// Internal sentinel only. No HTTP response can authorize a retry.
+export const admittedMissingPack = Symbol('admitted missing pack');
 const site = 'https://www.verdict.games';
 const securityKeys = [
   'Content-Security-Policy',
@@ -113,7 +115,8 @@ export function catalogueRouter({
     if (history) {
       if (
         !selected ||
-        privateRequest ||
+        privateHeaders.some(key => key !== 'cookie' && h.has(key)) ||
+        (h.has('sec-fetch-site') && h.get('sec-fetch-site') !== 'same-origin') ||
         req.method !== 'HEAD' ||
         (url.search && !selection) ||
         flight ||
@@ -177,7 +180,7 @@ export function catalogueRouter({
       if (h.has(key)) headers.set(key, h.get(key));
     }
     if (history) headers.set('x-verdict-pilot-generation', generation);
-    // No origin retry after selection, including on withdrawal or a missing asset.
+    // Never retry a denial or an unverified response.
     try {
       const res = await pilot.fetch(
         new Request('https://pilot.invalid' + path + (selection ? '?picker' : ''), {
@@ -187,6 +190,16 @@ export function catalogueRouter({
         env,
         ctx,
       );
+      if (res === admittedMissingPack) {
+        if (history || flight || selection || env.PRIVATE_READBACK || Date.now() >= expires)
+          return closed();
+        // A single same-zone document request. The origin checks visibility
+        // again and keeps its own authentication, rate and withdrawal rules.
+        const fallback = await dynamic(new Request(req, {
+          redirect: 'manual', signal: AbortSignal.timeout(4000),
+        }));
+        return fallback.status >= 500 ? closed() : fallback;
+      }
       const out = new Headers(res.headers);
       if (
         out.has('location') ||
@@ -203,7 +216,9 @@ export function catalogueRouter({
           !/^[1-9]\d*\.[a-f0-9]{64}$/.test(out.get('x-verdict-revision') ?? '')
         )
           return closed();
-        if (h.get('x-verdict-pilot-generation') !== generation) return freshLoad(res, h);
+        // A cookie may signal a new session. It never enters the pilot.
+        if (h.has('cookie') || h.get('x-verdict-pilot-generation') !== generation)
+          return freshLoad(res, h);
         return res;
       }
       if (

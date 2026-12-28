@@ -129,6 +129,37 @@ test('packed Worker checks the live revision after asset I/O and never falls bac
     assert.equal(await refused.text(), '');
     assert.deepEqual(events.splice(0), ['asset', 'ledger']);
     deny = false;
+    const absent = { ...env, ASSETS: { fetch() {
+      events.push('missing');
+      return new Response(null, { status: 404 });
+    } } };
+    assert.equal(await (await worker.fetch(request(path), absent)).text(), 'dynamic');
+    assert.deepEqual(events.splice(0), ['missing', 'ledger', 'dynamic']);
+    deny = true;
+    assert.equal((await worker.fetch(request(path), absent)).status, 503);
+    assert.deepEqual(events.splice(0), ['missing', 'ledger']);
+    deny = false;
+    assert.equal((await worker.fetch(request(path), { ...absent, PRIVATE_READBACK: true })).status, 503);
+    assert.equal((await worker.fetch(request(path, { rsc: '1', 'x-deployment-id': deployment }), absent)).status, 503);
+    assert.deepEqual(events.splice(0), ['missing', 'missing']);
+    const unreachable = createCatalogueWorker(config, async () => {
+      events.push('offline');
+      throw Error('origin unavailable');
+    });
+    const failed = await unreachable.fetch(request(path), absent);
+    assert.equal(failed.status, 503);
+    assert.equal(failed.headers.get('cache-control'), 'private, no-store');
+    assert.deepEqual(events.splice(0), ['missing', 'ledger', 'offline']);
+    for (const status of [403, 429, 503]) {
+      const offline = createCatalogueWorker(config, req => {
+        events.push(req.redirect);
+        return new Response(null, { status });
+      });
+      const fallback = await offline.fetch(request(path), absent);
+      assert.equal(fallback.status, status);
+      if (status === 503) assert.match(fallback.headers.get('cache-control'), /no-store/);
+      assert.deepEqual(events.splice(0), ['missing', 'ledger', 'manual']);
+    }
     const key = '/' + source.index[path].sha + '.bin';
     source.assets.get(key)[0] ^= 1;
     assert.equal((await worker.fetch(request(path), env)).status, 503);
