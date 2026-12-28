@@ -483,11 +483,15 @@ test('full refresh reuses only pinned rows and binds live-only identities and st
       const batch = rows.slice(offset, offset + 250).map(item => ({
         id: item.id, signature: hash(item), item: known[item.id] === hash(item) ? null : item,
       }));
-      edit(batch, offset);
-      if (sql.includes('string_agg')) return [{
-        n: batch.length, last: batch.at(-1)?.id ?? null,
-        digest: createHash('sha256').update(batch.map(row => row.signature).join('')).digest('hex'),
-      }];
+      if (sql.includes('string_agg')) {
+        const response = {
+          n: batch.length, last: batch.at(-1)?.id ?? null,
+          digest: createHash('sha256').update(batch.map(row => row.signature).join('')).digest('hex'),
+          changes: batch.filter(row => row.item !== null),
+        };
+        edit(response, offset);
+        return [response];
+      }
       return batch;
     },
   });
@@ -511,15 +515,89 @@ test('full refresh reuses only pinned rows and binds live-only identities and st
   await assert.rejects(refresh(null, 'wrong'), /Untrusted/);
   await assert.rejects(refresh(tx(2, initial.slice(0, -1))), /Incomplete/);
   for (const mutate of [
-    batch => batch.reverse(),
-    batch => { batch[0].id = 'unknown'; },
-    batch => { batch[0].signature = 'f'.repeat(64); },
-    batch => { batch[0].item = initial[0]; },
-    batch => { batch[249].item = null; },
-    batch => { batch[249].item = { ...changed[249], is_adult: true }; },
+    page => page.n--,
+    page => { page.last = 'wrong'; },
+    page => { page.digest = 'f'.repeat(64); },
+    page => page.changes.pop(),
+    page => page.changes.push(page.changes[0]),
+    page => { page.changes[0].id = 'unknown'; },
+    page => { page.changes[0].signature = 'f'.repeat(64); },
+    page => { page.changes[0].item = initial[0]; },
+    page => { page.changes[0].item = null; },
+    page => { page.changes[0].item = { ...changed[249], is_adult: true }; },
   ]) {
-    await assert.rejects(refresh(tx(2, changed, (batch, offset) => { if (!offset) mutate(batch); })));
+    await assert.rejects(refresh(tx(2, changed, (page, offset) => { if (!offset) mutate(page); })));
   }
+  // Shift the page boundary by adding an identity, rename another and
+  // remove the old last row. Only the two changed identities need bodies.
+  const moved = [{ ...sample, id: '0000a', slug: 'added' }, ...initial.slice(0, -1)]
+    .sort((a, b) => a.id < b.id ? -1 : 1);
+  moved[249] = { ...moved[249], slug: 'renamed' };
+  const admitted = { ...scope, inventory: [...moved].reverse() };
+  const delta = await refreshPublicDocuments(tx(3, moved), admitted, base.baseline, base.baselineDigest);
+  assert.equal(delta.reused, 249);
+  assert.deepEqual(delta.liveSlugs, []);
+  const fresh = await capturePublicDocuments(tx(3, moved), admitted);
+  assert.deepEqual(delta.stamp, fresh.stamp);
+  assert.deepEqual(delta.data, fresh.data);
+  assert.deepEqual(delta.studio, fresh.studio);
+  await checkPublicDocuments(tx(4, moved), admitted, delta.stamp);
+  await assert.rejects(refresh(tx(3, moved)));
+  await assert.rejects(refreshPublicDocuments(tx(3, initial), admitted, base.baseline, base.baselineDigest));
+  const smaller = initial.slice(0, 250);
+  const exact = await refreshPublicDocuments(tx(3, smaller), { ...scope, inventory: smaller },
+    base.baseline, base.baselineDigest);
+  assert.equal(exact.reused, 250);
+  assert.equal(exact.baseline.rows.length, 250);
   base.baseline.rows[0].item.title = 'Modified';
   await assert.rejects(refresh(null), /Untrusted/);
+});
+
+test('PostgreSQL renewal preserves byte parity through RLS removal, insertion and rename', async t => {
+  const { createRequire } = await import('node:module');
+  let PGlite;
+  try { ({ PGlite } = createRequire(import.meta.url)('@electric-sql/pglite')); }
+  catch (error) {
+    if (error.code !== 'MODULE_NOT_FOUND') throw error;
+    return t.skip('Optional disposable PostgreSQL fixture requires @electric-sql/pglite');
+  }
+  const { refreshPublicDocuments, checkPublicDocuments } = await import('./public-document-pack.mjs');
+  const db = new PGlite();
+  t.after(() => db.close());
+  const columns = GAME_BUILD_COLUMNS.filter(c => c !== 'has_player_sample')
+    .map(c => '"' + c + '" ' + ({ id: 'uuid primary key', slug: 'text', title: 'text',
+      is_adult: 'boolean', steam_app_id: 'bigint' }[c] ?? 'jsonb'));
+  await db.exec('CREATE ROLE anon; CREATE TABLE games(' + columns.join(',') +
+    ',current_players int, players_updated_at timestamptz, visible boolean default true);' +
+    'ALTER TABLE games ENABLE ROW LEVEL SECURITY; GRANT SELECT ON games TO anon;' +
+    'CREATE POLICY visible_games ON games FOR SELECT TO anon USING(visible)');
+  const id = i => '00000000-0000-4000-8000-' + String(i).padStart(12, '0');
+  const before = Array.from({ length: 251 }, (_, i) => ({ id: id(i + 1), slug: 'game-' + i }));
+  await db.query("INSERT INTO games (id,slug,title,is_adult) SELECT id,slug,'Example',false " +
+    'FROM jsonb_to_recordset($1::jsonb) AS r(id uuid,slug text)', [JSON.stringify(before)]);
+  const read = async fn => {
+    await db.exec("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY; SET LOCAL ROLE anon; SET LOCAL statement_timeout='1200ms'");
+    try {
+      return await fn({ unsafe: async (sql, args = []) => (await db.query(sql, args)).rows });
+    } finally { await db.exec('ROLLBACK'); }
+  };
+  const scope = { inventory: before, revision: visibilityExclusions };
+  const first = await read(tx => refreshPublicDocuments(tx, scope));
+  await db.query('UPDATE games SET visible=false WHERE id=$1', [id(251)]);
+  await db.query("UPDATE games SET slug='changed' WHERE id=$1", [id(249)]);
+  await db.query("INSERT INTO games(id,slug,title,is_adult) VALUES($1,'added','New',false)", [id(0)]);
+  const renew = target => read(tx => refreshPublicDocuments(tx, target, first.baseline, first.baselineDigest));
+  await assert.rejects(renew(scope));
+  const updated = { ...scope, inventory: [{ id: id(0), slug: 'added' }, ...before.slice(0, 250)
+    .map(r => r.id === id(249) ? { ...r, slug: 'changed' } : r)] };
+  const next = await renew(updated);
+  const full = await read(tx => refreshPublicDocuments(tx, updated));
+  assert.equal(next.reused, 249);
+  assert.deepEqual(next.manifest, full.manifest);
+  assert.deepEqual(next.data, full.data);
+  assert.equal(next.stamp.digest, full.stamp.digest);
+  assert(!next.baseline.rows.some(row => row.item.id === id(251)));
+  await read(tx => checkPublicDocuments(tx, updated, next.stamp));
+  await db.query('UPDATE games SET visible=false WHERE id=$1', [id(100)]);
+  await assert.rejects(read(tx => checkPublicDocuments(tx, updated, next.stamp)));
 });

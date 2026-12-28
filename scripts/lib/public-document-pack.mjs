@@ -138,17 +138,25 @@ export async function refreshPublicDocuments(tx, options, previous, pinnedDigest
     prior = JSON.parse(JSON.stringify(previous));
     if (prior.revision !== scope.revision || !Number.isSafeInteger(prior.started) ||
         prior.started <= 0 || !Array.isArray(prior.rows) ||
-        prior.rows.length !== scope.inventory?.length)
+        !prior.rows.length || prior.rows.length > 10000)
       throw Error('Invalid full snapshot');
-    const allowed = new Map(scope.inventory.map(({ id, slug }) => [id, slug]));
+    const pinned = new Map();
     let last;
     for (const { item, signature } of prior.rows) {
-      if (!item || typeof item.id !== 'string' || !allowed.has(item.id) ||
-          allowed.get(item.id) !== item.slug || (last && last >= item.id) ||
+      if (!item || typeof item.id !== 'string' || !item.id || typeof item.slug !== 'string' ||
+          (last && last >= item.id) ||
           typeof signature !== 'string' || !/^[a-f0-9]{64}$/.test(signature))
         throw Error('Full snapshot inventory changed');
       last = item.id;
+      pinned.set(item.id, { item, signature });
     }
+    // The new independent admission list determines membership and page
+    // boundaries. Never carry a removed or renamed identity forward.
+    prior.rows = [...scope.inventory].sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+      .map(({ id, slug }) => {
+        const old = pinned.get(id);
+        return old?.item.slug === slug ? old : { item: { id, slug }, signature: null };
+      });
   }
   const cache = { prior: prior?.rows, rows: [], reused: 0 };
   const { records, stamp } = await publicSnapshot(tx, scope, 'capture', prior?.started, false, cache);
@@ -451,16 +459,20 @@ async function publicSnapshot(
       (selection ?? (cursor ? 'WHERE id > $1::uuid ' : '') + 'ORDER BY id LIMIT 250') + ') g';
     let query = 'SELECT ' + projection + pageSource;
     if (previous) {
-      const known = Object.fromEntries(previous.map(({ item, signature }) => [item.id, signature]));
+      const known = Object.fromEntries(previous.filter(r => r.signature).map(({ item, signature }) => [item.id, signature]));
       args.push(JSON.stringify(known));
       // Project and sign each row once. Only changed rows cross the network
       // in full. The driver still checks the ordered IDs against its baseline.
       query = 'WITH page AS MATERIALIZED (SELECT g.id, row_to_json(g) AS body' + pageSource +
         "), signed AS MATERIALIZED (SELECT id, body, encode(sha256(convert_to(body::text,'UTF8')),'hex') AS signature FROM page)" +
-        ' SELECT id, signature, CASE WHEN ($' + args.length + '::jsonb ->> id::text) = signature' +
-        ' THEN NULL ELSE body END AS item FROM signed ORDER BY id';
+        ' SELECT count(*)::int AS n, max(id::text COLLATE "C") AS last,' +
+        " encode(sha256(convert_to(coalesce(string_agg(signature, '' ORDER BY id), ''),'UTF8')),'hex') AS digest," +
+        " coalesce(json_agg(json_build_object('id', id, 'signature', signature, 'item', body) ORDER BY id)" +
+        ' FILTER (WHERE ($' + args.length + '::jsonb ->> id::text) IS DISTINCT FROM signature),' +
+        " '[]'::json) AS changes FROM signed";
     }
-    const batch = await tx.unsafe(query, args);
+    const response = await tx.unsafe(query, args);
+    const batch = previous ? expandPage(previous, response) : response;
     if (mode === 'check') {
       const { n, last, digest } = batch[0] ?? {};
       if (
@@ -519,11 +531,36 @@ async function publicSnapshot(
       if (cache) cache.rows.push({ item, signature });
       records.push(item);
     }
-    proof.update(pageHash.digest('hex'));
+    const pageDigest = pageHash.digest('hex');
+    if (previous && pageDigest !== response[0].digest) throw Error('Full snapshot page digest mismatch');
+    proof.update(pageDigest);
     if (batch.length < size) {
       if (records.length !== inventory.length) throw Error('Incomplete public inventory');
       return { records, stamp: { started, digest: proof.digest('hex') } };
     }
   }
   throw Error('Exceeded public inventory budget');
+}
+
+
+// Rebuild a complete ordered page only from the pinned baseline and changes
+// returned in this transaction. The caller recomputes the page digest before
+// accepting any of the reconstructed rows, including entirely unchanged pages.
+function expandPage(previous, response) {
+  const { n, last, changes } = response[0] ?? {};
+  if (response.length !== 1 || n !== previous.length || last !== (previous.at(-1)?.item.id ?? null) ||
+      !Array.isArray(changes) || changes.length > n) throw Error('Incomplete public inventory page');
+  let i = 0;
+  const rows = previous.map(({ item, signature }) => {
+    const change = changes[i];
+    if (change && change.id === item.id) {
+      if (!change.item || change.item.id !== item.id) throw Error('Invalid changed record');
+      i++;
+      return change;
+    }
+    if (!signature) throw Error('Missing new public record');
+    return { id: item.id, signature, item: null };
+  });
+  if (i !== changes.length) throw Error('Unadmitted or unordered public records');
+  return rows;
 }
