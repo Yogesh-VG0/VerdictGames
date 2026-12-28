@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { unstable_rethrow } from "next/navigation";
-import { comparisonSlug, readComparison } from "./read-comparison";
+import { comparisonSlug, readPageComparison } from "./read-comparison";
 import ComparisonPicker from "./ComparisonPicker";
 import { cn } from "@/lib/utils";
 import { displaySteamReviewEvidence, verdictConfidencePercent } from '@/lib/utils/scoring';
@@ -127,7 +127,7 @@ export default async function ComparePage({ searchParams }: { searchParams: Prom
   let failed = false;
   if (g1 || g2) {
     try {
-      result = await readComparison(g1 || g2, g2 || g1);
+      result = await readPageComparison(g1 || g2, g2 || g1);
     } catch (error) {
       unstable_rethrow(error);
       failed = true;

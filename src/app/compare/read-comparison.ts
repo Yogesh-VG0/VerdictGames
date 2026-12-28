@@ -8,16 +8,36 @@ import { applyPublishedIgdb, applyPublishedMetadata, readPreparedComparison, typ
 
 export const comparisonSlug = /^[a-z0-9-]{1,100}$/;
 
-// One projection for shared links and API callers. The single-game selector
-// uses a self-pair so its identity and evidence follow the same policy.
+// Keep public-safety text, release evidence and identity fields even when
+// the page does not render them. Prepared publications and API clients
+// still receive the full record for metadata projection.
+const comparePageColumns = [
+  "id", "slug", "title", "cover_image", "rawg_id", "igdb_id", "steam_app_id",
+  "description", "is_adult", "tags", "genres", "platforms", "developer", "publisher",
+  "release_date", "release_status", "is_provisional", "verdict_label", "verdict_score",
+  "score", "confidence", "community_score", "critic_score", "user_score", "review_count",
+  "igdb_rating", "rawg_metacritic", "steam_total_count", "steam_rating_label", "score_source",
+  "price_deal_url", "is_free", "price_current", "price_currency", "monetization",
+  "current_players", "players_updated_at", "hltb_main", "last_enriched_at", "is_featured_manual",
+] satisfies readonly (keyof GameRow)[];
+
+export function readPageComparison(g1: string, g2: string) {
+  return loadComparison(g1, g2, null, "page");
+}
+
 export async function readComparison(g1: string, g2: string, publication: PublicationProjection | null = null) {
+  return loadComparison(g1, g2, publication, "api");
+}
+
+async function loadComparison(g1: string, g2: string, publication: PublicationProjection | null, view: "api" | "page") {
   if (withdrawnCatalogueFallback('/game/' + g1) || withdrawnCatalogueFallback('/game/' + g2)) return null;
   if (!hasPublicSupabaseEnv()) throw new Error("Comparison unavailable");
   const supabase = getPublicSupabase();
   const prepared = await readPreparedComparison(g1, g2, publication);
 
   const read = async (column: 'id' | 'slug', values: string[]) => {
-    const { data, error } = await supabase.from('games').select('*').in(column, values) as { data: GameRow[] | null; error: unknown };
+    const fields = view === 'page' && column === 'slug' ? comparePageColumns.join(',') : '*';
+    const { data, error } = await supabase.from('games').select(fields).in(column, values) as { data: GameRow[] | null; error: unknown };
     if (error) throw error;
     return (data ?? []).filter(row => isPublicSafeGame(row) && !hasUnavailableStatus(row));
   };
