@@ -448,6 +448,32 @@ async function publicSnapshot(
         signature +
         ", '' ORDER BY g.id), ''),'UTF8')),'hex') AS digest"
       : 'row_to_json(g) AS item' + (mode === 'capture' ? ', ' + signature + ' AS signature' : '');
+  // Group digest reads without changing 250-row boundaries or the
+  // terminal empty page. Each cursor must match the admitted inventory.
+  if (mode === 'check' && !pilot && inventory.length >= 750) {
+    const ordered = [...expected.keys()].sort();
+    const pages = Math.floor(ordered.length / 250) + 1;
+    for (let start = 0; start < pages; start += 3) {
+      const args = [];
+      const reads = [];
+      for (let page = start; page < Math.min(start + 3, pages); page++) {
+        const where = page ? 'WHERE id > $' + args.push(ordered[page * 250 - 1]) + '::uuid ' : '';
+        reads.push('SELECT ' + page + ' AS ordinal, ' + projection +
+          ' FROM (SELECT ' + fields + ' FROM public.games ' + where + 'ORDER BY id LIMIT 250) g');
+      }
+      const rows = await tx.unsafe(reads.join(' UNION ALL ') + ' ORDER BY ordinal', args);
+      if (rows.length !== reads.length) throw Error('Incomplete public projection');
+      for (const [index, row] of rows.entries()) {
+        const page = start + index;
+        const n = Math.min(250, ordered.length - page * 250);
+        if (row.ordinal !== page || row.n !== n ||
+            row.last !== (n ? ordered[page * 250 + n - 1] : null) ||
+            !/^[a-f0-9]{64}$/.test(row.digest ?? '')) throw Error('Public projection changed during verification');
+        proof.update(row.digest);
+      }
+    }
+    return { stamp: { started, digest: proof.digest('hex') } };
+  }
   const records = [];
   let cursor,
     checked = 0;
