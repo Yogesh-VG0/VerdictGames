@@ -17,5 +17,17 @@ FROM pg_index
 WHERE indexrelid = 'public.idx_games_related_driving_flight'::regclass
   AND indrelid = 'public.games'::regclass;
 
+SELECT to_regclass('public.idx_games_related_balance') IS NULL AS missing_balance \gset
+\if :missing_balance
+CREATE INDEX CONCURRENTLY idx_games_related_balance ON public.games(id)
+WHERE cover_image IS NOT NULL AND cover_image <> ''
+  AND tags @> ARRAY['balance']::text[];
+\endif
+
+SELECT indisvalid, indisready, indislive, pg_get_indexdef(indexrelid)
+FROM pg_index
+WHERE indexrelid = 'public.idx_games_related_balance'::regclass
+  AND indrelid = 'public.games'::regclass;
+
 RESET statement_timeout;
 RESET lock_timeout;
