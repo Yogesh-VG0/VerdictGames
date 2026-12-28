@@ -1,0 +1,147 @@
+// SSO-protected trial only. Never proxy arbitrary requests or caller credentials.
+const origin = 'https://verdictgames-catalogue-release.yogeshvadivel456.workers.dev';
+const closed = (status, stage) =>
+  new Response(null, {
+    status,
+    headers: {
+      'cache-control': 'private, no-store',
+      'x-robots-tag': 'noindex',
+      'x-vg-bridge': stage,
+    },
+  });
+export function createPreviewBridge({ deployment, generation, paths }, send = fetch) {
+  if (
+    !/^vgcat-[a-f0-9]{32}$/.test(deployment) ||
+    !/^[a-f0-9]{64}$/.test(generation) ||
+    !Array.isArray(paths) ||
+    !paths.length ||
+    paths.length > 20000 ||
+    paths.some(
+      (path) =>
+        typeof path !== 'string' ||
+        !/^\/(?:game\/[a-z0-9_-]{1,100}|developers\/[a-z0-9_-]{1,150})$/.test(path),
+    )
+  )
+    throw Error('Invalid catalogue manifest');
+  const routes = new Set(paths);
+  if (routes.size !== paths.length) throw Error('Duplicate catalogue route');
+  return async function bridge(req) {
+    const h = req.headers,
+      url = new URL(req.url);
+    if (
+      process.env.VERCEL_ENV !== 'preview' ||
+      h.get('x-vg-catalogue-trial') !== deployment ||
+      !routes.has(url.pathname) ||
+      !['GET', 'HEAD'].includes(req.method) ||
+      [
+        'authorization',
+        'cookie',
+        'next-action',
+        'range',
+        'x-vg-origin',
+        'x-prerender-revalidate',
+        'x-http-method-override',
+        'x-middleware-subrequest',
+      ].some((k) => h.has(k))
+    )
+      return closed(404, 'selection');
+    const history = req.method === 'HEAD',
+      rsc = h.get('rsc');
+    if (url.search && !(rsc === '1' && /^\?_rsc=[a-zA-Z0-9_-]{1,96}$/.test(url.search)))
+      return closed(409, 'query');
+    if (
+      history !== h.has('x-verdict-history') ||
+      history !== h.has('x-verdict-pilot-generation') ||
+      (rsc !== null && (history || rsc !== '1' || h.get('x-deployment-id') !== deployment)) ||
+      (!rsc &&
+        [
+          'next-router-segment-prefetch',
+          'next-router-prefetch',
+          'next-router-state-tree',
+          'next-url',
+        ].some((k) => h.has(k)))
+    )
+      return closed(409, 'version');
+    const key = process.env.VERDICT_CATALOGUE_ORIGIN_KEY;
+    if (!/^[a-f0-9]{64}$/.test(key ?? '')) return closed(503, 'configuration');
+    if (h.has('x-vg-readiness')) {
+      const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(key));
+      return closed(
+        Array.from(new Uint8Array(d), (b) => b.toString(16).padStart(2, '0')).join('') ===
+          h.get('x-vg-readiness')
+          ? 204
+          : 403,
+        'ready',
+      );
+    }
+    const outgoing = new Headers({ 'accept-encoding': 'identity', 'x-vg-origin': key });
+    for (const k of [
+      'rsc',
+      'x-deployment-id',
+      'next-router-segment-prefetch',
+      'x-verdict-history',
+      'x-verdict-pilot-generation',
+    ]) {
+      if (h.has(k)) outgoing.set(k, h.get(k));
+    }
+    try {
+      const res = await send(origin + url.pathname + url.search, {
+        method: req.method,
+        headers: outgoing,
+        redirect: 'manual',
+        cache: 'no-store',
+        signal: AbortSignal.timeout(5500),
+      });
+      if (
+        res.headers.has('location') ||
+        res.headers.has('set-cookie') ||
+        res.headers.get('cache-control') !== 'private, no-store'
+      )
+        return closed(503, 'policy');
+      // Distinguish a private origin denial from a changed representation.
+      // Never send arbitrary origin headers or the denial body to the caller.
+      if (res.status === 404) {
+        const stage = res.headers.get('x-vg-stage');
+        const known = ['origin', 'missing', 'format', 'different', 'input', 'route', 'dispatch'];
+        return closed(503, known.includes(stage) ? 'denied-' + stage : 'denied');
+      }
+      if (history) {
+        if (
+          res.status !== 204 ||
+          res.headers.get('x-verdict-history') !== h.get('x-verdict-history') ||
+          res.headers.get('x-verdict-pilot-generation') !== generation ||
+          h.get('x-verdict-pilot-generation') !== generation
+        )
+          return closed(503, 'history');
+      } else if (
+        res.status !== 200 ||
+        res.headers.get('x-nextjs-deployment-id') !== deployment ||
+        !(res.headers.get('content-type') || '').startsWith(rsc ? 'text/x-component' : 'text/html')
+      )
+        return closed(503, 'content');
+      const headers = new Headers({
+        'x-robots-tag': 'noindex',
+        'cdn-cache-control': 'no-store',
+        'vercel-cdn-cache-control': 'no-store',
+      });
+      for (const k of [
+        'content-type',
+        'cache-control',
+        'x-verdict-history',
+        'x-verdict-pilot-generation',
+        'x-nextjs-deployment-id',
+        'referrer-policy',
+        'content-security-policy',
+        'strict-transport-security',
+        'x-content-type-options',
+        'permissions-policy',
+        'x-frame-options',
+        'vary',
+      ])
+        if (res.headers.has(k)) headers.set(k, res.headers.get(k));
+      return new Response(history ? null : res.body, { status: res.status, headers });
+    } catch {
+      return closed(503, 'transport');
+    }
+  };
+}

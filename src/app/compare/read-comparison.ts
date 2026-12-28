@@ -21,6 +21,13 @@ const comparePageColumns = [
   "current_players", "players_updated_at", "hltb_main", "last_enriched_at", "is_featured_manual",
 ] satisfies readonly (keyof GameRow)[];
 
+// With one selection the picker renders a title and a poster. Keep all
+// identity, safety and release inputs even though no scores are displayed.
+const pickerColumns = [
+  "id", "slug", "title", "cover_image", "rawg_id", "igdb_id", "steam_app_id",
+  "description", "is_adult", "tags", "genres", "release_status", "release_date",
+] satisfies readonly (keyof GameRow)[];
+
 export function readPageComparison(g1: string, g2: string) {
   return loadComparison(g1, g2, null, "page");
 }
@@ -35,8 +42,9 @@ async function loadComparison(g1: string, g2: string, publication: PublicationPr
   const supabase = getPublicSupabase();
   const prepared = await readPreparedComparison(g1, g2, publication);
 
+  const picker = view === 'page' && g1 === g2;
   const read = async (column: 'id' | 'slug', values: string[]) => {
-    const fields = view === 'page' && column === 'slug' ? comparePageColumns.join(',') : '*';
+    const fields = view === 'page' && column === 'slug' ? (picker ? pickerColumns : comparePageColumns).join(',') : '*';
     const { data, error } = await supabase.from('games').select(fields).in(column, values) as { data: GameRow[] | null; error: unknown };
     if (error) throw error;
     return (data ?? []).filter(row => isPublicSafeGame(row) && !hasUnavailableStatus(row));
@@ -55,8 +63,12 @@ async function loadComparison(g1: string, g2: string, publication: PublicationPr
     }
   }
   if (publication) throw new Error("Reserved comparison projection is unavailable.");
-  const fallback = await read('slug', [g1, g2]);
+  const fallback = await read('slug', picker ? [g1] : [g1, g2]);
   const first = fallback.find(row => row.slug === g1);
+  if (picker && first) {
+    const selected = mapGameRow(first);
+    return { games: { game1: selected, game2: selected }, certificate: null };
+  }
   const second = fallback.find(row => row.slug === g2);
   if (!first || !second) return null;
   return { games: { game1: mapGameRow(first), game2: mapGameRow(second) }, certificate: null };
