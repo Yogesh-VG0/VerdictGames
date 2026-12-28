@@ -33,6 +33,7 @@ test('preview credentials stay inside the bridge and session requests never reac
       headers: {
         'x-nextjs-deployment-id': deployment,
         'content-type': 'text/html',
+        'server-timing': 'verdict-pilot;desc="' + generation + '"',
         'cache-control': 'private, no-store',
       },
     });
@@ -78,7 +79,9 @@ test('preview credentials stay inside the bridge and session requests never reac
     204,
   );
   assert.equal(n, 0);
-  assert.equal((await request({ 'x-vercel-protection-bypass': 'test' })).status, 200);
+  const doc = await request({ 'x-vercel-protection-bypass': 'test' });
+  assert.equal(doc.status, 200);
+  assert.equal(doc.headers.get('server-timing'), 'verdict-pilot;desc="' + generation + '"');
   assert.equal(n, 1);
   send = async () => new Response('leak', { headers: { 'set-cookie': 'test=1' } });
   assert.equal((await request()).status, 503);
@@ -89,9 +92,15 @@ test('preview credentials stay inside the bridge and session requests never reac
   send = async () =>
     new Response(null, {
       status: 204,
-      headers: { ...headers, 'cache-control': 'private, no-store' },
+      headers: {
+        ...headers,
+        'x-verdict-revision': '4.' + 'b'.repeat(64),
+        'cache-control': 'private, no-store',
+      },
     });
-  assert.equal((await request(headers, path, 'HEAD')).status, 204);
+  const restored = await request(headers, path, 'HEAD');
+  assert.equal(restored.status, 204);
+  assert.equal(restored.headers.get('x-verdict-revision'), '4.' + 'b'.repeat(64));
   assert.equal(
     (await request({ ...headers, 'x-verdict-pilot-generation': '0'.repeat(64) }, path, 'HEAD'))
       .status,
@@ -283,4 +292,79 @@ test('Next retains private and incompatible requests and never retries an origin
     assert.equal(result.headers.get('cache-control'), 'private, no-store');
   }
   assert.equal(count, 3);
+});
+
+test('native browser trials require the preview generation and preserve restoration metadata', async (t) => {
+  const { createNextTrial } = await import('./catalogue-bridge.mjs');
+  const saved = { ...process.env };
+  const keys = [
+    'VERCEL_ENV',
+    'VERDICT_CATALOGUE_ORIGIN_KEY',
+    'VERDICT_CATALOGUE_BROWSER_GENERATION',
+  ];
+  t.after(() => {
+    for (const k of keys) {
+      if (saved[k] === undefined) delete process.env[k];
+      else process.env[k] = saved[k];
+    }
+  });
+  const generation = '6'.repeat(64),
+    deployment = 'vgcat-' + '7'.repeat(32),
+    path = '/game/example';
+  const marker = 'verdict-pilot;desc="' + generation + '"',
+    revision = '4.' + 'b'.repeat(64);
+  let valid = true,
+    calls = 0;
+  const trial = createNextTrial(
+    { generation, deployment, paths: [path] },
+    Date.now() + 60000,
+    async (_, init) => {
+      calls++;
+      const [, , , kind, , nonce] = JSON.parse(init.body);
+      const headers = { 'cache-control': 'private, no-store' };
+      if (kind === 'history')
+        return new Response(null, {
+          status: 204,
+          headers: {
+            ...headers,
+            'x-verdict-pilot-generation': generation,
+            'x-verdict-history': nonce,
+            ...(valid ? { 'x-verdict-revision': revision } : {}),
+          },
+        });
+      return new Response('ok', {
+        headers: {
+          ...headers,
+          'content-type': 'text/html',
+          'x-nextjs-deployment-id': deployment,
+          'server-timing': valid ? marker : 'verdict-pilot;desc="wrong"',
+        },
+      });
+    },
+  );
+  const req = (headers = {}, method = 'GET') =>
+    new Request('https://private.invalid' + path, { headers, method });
+  process.env.VERCEL_ENV = 'preview';
+  process.env.VERDICT_CATALOGUE_ORIGIN_KEY = '9'.repeat(64);
+  delete process.env.VERDICT_CATALOGUE_BROWSER_GENERATION;
+  assert.equal(await trial(req()), null);
+  process.env.VERDICT_CATALOGUE_BROWSER_GENERATION = '0'.repeat(64);
+  assert.equal(await trial(req()), null);
+  process.env.VERDICT_CATALOGUE_BROWSER_GENERATION = generation;
+  for (const key of ['cookie', 'authorization', 'x-vg-catalogue-trial'])
+    assert.equal(await trial(req({ [key]: 'other' })), null);
+  process.env.VERCEL_ENV = 'production';
+  assert.equal(await trial(req()), null);
+  assert.equal(calls, 0);
+  process.env.VERCEL_ENV = 'preview';
+  assert.equal((await trial(req())).headers.get('server-timing'), marker);
+  const history = req(
+    { 'x-verdict-history': crypto.randomUUID(), 'x-verdict-pilot-generation': generation },
+    'HEAD',
+  );
+  assert.equal((await trial(history)).headers.get('x-verdict-revision'), revision);
+  valid = false;
+  assert.equal((await trial(req())).status, 503);
+  assert.equal((await trial(history)).status, 503);
+  assert.equal(calls, 4);
 });
