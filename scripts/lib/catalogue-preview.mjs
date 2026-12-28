@@ -44,6 +44,10 @@ function client({ checked, release, root, manifest }) {
 // here. Only immutable browser files from the prior generation may carry over.
 export function stageCataloguePreview(out, current, previous) {
   if (existsSync(out)) throw Error('Output already exists');
+  const { graphs, deployment, generation, paths, release } = inspectTrial(current, previous);
+  return stageEdge(out, graphs, deployment, generation, paths, release);
+}
+function inspectTrial(current, previous) {
   const { release, paths } = current;
   const graphs = [client(current)];
   const { deployment, generation } = release;
@@ -67,6 +71,9 @@ export function stageCataloguePreview(out, current, previous) {
       throw Error('Catalogue refresh must advance both version identifiers');
     graphs.push(client(previous));
   }
+  return { graphs, deployment, generation, paths, release };
+}
+function stageEdge(out, graphs, deployment, generation, paths, release) {
   const common = [
     'cookie',
     'authorization',
@@ -135,6 +142,55 @@ export function stageCataloguePreview(out, current, previous) {
       throw Error('Release changed while staging');
     renameSync(tmp, out);
     return { ...stats, routes: routes.length, deployment, generation };
+  } catch (err) {
+    rmSync(tmp, { recursive: true, force: true });
+    throw err;
+  }
+}
+
+// Generate a server-only module in a clean preview export. The normal build
+// never imports it. The caller supplies the existing Next proxy as fallback.
+export function stageNextTrial(out, current, previous, { proxy, configSource }) {
+  if (existsSync(out)) throw Error('Output already exists');
+  const { graphs, deployment, generation, paths, release } = inspectTrial(current, previous);
+  const tmp = mkdtempSync(join(dirname(out), '.next-trial-'));
+  try {
+    const once = (value, marker, replacement) => {
+      if (value.split(marker).length !== 2) throw Error('Unexpected Next preview source');
+      return value.replace(marker, replacement);
+    };
+    if (!proxy.includes('export async function middleware(')) throw Error('Unexpected entry point');
+    const guard = '  if (denial) return denial;';
+    const options = 'const nextConfig: NextConfig = {';
+    if (proxy.includes('trial.mjs') || configSource.includes('skipProxyUrlNormalize'))
+      throw Error('Already configured');
+    const appProxy = once(
+      proxy,
+      guard,
+      guard +
+        '\n  const trialResponse = await catalogueTrial(request);\n  if (trialResponse) return trialResponse;',
+    );
+    // Next strips Flight headers by default. Preserve them only in this
+    // isolated build and retain the application's withdrawal check first.
+    const nextConfig = once(configSource, options, options + '\n  skipProxyUrlNormalize: true,');
+    mkdirSync(join(tmp, 'src'));
+    mkdirSync(join(tmp, 'public'));
+    writeFileSync(
+      join(tmp, 'src/middleware.ts'),
+      "import catalogueTrial from './trial.mjs';\n" + appProxy,
+    );
+    writeFileSync(join(tmp, 'next.config.ts'), nextConfig);
+    const stats = stageCatalogueClient(join(tmp, 'public'), graphs);
+    const source = readFileSync(new URL('./catalogue-bridge.mjs', import.meta.url), 'utf8');
+    const config = JSON.stringify({ deployment, generation, paths });
+    writeFileSync(
+      join(tmp, 'src/trial.mjs'),
+      source + '\nexport default createNextTrial(' + config + ',' + release.expires + ');\n',
+    );
+    if (Date.now() >= release.expires || existsSync(out))
+      throw Error('Release changed while staging');
+    renameSync(tmp, out);
+    return { ...stats, deployment, generation };
   } catch (err) {
     rmSync(tmp, { recursive: true, force: true });
     throw err;

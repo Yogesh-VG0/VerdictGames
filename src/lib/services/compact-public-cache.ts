@@ -37,6 +37,7 @@ export function decodePublic<T>(entry: Stored<T>): T {
 export function compactPublicCache<Args extends unknown[], T>(
   read: (...args: Args) => Promise<T>, keys: string[],
   options: { revalidate: number; tags?: string[] },
+  shareRead?: (key: string, work: () => Promise<T>) => Promise<T>,
 ) {
   // Every render must still visit Next for its own tags and freshness.
   // Share only concurrent source work within this public namespace. Never
@@ -44,6 +45,9 @@ export function compactPublicCache<Args extends unknown[], T>(
   const pending = new Map<string, Promise<T>>();
   const source = (args: Args) => {
     const key = JSON.stringify(args);
+    // A deadline-aware source must see every waiting caller. Deduplicating
+    // here first would hand control of the shared transport to the first one.
+    if (shareRead && key.length <= 16_384) return shareRead(key, () => read(...args));
     const active = pending.get(key);
     if (active) return active;
     if (pending.size >= 32 || key.length > 16_384) return Promise.resolve().then(() => read(...args));

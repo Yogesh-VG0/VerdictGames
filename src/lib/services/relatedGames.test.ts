@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   cache: new Map<string, unknown>(), calls: [] as string[], fail: "", missing: false,
   rows: [] as Array<Record<string, unknown>>,
+  wait: undefined as undefined | ((signal: AbortSignal) => Promise<void>),
 }));
 vi.mock("next/cache", () => ({
   unstable_cache: (fn: (...args: unknown[]) => Promise<unknown>, keys: string[]) => async (...args: unknown[]) => {
@@ -36,7 +37,8 @@ vi.mock("@/lib/supabase/public", () => ({
           return builder;
         },
         limit: (count: number) => { limit = count; return builder; },
-        abortSignal: async () => {
+        abortSignal: async (signal: AbortSignal) => {
+          await mocks.wait?.(signal);
           mocks.calls.push("candidate");
           if (mocks.fail === "malformed") return { data: null, error: null };
           if (mocks.fail && mocks.calls.filter(x => x === "candidate").length === 2) {
@@ -50,6 +52,7 @@ vi.mock("@/lib/supabase/public", () => ({
   }),
 }));
 
+import { boundedHomepageRead } from "./homepage-budget";
 import * as mappers from "@/lib/db/mappers";
 import { getRelatedGamesForGame, precomputeRelatedGames, precomputeRelatedRankings } from "./relatedGames";
 import type { GameRow } from "@/lib/supabase/types";
@@ -93,6 +96,34 @@ beforeEach(() => {
 });
 
 describe("related-games candidate", () => {
+  it("keeps shared candidate work alive for a later caller with time remaining", async () => {
+    let release!: () => void;
+    const block = new Promise<void>(resolve => { release = resolve; });
+    const signals: AbortSignal[] = [];
+    const leader = new AbortController();
+    const timer = vi.spyOn(AbortSignal, "timeout").mockReturnValueOnce(leader.signal);
+    mocks.wait = async signal => {
+      signals.push(signal);
+      if (signals.length === 2) leader.abort(new DOMException("deadline", "TimeoutError"));
+      await block;
+      signal.throwIfAborted();
+    };
+    try {
+      const first = boundedHomepageRead(40, () => getRelatedGamesForGame(game, 4));
+      const second = boundedHomepageRead(1500, () => getRelatedGamesForGame(game, 4));
+      await expect(first).rejects.toMatchObject({ name: "TimeoutError" });
+      expect(signals).toHaveLength(2);
+      expect(signals.every(signal => !signal.aborted)).toBe(true);
+      release();
+      await expect(second).resolves.toHaveLength(4);
+      expect(mocks.calls.filter(x => x === "candidate")).toHaveLength(7);
+    } finally {
+      timer.mockRestore();
+      mocks.wait = undefined;
+      release();
+    }
+  });
+
   it("matches the default live result with the same public fixture and performs no database reads during precompute", async () => {
     const target = row(game.id, game.title, true, {
       slug: game.slug, genres: game.genres, tags: game.tags, platforms: game.platforms,

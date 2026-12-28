@@ -6,7 +6,7 @@ import { purchaserSummary } from "./steam-purchaser-summary";
 import { unstable_cache } from "next/cache";
 import { cache } from "react";
 import { withdrawnCatalogueFallback } from "@/lib/catalogue-withdrawal-fallback";
-import { boundedHomepageRead, currentHomepageSignal, homepageSignal } from "@/lib/services/homepage-budget";
+import { boundedHomepageRead, createBudgetedPublicRead, currentHomepageSignal, homepageSignal } from "@/lib/services/homepage-budget";
 import { RelatedDependencyError, relatedDatabaseError } from "@/lib/services/related-errors";
 import { createRelatedReadCoalescer } from "@/lib/services/related-read";
 import { mapGameRow } from "@/lib/db/mappers";
@@ -586,7 +586,7 @@ async function fetchRelatedGameTarget(slug: string): Promise<RelatedGameTarget |
   }
 }
 
-const coalesceRelatedTarget = createRelatedReadCoalescer<RelatedGameTarget | null>();
+const coalesceRelatedTarget = createBudgetedPublicRead<RelatedGameTarget | null>();
 const readCachedRelatedTarget = unstable_cache(
   (target: string) => coalesceRelatedTarget(target, () => fetchRelatedGameTarget(target)),
   ["related-target-v3"],

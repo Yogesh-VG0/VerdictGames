@@ -26,6 +26,32 @@ beforeEach(() => {
 });
 
 describe("related games route", () => {
+  it.each([[500, 7500], [4100, 3900]])("gives the complete result the remaining budget after %i ms", async (elapsed, remaining) => {
+    const timer = vi.spyOn(AbortSignal, "timeout");
+    const clock = vi.spyOn(performance, "now").mockReturnValue(100);
+    mocks.loadTarget.mockImplementationOnce(async () => {
+      clock.mockReturnValue(100 + elapsed);
+      return target;
+    });
+    const items = Array.from({ length: 6 }, (_, id) => ({ id }));
+    mocks.related.mockResolvedValueOnce(items);
+    const response = await handle();
+    expect(timer).toHaveBeenCalledWith(4500);
+    expect(timer).toHaveBeenCalledWith(remaining);
+    expect(await response.json()).toEqual({ success: true, data: items });
+  });
+
+  it("never starts a late query if the event loop has already consumed the deadline", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const clock = vi.spyOn(performance, "now").mockReturnValue(0);
+    mocks.loadTarget.mockImplementationOnce(async () => {
+      clock.mockReturnValue(8000);
+      return target;
+    });
+    expect((await handle()).status).toBe(503);
+    expect(mocks.related).not.toHaveBeenCalled();
+  });
+
   it.each(["", "0", "13", "1.1", "Infinity", "04", "1&limit=2"])("rejects an invalid limit before resolving the target (%s)", async limit => {
     const input = new NextRequest("https://verdict.games/api/games/target/related?limit=" + limit);
     const response = await GET(input, { params: Promise.resolve({ slug: "target" }) });

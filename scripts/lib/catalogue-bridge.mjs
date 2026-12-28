@@ -114,6 +114,7 @@ export function createPreviewBridge({ deployment, generation, paths }, send = fe
       if (history) {
         if (
           res.status !== 204 ||
+          !/^[1-9]\d*\.[a-f0-9]{64}$/.test(res.headers.get('x-verdict-revision') ?? '') ||
           res.headers.get('x-verdict-history') !== h.get('x-verdict-history') ||
           res.headers.get('x-verdict-pilot-generation') !== generation ||
           h.get('x-verdict-pilot-generation') !== generation
@@ -121,6 +122,7 @@ export function createPreviewBridge({ deployment, generation, paths }, send = fe
           return closed(503, 'history');
       } else if (
         res.status !== 200 ||
+        (!rsc && res.headers.get('server-timing') !== 'verdict-pilot;desc="' + generation + '"') ||
         res.headers.get('x-nextjs-deployment-id') !== deployment ||
         !(res.headers.get('content-type') || '').startsWith(rsc ? 'text/x-component' : 'text/html')
       )
@@ -145,9 +147,87 @@ export function createPreviewBridge({ deployment, generation, paths }, send = fe
         'vary',
       ])
         if (res.headers.has(k)) headers.set(k, res.headers.get(k));
+      // The history guard reads this marker from the original navigation,
+      // then verifies the current revision on a new, uncacheable HEAD.
+      if (history) headers.set('x-verdict-revision', res.headers.get('x-verdict-revision'));
+      else if (!rsc) headers.set('server-timing', res.headers.get('server-timing'));
       return new Response(history ? null : res.body, { status: res.status, headers });
     } catch {
       return closed(503, 'transport');
     }
+  };
+}
+
+// Only called by a separately staged Next preview. A null result resumes the
+// ordinary Next proxy, including mutation, visibility and session checks.
+export function createNextTrial(candidate, expires, send) {
+  const dispatch = createPreviewBridge(candidate, send);
+  const paths = new Set(candidate.paths);
+  return async function trial(req) {
+    const h = req.headers;
+    const url = new URL(req.url);
+    if (
+      process.env.VERCEL_ENV !== 'preview' ||
+      (h.has('x-vg-catalogue-trial')
+        ? h.get('x-vg-catalogue-trial') !== candidate.deployment
+        : process.env.VERDICT_CATALOGUE_BROWSER_GENERATION !== candidate.generation) ||
+      !paths.has(url.pathname) ||
+      !['GET', 'HEAD'].includes(req.method)
+    )
+      return null;
+
+    // An ordinary Next document may share a pathname with a packaged page.
+    // Only its own middleware may confirm the live revision on Back/Forward.
+    const packaged = h.has('x-verdict-pilot-generation');
+    if (req.method === 'HEAD' && !packaged) return null;
+    if (packaged && h.get('x-verdict-pilot-generation') !== candidate.generation)
+      return closed(503, 'history');
+    const history = h.has('x-verdict-history') || packaged;
+    const decline = () => (history ? closed(503, 'history') : null);
+    if (
+      [
+        'authorization',
+        'cookie',
+        'next-action',
+        'range',
+        'x-vg-origin',
+        'x-prerender-revalidate',
+        'x-http-method-override',
+        'x-middleware-subrequest',
+      ].some((key) => h.has(key)) ||
+      !Number.isSafeInteger(expires) ||
+      Date.now() >= expires
+    )
+      return decline();
+
+    // A normal browser does not repeat a test header on reload, Flight or
+    // history requests. Only a preview pinned to this generation opts in.
+    const bridge = () => {
+      const headers = new Headers(h);
+      headers.set('x-vg-catalogue-trial', candidate.deployment);
+      return dispatch({ method: req.method, url: req.url, headers });
+    };
+    if (history) return bridge();
+    if (req.method !== 'GET') return null;
+    if (h.has('rsc')) {
+      if (
+        h.get('rsc') !== '1' ||
+        h.get('x-deployment-id') !== candidate.deployment ||
+        (url.search && !/^\?_rsc=[a-zA-Z0-9_-]{1,96}$/.test(url.search))
+      )
+        return null;
+    } else if (
+      url.search ||
+      [
+        'next-router-segment-prefetch',
+        'next-router-prefetch',
+        'next-router-state-tree',
+        'next-url',
+        'x-deployment-id',
+      ].some((key) => h.has(key))
+    )
+      return null;
+    // A denial or failed live visibility check must never retry through Next.
+    return bridge();
   };
 }

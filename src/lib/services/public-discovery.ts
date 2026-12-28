@@ -7,7 +7,7 @@ import { isLegacySharedSteamListing } from '../utils/steam-identity.mjs';
 import { hasEarlyAccessSignal, hasKnownFullRelease, hasUnavailableStatus, hasUnreleasedStatus } from '../utils/release-status';
 import { reconcileStoreRelease } from '../utils/store-release-history.mjs';
 import { buildStudioDirectory, type StudioEntry } from './studio-directory';
-import { gzipSync, gunzipSync } from 'node:zlib';
+import { packSnapshot, unpackSnapshot } from './discovery-codec';
 import { unstable_cache } from 'next/cache';
 import { buildSearchApiPath, searchGamesStateToFilters, type SearchGamesState } from '@/lib/search';
 import { getPublicSupabase } from '@/lib/supabase/public';
@@ -90,13 +90,6 @@ export async function prepareDiscoverySnapshot(denied:string[], read:(
   return original;
 }
 
-function packSnapshot(index: object) {
-  const bytes = Buffer.from(JSON.stringify(index));
-  if (bytes.length > 16000000) return null;
-  const packed = gzipSync(bytes).toString('base64');
-  return packed.length <= 1500000 ? packed : null;
-}
-
 // One anonymous snapshot shared across filter combinations. Failed refreshes
 // throw before the cached value changes. Admission still runs on every route.
 // Next adds the callback source to the key, and the page and route bundles
@@ -118,18 +111,58 @@ const snapshot = unstable_cache((async (denied:string[], {day:utcDay}: ReturnTyp
   if (error) throw error;
   return classified.decode<Source>(data);
 });
-}).bind(null), ['discovery-public-v10',visibilityExclusions,evidenceRevision], {revalidate:21600,tags:['discovery-index','public-explore']});
+}).bind(null), ['discovery-public-v11',visibilityExclusions,evidenceRevision], {revalidate:21600,tags:['discovery-index','public-explore']});
 
-let current: {packed:string; index: ReturnType<typeof buildDiscoveryIndex> & ReturnType<typeof browseFacets> & { studios?: StudioEntry[] }} | undefined;
+// The previous release used a bound callback with this same native cache
+// identity. During rollout, prefer the current v10 window over older data.
+// Never rebuild or write compact data under a key a rollback would read.
+const legacy = unstable_cache((async ():Promise<string> => {
+  throw Error('No saved snapshot');
+}).bind(null) as typeof snapshot, ['discovery-public-v10',visibilityExclusions,evidenceRevision],
+{revalidate:21600,tags:['discovery-index','public-explore']});
+
+async function savedFallback(denied:string[], windows:ReturnType<typeof discoveryWindows>) {
+  // Never join a pending build from a saved-only read. A v10 cache miss
+  // cannot start a build because its callback unconditionally throws.
+  for (const [reader,window] of [[legacy,windows.current],[snapshot,windows.previous]] as const) {
+    try {
+      return await readSavedOnly(() => reader(denied,window));
+    } catch (error) {
+      const { unstable_rethrow } = await import('next/navigation');
+      unstable_rethrow(error);
+    }
+  }
+  return readSavedOnly(() => legacy(denied,windows.previous));
+}
+
+// Retain only the existing decoded object. A successful current-window read
+// may skip remote cache I/O for one Search freshness interval. The deadline
+// never slides and saved-only or previous-window reads never seed reuse.
+let current: {
+  reuse?: {key:string; started:number};
+  packed:string;
+  index: ReturnType<typeof buildDiscoveryIndex> & ReturnType<typeof browseFacets> & { studios?: StudioEntry[] };
+} | undefined;
 const shareBuild = sharePending<string>();
 async function readIndex() {
   const denied = checkedExclusions(process.env.VERDICT_DISCOVERY_EXCLUSIONS ?? '');
-  const windows = discoveryWindows(Date.now());
-  const build = shareBuild(JSON.stringify([denied,windows.current.id,evidenceRevision]),
-    () => snapshot(denied,windows.current));
-  const packed = await readCurrentOrSaved(build,
-    () => readSavedOnly(() => snapshot(denied,windows.previous)), finishAfterResponse);
-  return decodeIndex(packed);
+  const started = Date.now();
+  const windows = discoveryWindows(started);
+  const key = JSON.stringify([denied,windows.current.id,evidenceRevision]);
+  if (current?.reuse?.key === key && started >= current.reuse.started &&
+      started - current.reuse.started < 300_000) return current.index;
+  const build = shareBuild(key, () => snapshot(denied,windows.current));
+  const result = await readCurrentOrSaved(
+    build.then(packed => ({packed, fresh:true})),
+    async () => ({packed:await savedFallback(denied,windows), fresh:false}),
+    finishAfterResponse);
+  const index = decodeIndex(result.packed);
+  if (result.fresh && current && index?.rows?.length && index.years &&
+      Array.isArray(index.browse) && Array.isArray(index.upcoming) &&
+      Array.isArray(index.witnesses) && /^[0-9a-f]{64}$/.test(index.revision)) {
+    current.reuse = {key,started};
+  }
+  return index;
 }
 
 // Never join a full index build or start one after a ranking timeout. The
@@ -140,14 +173,14 @@ export async function savedBrowseIndex() {
   const packed = await readSavedOnly(() => snapshot(denied,windows.current)).catch(async error => {
     const { unstable_rethrow } = await import('next/navigation');
     unstable_rethrow(error);
-    return readSavedOnly(() => snapshot(denied,windows.previous));
+    return savedFallback(denied,windows);
   });
   return decodeIndex(packed);
 }
 
 function decodeIndex(packed: string) {
   if (current?.packed !== packed) {
-    const index = JSON.parse(gunzipSync(Buffer.from(packed,'base64'),{maxOutputLength:16000000}).toString('utf8'));
+    const index = unpackSnapshot(packed);
     current = {packed,index};
   }
   return current.index;

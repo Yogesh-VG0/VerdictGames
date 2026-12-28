@@ -1,7 +1,7 @@
 import { expect, test, vi } from 'vitest';
 import { catalogueAdmission } from './catalogue-admission';
 import { unstable_doesMiddlewareMatch } from 'next/experimental/testing/server';
-import { config, proxy } from '../proxy';
+import { config, middleware as proxy } from '../middleware';
 import { NextRequest } from 'next/server';
 
 const env = {
