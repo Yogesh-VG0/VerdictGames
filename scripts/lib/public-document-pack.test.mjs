@@ -464,3 +464,62 @@ test('selected refresh reproduces a full capture, requires independent recheck a
     await assert.rejects(refresh(changed));
   }
 });
+
+test('full refresh reuses only pinned rows and binds live-only identities and studio cards', async () => {
+  const { refreshPublicDocuments, capturePublicDocuments, checkPublicDocuments } =
+    await import('./public-document-pack.mjs');
+  const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+  const initial = Array.from({ length: 250 }, (_, i) => ({
+    ...sample, id: String(i).padStart(4, '0'), slug: 'game-' + i,
+  })).concat(live);
+  const scope = { inventory: initial, revision: visibilityExclusions, studios: ['example'] };
+  const tx = (started, rows, edit = () => {}) => ({
+    async unsafe(sql, args) {
+      if (!args) return [{ role: 'anon', ro: 'on', isolation: 'repeatable read', bounded: true, rls: true, started }];
+      const offset = sql.includes('WHERE id >') ? 250 : 0;
+      if (offset) assert.equal(args[0], rows[offset - 1].id);
+      const delta = sql.includes('WITH page AS MATERIALIZED');
+      const known = delta ? JSON.parse(args.at(-1)) : {};
+      const batch = rows.slice(offset, offset + 250).map(item => ({
+        id: item.id, signature: hash(item), item: known[item.id] === hash(item) ? null : item,
+      }));
+      edit(batch, offset);
+      if (sql.includes('string_agg')) return [{
+        n: batch.length, last: batch.at(-1)?.id ?? null,
+        digest: createHash('sha256').update(batch.map(row => row.signature).join('')).digest('hex'),
+      }];
+      return batch;
+    },
+  });
+  const base = await refreshPublicDocuments(tx(1, initial), scope);
+  assert.equal(base.reused, 0);
+  const changed = structuredClone(initial);
+  changed[249].title = 'Updated';
+  changed[250].title = 'New live title';
+  const refresh = (session, digest = base.baselineDigest) =>
+    refreshPublicDocuments(session, scope, base.baseline, digest);
+  const result = await refresh(tx(2, changed));
+  assert.equal(result.reused, 249);
+  const full = await capturePublicDocuments(tx(2, changed), scope);
+  assert.deepEqual(result.stamp, full.stamp);
+  assert.deepEqual(result.data, full.data);
+  assert.deepEqual(result.studio, full.studio);
+  assert.deepEqual(result.liveSlugs, [live.slug]);
+  await checkPublicDocuments(tx(3, changed), scope, result.stamp);
+  await assert.rejects(checkPublicDocuments(tx(3, initial), scope, result.stamp), /changed/);
+  await assert.rejects(refresh(tx(1, initial)), /newer/);
+  await assert.rejects(refresh(null, 'wrong'), /Untrusted/);
+  await assert.rejects(refresh(tx(2, initial.slice(0, -1))), /Incomplete/);
+  for (const mutate of [
+    batch => batch.reverse(),
+    batch => { batch[0].id = 'unknown'; },
+    batch => { batch[0].signature = 'f'.repeat(64); },
+    batch => { batch[0].item = initial[0]; },
+    batch => { batch[249].item = null; },
+    batch => { batch[249].item = { ...changed[249], is_adult: true }; },
+  ]) {
+    await assert.rejects(refresh(tx(2, changed, (batch, offset) => { if (!offset) mutate(batch); })));
+  }
+  base.baseline.rows[0].item.title = 'Modified';
+  await assert.rejects(refresh(null), /Untrusted/);
+});
