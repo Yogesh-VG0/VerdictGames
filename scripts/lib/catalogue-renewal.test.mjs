@@ -1,10 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { GAME_BUILD_COLUMNS } from '../../src/lib/services/document-contract.ts';
+import { restoreRenewal, stageScheduledRenewal } from './catalogue-schedule.mjs';
 import { captureRenewal, stageRenewal } from './catalogue-renewal.mjs';
 
 const hash = text => createHash('sha256').update(text).digest('hex');
@@ -130,4 +131,64 @@ test('a second read gates atomic staging and never changes the prior release', a
   assert.notEqual(next.receipt.deployment, first.receipt.deployment);
   assert.deepEqual(readFileSync(join(out, 'receipt.json')), receipt);
   await assert.rejects(stageRenewal(out, options), /already exists/);
+});
+
+test('resume a pinned private snapshot after the renderer exits and check both retained graphs', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'catalogue-schedule-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const one = join(dir, 'one'), two = join(dir, 'two'), three = join(dir, 'three');
+  let now = (Date.now() - 30000) * 1000, rows = inventory, renders = 0;
+  const options = {
+    inventory, renderer, withdrawn: () => false, minimumRemainingMs: 3600000,
+    transaction: fn => fn(session(now += 1000, rows)),
+    bundle: o => ({ outputFiles: [{ text: o.stdin.contents }] }),
+    render({ deployment }) {
+      const build = render(join(dir, deployment), deployment);
+      const path = 'chunks/' + (++renders) + '.js';
+      writeFileSync(join(build.root, path), deployment);
+      build.manifest = Buffer.from(JSON.stringify([[path, hash(deployment)]]));
+      return build;
+    },
+  };
+  const first = await stageScheduledRenewal(one, options);
+  assert.equal(first.receipt.active, false);
+  const prior = { directory: one, pin: first.pin };
+  const original = restoreRenewal(one, prior.pin);
+  rmSync(join(dir, first.receipt.deployment), { recursive: true });
+  assert(!existsSync(join(one, 'delivery', 'private.json')));
+  assert.equal(readFileSync(join(original.previous.root, 'chunks/1.js'), 'utf8'), first.receipt.deployment);
+  const skipped = await stageScheduledRenewal(two, { ...options, prior });
+  assert.equal(skipped.pin, first.pin);
+  assert.equal(skipped.expires, first.receipt.expires);
+  assert.equal(skipped.skipped, true);
+  assert(!existsSync(two));
+  assert.equal(renders, 1);
+  await assert.rejects(stageScheduledRenewal(join(one, 'bad'), { ...options, prior }), /siblings/);
+  assert.throws(() => restoreRenewal(one, hash('other')), /Untrusted/);
+  rows = [{ ...sample, title: 'Updated' }];
+  const second = await stageScheduledRenewal(two, { ...options, prior });
+  assert.notEqual(second.pin, first.pin);
+  assert.equal(second.receipt.client.previous, first.receipt.client.current);
+  assert.equal(second.receipt.client.files, 2);
+  const next = restoreRenewal(two, second.pin);
+  assert.equal(next.baseline.rows[0].item.title, 'Updated');
+  assert.equal(original.baseline.rows[0].item.title, sample.title);
+  assert.equal(readFileSync(join(next.previous.root, 'chunks/1.js'), 'utf8'), first.receipt.deployment);
+  assert.equal(readFileSync(join(next.previous.root, 'chunks/2.js'), 'utf8'), second.receipt.deployment);
+  const noRead = { ...options, transaction() { assert.fail('untrusted state reached database'); } };
+  writeFileSync(join(next.previous.root, 'chunks/1.js'), 'changed');
+  await assert.rejects(stageScheduledRenewal(three, { ...noRead, prior: { directory: two, pin: second.pin } }),
+    /Delivery or revision changed/);
+  const packs = join(one, 'delivery', 'packs');
+  const pack = join(packs, readdirSync(packs)[0]);
+  const before = readFileSync(pack);
+  writeFileSync(pack, 'corrupt');
+  await assert.rejects(stageScheduledRenewal(three, { ...noRead, prior }), /Pack content changed/);
+  writeFileSync(pack, before);
+  const worker = join(one, 'delivery', 'catalogue', 'index.mjs');
+  writeFileSync(worker, 'different worker');
+  await assert.rejects(stageScheduledRenewal(three, { ...noRead, prior }), /differs from receipt/);
+  writeFileSync(join(one, 'private.json'), '{}');
+  await assert.rejects(stageScheduledRenewal(three, { ...noRead, prior }), /Untrusted/);
+  assert(!existsSync(three));
 });
