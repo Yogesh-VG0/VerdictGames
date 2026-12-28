@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   cache: new Map<string, unknown>(), calls: [] as string[], fail: "", missing: false,
   rows: [] as Array<Record<string, unknown>>,
-  wait: undefined as undefined | ((signal: AbortSignal) => Promise<void>),
+  wait: undefined as undefined | ((signal: AbortSignal, column: string) => Promise<void>),
 }));
 vi.mock("next/cache", () => ({
   unstable_cache: (fn: (...args: unknown[]) => Promise<unknown>, keys: string[]) => async (...args: unknown[]) => {
@@ -20,14 +20,16 @@ vi.mock("@/lib/supabase/public", () => ({
     from: () => {
       let matches: (row: Record<string, unknown>) => boolean = () => true;
       let limit = Infinity;
+      let field = "";
       const builder = {
         select: () => builder, neq: (column: string, id: string) => {
           if (column === "id") mocks.calls.push("exclude:" + id);
           return builder;
         },
         not: () => builder, order: () => builder,
-        eq: (column: string, value: string) => { matches = row => row[column] === value; return builder; },
+        eq: (column: string, value: string) => { field = column; matches = row => row[column] === value; return builder; },
         contains: (column: string, [value]: string[]) => {
+          field = column;
           matches = row => Array.isArray(row[column]) && (row[column] as string[]).includes(value);
           return builder;
         },
@@ -38,7 +40,7 @@ vi.mock("@/lib/supabase/public", () => ({
         },
         limit: (count: number) => { limit = count; return builder; },
         abortSignal: async (signal: AbortSignal) => {
-          await mocks.wait?.(signal);
+          await mocks.wait?.(signal, field);
           mocks.calls.push("candidate");
           if (mocks.fail === "malformed") return { data: null, error: null };
           if (mocks.fail && mocks.calls.filter(x => x === "candidate").length === 2) {
@@ -96,6 +98,61 @@ beforeEach(() => {
 });
 
 describe("related-games candidate", () => {
+  it("finishes a slow tag inside the shared deadline with no extra queries or partial rankings", async () => {
+    const timer = vi.spyOn(AbortSignal, "timeout");
+    const fields: string[] = [];
+    let active = 0;
+    let peak = 0;
+    mocks.wait = async (signal, column) => {
+      fields.push(column);
+      peak = Math.max(peak, ++active);
+      try {
+        if (column === "tags" && fields.filter(x => x === "tags").length === 1) {
+          await new Promise(resolve => setTimeout(resolve, 2350));
+          signal.throwIfAborted();
+        }
+      } finally { active--; }
+    };
+    try {
+      const result = await boundedHomepageRead(4000, () => getRelatedGamesForGame(game, 4));
+      expect(result).toHaveLength(4);
+      expect(new Set(result.map(g => g.id)).size).toBe(4);
+      expect(fields[2]).toBe("tags");
+      expect(peak).toBeLessThanOrEqual(2);
+      expect(fields).toHaveLength(7);
+      expect(timer.mock.calls.filter(([ms]) => ms === 3500)).toHaveLength(3);
+      expect(timer.mock.calls.filter(([ms]) => ms === 2200)).toHaveLength(4);
+    } finally {
+      mocks.wait = undefined;
+      timer.mockRestore();
+    }
+  });
+
+  it("cancels slow tags without publishing a partial ranking when the final caller leaves", async () => {
+    const caller = new AbortController();
+    const timer = vi.spyOn(AbortSignal, "timeout").mockReturnValueOnce(caller.signal);
+    const pending: AbortSignal[] = [];
+    mocks.wait = async (signal, column) => {
+      if (column !== "tags") return;
+      pending.push(signal);
+      await new Promise<void>((_, reject) => {
+        signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+        caller.abort(new DOMException("deadline", "TimeoutError"));
+      });
+    };
+    try {
+      await expect(boundedHomepageRead(100, () => getRelatedGamesForGame(game, 4)))
+        .rejects.toMatchObject({ name: "TimeoutError" });
+      await new Promise(resolve => setImmediate(resolve));
+      expect(pending).toHaveLength(1);
+      expect(pending[0].aborted).toBe(true);
+      expect(mocks.cache.size).toBe(0);
+    } finally {
+      timer.mockRestore();
+      mocks.wait = undefined;
+    }
+  });
+
   it("keeps shared candidate work alive for a later caller with time remaining", async () => {
     let release!: () => void;
     const block = new Promise<void>(resolve => { release = resolve; });
