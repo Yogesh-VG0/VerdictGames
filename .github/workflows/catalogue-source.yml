@@ -1,0 +1,67 @@
+name: Catalogue source renewal
+on:
+  schedule:
+    - cron: '26 1,4,7,10,13,16,19,22 * * *'
+  workflow_dispatch:
+    inputs:
+      bootstrap:
+        type: boolean
+        default: false
+        description: One bounded initial anonymous snapshot when no checkpoint exists
+
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: catalogue-source-renewal
+  cancel-in-progress: false
+
+jobs:
+  source:
+    if: github.repository == 'Yogesh-VG0/VerdictGames' && github.ref == 'refs/heads/main' && ((github.event_name == 'schedule' && vars.CATALOGUE_SOURCE_SCHEDULE == 'enabled') || (github.event_name == 'workflow_dispatch' && github.actor_id == '175027490'))
+    environment: catalogue-publication
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 24
+      - name: Restore only the previous successful main run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BOOTSTRAP: ${{ inputs.bootstrap }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ ! -e previous.enc && ! -e source.enc ]]
+          api="repos/$GITHUB_REPOSITORY/actions"
+          run=$(gh api "$api/workflows/catalogue-source.yml/runs?branch=main&status=success&per_page=1" --jq '.workflow_runs[0].id // empty')
+          if [[ -z "$run" ]]; then
+            [[ "$BOOTSTRAP" == true ]]
+            exit
+          fi
+          [[ "$run" =~ ^[0-9]+$ && "$BOOTSTRAP" != true ]]
+          item=$(gh api "$api/runs/$run/artifacts" --jq '[.artifacts[]|select(.name=="sealed-source-v1" and .expired==false and .size_in_bytes<=13000000)]|if length==1 then .[0].id else null end')
+          [[ "$item" =~ ^[0-9]+$ ]]
+          gh api "$api/artifacts/$item/zip" > "$RUNNER_TEMP/prior.zip"
+          unzip -p "$RUNNER_TEMP/prior.zip" source.enc | head -c 12582913 > previous.enc
+          [[ -s previous.enc ]]
+      - run: npm ci --omit=dev --ignore-scripts --no-fund --no-audit
+      - name: Verify anonymous publication inputs in separate read-only transactions
+        env:
+          SOURCE_KEY: ${{ secrets.CATALOGUE_SOURCE_CHECKPOINT_KEY }}
+          PROJECT_CONFIG: ${{ secrets.CATALOGUE_PUBLISHER_CONFIG }}
+          SOURCE_URL: ${{ secrets.SUPABASE_DB_URL }}
+          SOURCE_CA: ${{ secrets.CATALOGUE_PUBLISHER_SOURCE_CA }}
+          BOOTSTRAP: ${{ inputs.bootstrap }}
+        run: node scripts/check-hosted-catalogue.mjs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: sealed-source-v1
+          path: source.enc
+          if-no-files-found: error
+          retention-days: 2
+          compression-level: 0
