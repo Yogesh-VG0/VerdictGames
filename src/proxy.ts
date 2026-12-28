@@ -115,6 +115,8 @@ export async function proxy(request: NextRequest) {
   return response;
 }
 
+// These two static metadata files contain no catalogue data. Keep sitemaps,
+// dynamic metadata and every nested or lookalike path behind admission.
 export const config = {
-  matcher: ["/((?!_next/static/|_next/image$|favicon[.]ico$|icon-32[.]png$|icon-192[.]png$|icon-512[.]png$|icon-maskable-512[.]png$|VERDICT_LOGO_main[.]png$|og-default[.]png$).*)"],
+  matcher: ["/((?!_next/static/|_next/image$|favicon[.]ico$|robots[.]txt$|manifest[.]json$|icon-32[.]png$|icon-192[.]png$|icon-512[.]png$|icon-maskable-512[.]png$|VERDICT_LOGO_main[.]png$|og-default[.]png$).*)"],
 };
