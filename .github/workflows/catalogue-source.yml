@@ -43,6 +43,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 42
     env:
+      REBUILD_POLICY: ${{ vars.CATALOGUE_DISASTER_RECOVERY }}
       WATCHDOG: ${{ inputs.watchdog }}
       APP_ACTOR: ${{ vars.CATALOGUE_EXTERNAL_CRON_ACTOR_ID }}
       SOURCE_SCHEDULE: ${{ vars.CATALOGUE_SOURCE_SCHEDULE }}
@@ -100,9 +101,19 @@ jobs:
           git apply --check ops/catalogue/runner/renderer.patch
           git apply ops/catalogue/runner/renderer.patch
           npm ci --include=dev --ignore-scripts --no-fund --no-audit
+      - name: Reserve a single bounded rebuild before database access
+        if: steps.checkpoint.outputs.reserve == 'true'
+        id: reserved
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: catalogue-rebuild-reservation-v1
+          path: reservation.json
+          if-no-files-found: error
+          retention-days: 45
       - name: Verify anonymous publication inputs in separate read-only transactions
         env:
           RUN_PRIVATE: ${{ steps.trial.outputs.run }}
+          REBUILD_RECEIPT: ${{ steps.reserved.outputs.artifact-id }}
           REHEARSE: ${{ (inputs.rehearse || steps.trial.outputs.run == 'true') }}
           PRIVATE_STAGE: ${{ (inputs.private_stage || steps.trial.outputs.run == 'true') }}
           RENDER: ${{ (inputs.render || steps.trial.outputs.run == 'true') }}

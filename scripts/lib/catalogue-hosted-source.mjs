@@ -94,6 +94,25 @@ export function connectionOptions(value, project, ca) {
   };
 }
 
+// Bound variable-sized projections in PostgreSQL before they cross the
+// network. This meter covers response payloads, not provider billing.
+export async function boundedProjection(tx, meter, query, args = []) {
+  const remaining = meter.limit - meter.bytes;
+  if (!Number.isSafeInteger(remaining) || remaining < 2 || remaining > 39000000)
+    throw Error('Read budget');
+  const [response] = await tx.unsafe(
+    'WITH projected AS MATERIALIZED (' + query + '), ' +
+    "payload AS MATERIALIZED (SELECT coalesce(json_agg(projected)::text, '[]') AS body FROM projected) " +
+    'SELECT CASE WHEN octet_length(body) <= $' + (args.length + 1) +
+    '::int THEN body END AS permitted FROM payload', [...args, remaining]);
+  if (typeof response?.permitted !== 'string') throw Error('Read budget');
+  meter.bytes += Buffer.byteLength(response.permitted);
+  if (meter.bytes > meter.limit) throw Error('Read budget');
+  const rows = JSON.parse(response.permitted);
+  if (!Array.isArray(rows)) throw Error('Unexpected projection');
+  return rows;
+}
+
 export async function anonymousRead(sql, meter, job) {
   return sql.begin('isolation level repeatable read read only', async tx => {
     await tx.unsafe("set local statement_timeout='1200ms'");
@@ -104,6 +123,7 @@ export async function anonymousRead(sql, meter, job) {
     if (context.role !== 'anon' || !context.rls || context.ro !== 'on') throw Error('Unsafe reader');
     return job({ async unsafe(query, args) {
       if (++meter.queries > 95) throw Error('Statement budget');
+      if (/row_to_json|json_agg/i.test(query)) return boundedProjection(tx, meter, query, args);
       const rows = await tx.unsafe(query, args);
       meter.bytes += Buffer.byteLength(JSON.stringify(rows));
       if (meter.bytes > meter.limit) throw Error('Read budget');

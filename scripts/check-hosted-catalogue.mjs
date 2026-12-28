@@ -5,6 +5,7 @@ import { anonymousRead, connectionOptions, inventoryFor, recoverySeed, restoreSo
 import { captureRenewal, stageCapturedRenewal } from './lib/catalogue-renewal.mjs';
 import { checkPublicDocuments } from './lib/public-document-pack.mjs';
 
+import { verifyReservation } from '../ops/catalogue/runner/rebuild.mjs';
 import { archiveClient, restoreClient } from './lib/catalogue-client-checkpoint.mjs';
 
 const env = process.env;
@@ -14,8 +15,10 @@ let phase = 'context';
 try {
   if (env.GITHUB_REPOSITORY !== 'Yogesh-VG0/VerdictGames' || env.GITHUB_REF !== 'refs/heads/main' ||
       !/^[0-9a-f]{40}$/.test(env.GITHUB_SHA) || !/^[a-f0-9]{64}$/.test(env.SOURCE_KEY)) throw Error();
-  const initial = env.BOOTSTRAP === 'true';
-  if (initial && (env.GITHUB_EVENT_NAME !== 'workflow_dispatch' || env.GITHUB_ACTOR_ID !== '175027490' ||
+  const rebuild = existsSync('reservation.json');
+  if (rebuild) verifyReservation(env, JSON.parse(readFileSync('reservation.json')));
+  const initial = env.BOOTSTRAP === 'true' || rebuild;
+  if (!rebuild && initial && (env.GITHUB_EVENT_NAME !== 'workflow_dispatch' || env.GITHUB_ACTOR_ID !== '175027490' ||
       env.GITHUB_RUN_ATTEMPT !== '1')) throw Error();
   phase = 'checkpoint';
   const recovering = existsSync('recovery.enc');
@@ -91,7 +94,7 @@ try {
   if (saved.pinnedDigest !== plan.baselineDigest) throw Error();
   writeFileSync('source.enc', bytes, { flag: 'wx', mode: 0o600 });
   console.log(JSON.stringify({ status: staged ? 'verified-private-render' : 'verified-source-only', activation: false,
-    recovering, single, worker: staged?.receipt.worker, assets: staged?.receipt.client.files, expires: staged?.receipt.expires,
+    recovering, rebuild, single, worker: staged?.receipt.worker, assets: staged?.receipt.client.files, expires: staged?.receipt.expires,
     capturedAt: plan.capturedAt, games: plan.games.length, developers: Object.keys(plan.members).length,
     reused: plan.reused, readBytes: meter.bytes, queries: meter.queries, encryptedBytes: bytes.length }));
 } catch (error) {
