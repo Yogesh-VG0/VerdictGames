@@ -1,0 +1,466 @@
+import { createHash } from 'node:crypto';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { GAME_BUILD_COLUMNS, matchesPurchaserOwner } from '../../src/lib/services/document-contract.ts';
+import { visibilityExclusions } from '../../src/lib/catalogue-admission.ts';
+import { packPublicGameDocuments } from './public-document-pack.mjs';
+
+const sample = {
+  ...Object.fromEntries(GAME_BUILD_COLUMNS.map((key) => [key, null])),
+  id: 'base',
+  slug: 'base',
+  title: 'Sample',
+  has_player_sample: false,
+  is_adult: false,
+};
+const live = {
+  ...sample,
+  id: '7ccd3c11-2d98-482d-a313-09827119f2fc',
+  slug: 'age-of-empires-iii-definitive-edition',
+  steam_app_id: 933110,
+};
+const pack = (records, inventory = records) =>
+  packPublicGameDocuments({
+    records,
+    inventory,
+    revision: visibilityExclusions,
+  });
+
+test('keeps every reviewed identity component off the build path without expanding live access', () => {
+  assert.equal(matchesPurchaserOwner(live.steam_app_id, live.id, live.slug), true);
+  for (const row of [
+    live,
+    { ...live, id: 'new', slug: 'new' },
+    { ...live, slug: 'new', steam_app_id: 1 },
+    { ...live, id: 'new', steam_app_id: null },
+  ]) {
+    const packed = pack([sample, row]);
+    assert.deepEqual(packed.liveSlugs, [row.slug]);
+    assert.deepEqual(JSON.parse(packed.data.toString()), sample);
+    assert.equal(matchesPurchaserOwner(row.steam_app_id, row.id, row.slug), row === live);
+  }
+  assert.throws(() => pack([sample, live], [sample, { ...live, id: 'new' }]), /inventory/);
+});
+
+test('rejects projection drift, unsafe records, old exclusions and aliases before rendering', () => {
+  for (const change of [
+    { is_adult: true },
+    { slug: 'black-myth-wu-kong' },
+    { slug: 'nested/part' },
+    { slug: 'a'.repeat(101) },
+    { title: ' ' },
+    { private_note: 'never pack' },
+  ]) {
+    assert.throws(() => pack([{ ...sample, ...change }]));
+  }
+  assert.throws(
+    () =>
+      packPublicGameDocuments({
+        records: [sample],
+        inventory: [sample],
+        revision: '0'.repeat(64),
+        columns: ['slug', 'id'],
+      }),
+    /exclusion/,
+  );
+});
+
+test('requires bounded anonymous RLS and a consistent read-only snapshot before data access', async () => {
+  const context = { role: 'anon', rls: true, ro: 'on', isolation: 'repeatable read', bounded: true };
+  const { readPublicGameDocuments } = await import('./public-document-pack.mjs');
+  const inventory = Array.from({ length: 250 }, (_, n) => ({
+    id: String(n + 1).padStart(3, '0'),
+    slug: 'game-' + n,
+  }));
+  const options = { revision: visibilityExclusions, inventory };
+  const batch = inventory.map((item) => ({ item }));
+  for (const change of [
+    { role: 'authenticated' },
+    { rls: false },
+    { ro: 'off' },
+    { isolation: 'read committed' },
+    { bounded: false },
+  ]) {
+    let count = 0;
+    await assert.rejects(
+      readPublicGameDocuments(
+        {
+          unsafe: async () => {
+            count++;
+            return [{ ...context, ...change }];
+          },
+        },
+        options,
+      ),
+      /transaction/,
+    );
+    assert.equal(count, 1);
+  }
+  const run = (first, second) => {
+    const results = [[context], first, second];
+    return readPublicGameDocuments({ unsafe: async () => results.shift() }, options);
+  };
+  assert.deepEqual(await run(batch, []), inventory);
+  await assert.rejects(run(batch.slice(1), []), /Incomplete/);
+  await assert.rejects(run(batch, [batch.at(-1)]), /changed/);
+  await assert.rejects(run(batch, [{ item: { id: '251', slug: 'game-250' } }]), /changed/);
+  await assert.rejects(run(batch.toReversed(), []), /changed/);
+});
+
+test('a fresh anonymous read must match every projected row including live-only identities', async () => {
+  const { capturePublicDocuments, checkPublicDocuments } = await import('./public-document-pack.mjs');
+  const context = { role: 'anon', rls: true, ro: 'on', isolation: 'repeatable read', bounded: true };
+  const options = { revision: visibilityExclusions, inventory: [sample, live] };
+  context.started = '1000';
+  const input = [
+    { item: live, signature: 'a'.repeat(64) },
+    { item: sample, signature: 'b'.repeat(64) },
+  ];
+  const tx = (batch) => ({
+    unsafe: async (sql, args) => {
+      if (!args) return [context];
+      assert.match(sql, /sha256.*row_to_json/);
+      return batch;
+    },
+  });
+  const { stamp, liveSlugs } = await capturePublicDocuments(tx(input), options);
+  assert.deepEqual(liveSlugs, [live.slug]);
+  const digest = createHash('sha256')
+    .update(input.map((x) => x.signature).join(''))
+    .digest('hex');
+  const compact = [{ n: 2, last: sample.id, digest }];
+  await assert.rejects(checkPublicDocuments(tx(compact), options, stamp), /newer public snapshot/);
+  context.started = '1001';
+  await checkPublicDocuments(tx(compact), options, stamp);
+  await assert.rejects(
+    checkPublicDocuments(tx([{ ...compact[0], n: 1 }]), options, stamp),
+    /Incomplete/,
+  );
+  for (const change of [
+    { digest: 'c'.repeat(64) },
+    { digest: null },
+    { digest: '' },
+    { last: 'missing' },
+    { n: 251 },
+  ]) {
+    await assert.rejects(
+      checkPublicDocuments(tx([{ ...compact[0], ...change }]), options, stamp),
+      /projection changed|snapshot batch/,
+    );
+  }
+  await assert.rejects(checkPublicDocuments(tx(compact), options, undefined), /stamp/);
+});
+
+test('pilot binds only reviewed UUIDs and cannot certify a complete catalogue', async () => {
+  const { capturePublicPilot, checkPublicPilot, checkPublicDocuments } =
+    await import('./public-document-pack.mjs');
+  const item = { ...sample, id: '00000000-0000-4000-8000-000000000001' };
+  const options = { revision: visibilityExclusions, inventory: [item] };
+  const context = {
+    role: 'anon',
+    rls: true,
+    ro: 'on',
+    isolation: 'repeatable read',
+    bounded: true,
+    started: '1000',
+  };
+  const signature = 'b'.repeat(64);
+  let calls = 0;
+  const tx = {
+    unsafe: async (sql, args) => {
+      calls++;
+      if (!args) return [context];
+      assert.match(
+        sql,
+        /current_players IS NOT NULL AND players_updated_at IS NOT NULL\) AS has_player_sample/,
+      );
+      assert.doesNotMatch(sql, /"(?:current_players|players_updated_at|peak_players_24h|momentum)"/);
+      assert.match(sql, /WHERE id IN [(][$]1::uuid[)] ORDER BY id LIMIT 12/);
+      assert.deepEqual(args, [item.id]);
+      if (sql.includes('string_agg'))
+        return [{ n: 1, last: item.id, digest: createHash('sha256').update(signature).digest('hex') }];
+      return [{ item, signature }];
+    },
+  };
+  for (const inventory of [
+    [],
+    [sample],
+    Array.from({ length: 13 }, (_, i) => ({ ...item, slug: 'test-' + i })),
+  ]) {
+    await assert.rejects(capturePublicPilot(tx, { ...options, inventory }), /inventory/);
+  }
+  assert.equal(calls, 0);
+  const { stamp } = await capturePublicPilot(tx, options);
+  assert.equal(calls, 2);
+  await assert.rejects(checkPublicPilot(tx, options, stamp), /newer/);
+  context.started = '1001';
+  await checkPublicPilot(tx, options, stamp);
+  await assert.rejects(
+    checkPublicPilot(tx, { ...options, inventory: [{ ...item, slug: 'other' }] }, stamp),
+    /changed/,
+  );
+  await assert.rejects(
+    checkPublicDocuments(
+      {
+        unsafe: async (sql, args) =>
+          args
+            ? [{ n: 1, last: item.id, digest: createHash('sha256').update(signature).digest('hex') }]
+            : [context],
+      },
+      options,
+      stamp,
+    ),
+    /changed/,
+  );
+  await assert.rejects(
+    capturePublicPilot(tx, { ...options, inventory: [{ ...item, slug: 'other' }] }),
+    /changed/,
+  );
+  item.is_adult = null;
+  await assert.rejects(capturePublicPilot(tx, options), /public/);
+});
+
+test('two-studio pilot rejects alias drift, truncation and a games-only proof', async () => {
+  const { capturePublicPilot, checkPublicPilot } = await import('./public-document-pack.mjs');
+  const inventory = ['knights-and-bikes', 'edenwound'].map((slug, i) => ({
+    ...sample,
+    slug,
+    id: '00000000-0000-4000-8000-00000000000' + (i + 1),
+    developer: ['Foam Sword', 'NoEye-Soft'][i],
+    cover_image: 'cover',
+  }));
+  const options = { revision: visibilityExclusions, inventory, studios: ['noeye-soft', 'foam-sword'] };
+  const context = {
+    role: 'anon',
+    rls: true,
+    ro: 'on',
+    isolation: 'repeatable read',
+    bounded: true,
+    started: '1000',
+  };
+  const signature = 'b'.repeat(64);
+  let candidates = inventory;
+  const tx = {
+    unsafe: async (sql, args) => {
+      if (!args) return [context];
+      if (sql.includes('ILIKE')) {
+        assert.match(sql, /LIMIT 13$/);
+        assert.deepEqual(args, ['%f%o%a%m%s%w%o%r%d%', '%n%o%e%y%e%s%o%f%t%']);
+        return candidates;
+      }
+      if (sql.includes('string_agg'))
+        return [
+          {
+            n: 2,
+            last: inventory[1].id,
+            digest: createHash('sha256').update(signature.repeat(2)).digest('hex'),
+          },
+        ];
+      return inventory.map((item) => ({ item, signature }));
+    },
+  };
+  const { stamp, studio } = await capturePublicPilot(tx, options);
+  assert.deepEqual(JSON.parse(studio.data).studios, ['foam-sword', 'noeye-soft']);
+  const gamesOnly = await capturePublicPilot(tx, { ...options, studios: undefined });
+  context.started = '1001';
+  await checkPublicPilot(tx, options, stamp);
+  await assert.rejects(checkPublicPilot(tx, options, gamesOnly.stamp), /changed/);
+  await assert.rejects(capturePublicPilot(tx, { ...options, studios: ['other'] }), /scope/);
+  candidates = [...inventory, { id: 'other', developer: 'No.Eye Soft' }];
+  await assert.rejects(checkPublicPilot(tx, options, stamp), /membership/);
+  await assert.rejects(capturePublicPilot(tx, options), /membership/);
+  candidates = inventory.slice(1);
+  await assert.rejects(checkPublicPilot(tx, options, stamp), /Missing/);
+  candidates = Array(13).fill(inventory[0]);
+  await assert.rejects(checkPublicPilot(tx, options, stamp), /limit/);
+});
+
+test('raw reads produce the same build input across player updates but preserve ownership and first or lost observations', () => {
+  const { has_player_sample, ...row } = sample;
+  assert.equal(has_player_sample, false);
+  const first = {
+    ...row,
+    steam_app_id: 12,
+    current_players: 0,
+    players_updated_at: '2026-12-26T10:00:00Z',
+    peak_players_24h: 1,
+    momentum: 0,
+  };
+  const next = {
+    ...first,
+    current_players: 99,
+    players_updated_at: '2026-12-27T10:00:00Z',
+    momentum: 0.4,
+    peak_players_24h: 210,
+  };
+  const stable = pack([first]);
+  assert.deepEqual(pack([next]), stable);
+  assert.deepEqual(JSON.parse(stable.data.toString()), {
+    ...row,
+    steam_app_id: 12,
+    has_player_sample: true,
+  });
+  for (const change of [
+    { players_updated_at: null },
+    { current_players: null },
+    { steam_app_id: 13 },
+    { price_current: 20 },
+    { review_count: 30 },
+    { developer: 'Other' },
+    { title: 'Different' },
+  ]) {
+    assert.notEqual(pack([{ ...first, ...change }]).fingerprint, stable.fingerprint);
+  }
+  for (const change of [
+    { private_note: 'reject' },
+    { momentum: undefined },
+    { has_player_sample: true },
+  ]) {
+    assert.throws(() => pack([{ ...first, ...change }]), /Projection mismatch/);
+  }
+});
+
+test('one full capture supplies studio cards and game pages with a shared drift check', async () => {
+  const { capturePublicDocuments, checkPublicDocuments } = await import('./public-document-pack.mjs');
+  const options = { revision: visibilityExclusions, inventory: [sample, live], studios: ['studio'] };
+  const context = {
+    role: 'anon',
+    rls: true,
+    ro: 'on',
+    isolation: 'repeatable read',
+    bounded: true,
+    started: '1000',
+  };
+  const input = [live, sample].map((item, i) => ({
+    item: { ...item, developer: 'Studio' },
+    signature: String(i).repeat(64),
+  }));
+  let reads = 0;
+  const digest = createHash('sha256')
+    .update(input.map((x) => x.signature).join(''))
+    .digest('hex');
+  const tx = {
+    unsafe: async (sql, args) => {
+      if (!args) return [context];
+      reads++;
+      return sql.includes('string_agg') ? [{ n: 2, last: sample.id, digest }] : input;
+    },
+  };
+  const pending = capturePublicDocuments(tx, options);
+  options.studios[0] = 'other';
+  const { studio, stamp, liveSlugs } = await pending;
+  assert.equal(reads, 1);
+  assert.deepEqual(liveSlugs, [live.slug]);
+  const result = JSON.parse(studio.data);
+  assert.deepEqual(result.studios, ['studio']);
+  assert.deepEqual(result.rows.map((row) => row.slug).sort(), [sample.slug, live.slug].sort());
+  assert.ok(result.rows.every((row) => !Object.hasOwn(row, 'has_player_sample')));
+  context.started = '1001';
+  await checkPublicDocuments(tx, { ...options, studios: ['studio'] }, stamp);
+  assert.equal(reads, 2);
+  for (const studios of [undefined, ['other'], ['studio', 'new']]) {
+    await assert.rejects(checkPublicDocuments(tx, { ...options, studios }, stamp), /projection changed/);
+  }
+  for (const studios of [[], ['duplicate', 'duplicate'], ['../bad']]) {
+    await assert.rejects(capturePublicDocuments(tx, { ...options, studios }), /studio build scope/);
+  }
+  assert.equal(reads, 5);
+});
+
+test('selected refresh reproduces a full capture, requires independent recheck and keeps scopes separate', async () => {
+  const {
+    captureSelectedDocuments,
+    checkSelectedDocuments,
+    refreshSelectedGames,
+    checkPublicDocuments,
+    checkPublicPilot,
+  } = await import('./public-document-pack.mjs');
+  const hash = (value) => createHash('sha256').update(value).digest('hex');
+  const ctx = (started) => [
+    { role: 'anon', rls: true, ro: 'on', bounded: true, isolation: 'repeatable read', started },
+  ];
+  const page = Array.from({ length: 54 }, (_, i) => ({
+    item: { ...sample, id: 'aaaaaaaa-bbbb-cccc-dddd-' + String(i).padStart(12, '0'), slug: 'test-' + i },
+    signature: hash(String(i)),
+  }));
+  const options = { revision: visibilityExclusions, inventory: page.map(({ item }) => item) };
+  const base = { ctx: ctx('100'), page };
+  const pin = hash(JSON.stringify(base));
+  const current = structuredClone(page);
+  current[0].item.title = 'Updated';
+  current[0].signature = hash('new');
+  const delta = {
+    ctx: ctx('200'),
+    page: current.map(({ item, signature }, i) => ({ item: i ? { id: item.id } : item, signature })),
+  };
+  const refresh = (snapshot, digest = pin) => refreshSelectedGames(options, base, digest, snapshot);
+  const updated = await refresh(delta);
+  assert.equal(updated.reused, 53);
+  assert.equal(updated.baselineDigest, hash(JSON.stringify({ ctx: delta.ctx, page: current })));
+  const tx = (time, rows = current) => ({
+    unsafe: async (sql, args) => {
+      if (!args) return ctx(time);
+      assert.match(sql, /WHERE id IN .* ORDER BY id LIMIT 54/);
+      assert.deepEqual(
+        args,
+        options.inventory.map((row) => row.id),
+      );
+      return sql.includes('string_agg')
+        ? [
+            {
+              n: rows.length,
+              last: rows.at(-1).item.id,
+              digest: hash(rows.map((r) => r.signature).join('')),
+            },
+          ]
+        : rows;
+    },
+  });
+  const captured = await captureSelectedDocuments(tx('200'), options);
+  assert.deepEqual(captured.stamp, updated.stamp);
+  assert.deepEqual(captured.data, updated.data);
+  assert.equal(captured.fingerprint, updated.fingerprint);
+  await checkSelectedDocuments(tx('201'), options, updated.stamp);
+  await assert.rejects(checkSelectedDocuments(tx('200'), options, updated.stamp), /newer/);
+  await assert.rejects(checkSelectedDocuments(tx('201', page), options, updated.stamp), /changed/);
+  await assert.rejects(checkPublicPilot(tx('201'), options, updated.stamp), /inventory/);
+  await assert.rejects(
+    checkPublicDocuments(
+      {
+        unsafe: async (sql, args) =>
+          args
+            ? [
+                {
+                  n: 54,
+                  last: page.at(-1).item.id,
+                  digest: hash(current.map((row) => row.signature).join('')),
+                },
+              ]
+            : ctx('201'),
+      },
+      options,
+      updated.stamp,
+    ),
+    /changed/,
+  );
+  await assert.rejects(
+    captureSelectedDocuments(null, { ...options, inventory: [...options.inventory, live] }),
+    /inventory/,
+  );
+  await assert.rejects(refresh(delta, 'wrong'), /Untrusted/);
+  for (const mutate of [
+    (x) => x.page.pop(),
+    (x) => x.page.reverse(),
+    (x) => (x.ctx[0].rls = false),
+    (x) => (x.ctx[0].started = '100'),
+    (x) => (x.page[0].item.is_adult = true),
+    (x) => (x.page[0].item.slug = 'changed'),
+    (x) => (x.page[0].signature = page[0].signature),
+    (x) => (x.page[1].signature = hash('unexpected')),
+    (x) => (x.page[1].item.title = 'unbound'),
+  ]) {
+    const changed = structuredClone(delta);
+    mutate(changed);
+    await assert.rejects(refresh(changed));
+  }
+});
