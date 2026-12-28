@@ -89,7 +89,11 @@ try {
     trials.push({ capturedAt: plan.capturedAt, generation: single.generation,
       run: env.GITHUB_RUN_ID, reused: plan.reused, total: plan.baseline.rows.length });
   }
-  const bytes = sealSource({ baseline: plan.baseline, pinnedDigest: plan.baselineDigest, client, trials }, env.SOURCE_KEY);
+  const uploadCheck = env.REHEARSE === 'true' ? {
+    run: env.GITHUB_RUN_ID, commit: env.GITHUB_SHA, generation: single.generation,
+    stamp: plan.stamp, queries: meter.queries, bytes: meter.bytes,
+  } : undefined;
+  const bytes = sealSource({ uploadCheck, baseline: plan.baseline, pinnedDigest: plan.baselineDigest, client, trials }, env.SOURCE_KEY);
   const saved = restoreSource(bytes, env.SOURCE_KEY);
   if (saved.pinnedDigest !== plan.baselineDigest) throw Error();
   writeFileSync('source.enc', bytes, { flag: 'wx', mode: 0o600 });

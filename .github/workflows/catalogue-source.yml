@@ -131,6 +131,14 @@ jobs:
           PROJECT_CONFIG: ${{ secrets.CATALOGUE_PUBLISHER_CONFIG }}
           WORKER_TOKEN: ${{ secrets.CATALOGUE_PUBLISHER_WORKER_WRITE_TOKEN }}
         run: node ops/catalogue/runner/private-version.mjs upload
+      - name: Recheck anonymous projection after the verified upload
+        if: (inputs.rehearse || steps.trial.outputs.run == 'true')
+        env:
+          SOURCE_KEY: ${{ secrets.CATALOGUE_SOURCE_CHECKPOINT_KEY }}
+          PROJECT_CONFIG: ${{ secrets.CATALOGUE_PUBLISHER_CONFIG }}
+          SOURCE_URL: ${{ secrets.SUPABASE_DB_URL }}
+          SOURCE_CA: ${{ secrets.CATALOGUE_PUBLISHER_SOURCE_CA }}
+        run: node ops/catalogue/runner/recheck-source.mjs
       - name: Activate only inside the isolated Worker and read both document families
         if: (inputs.rehearse || steps.trial.outputs.run == 'true')
         env:

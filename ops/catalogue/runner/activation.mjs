@@ -1,3 +1,4 @@
+import { verifyFreshness } from './freshness.mjs';
 import { authorizeSlot } from './trial-policy.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -84,6 +85,7 @@ try {
     assert.equal(proof.commit, env.GITHUB_SHA);
     assert.equal(proof.closedVersion, closed);
     const receipt = JSON.parse(readFileSync('delivery/receipt.json'));
+    const freshness = verifyFreshness(proof, JSON.parse(readFileSync("freshness.json")));
     const tag = 'isolated-check-' + proof.run;
     const latest = await version('latest');
     assert.equal(latest.id, proof.id);
@@ -108,7 +110,12 @@ try {
     verifyUploadedModules(exact, candidate, proof, receipt);
     let rows;
     phase = 'activation';
-    const result = await rehearse({ active, deploy, candidate, proof, inspect: async () => {
+    const result = await rehearse({ active, candidate, proof,
+      deploy(id) {
+        // Never expire permission to restore the closed version.
+        if (id === candidate) verifyFreshness(proof, freshness);
+        return deploy(id);
+      }, inspect: async () => {
       phase = 'document readback';
       if (!rows) {
         await wait(12000);
@@ -119,7 +126,7 @@ try {
       return rows.shift();
     } });
     phase = 'persist';
-    writeFileSync('private-rehearsal.json', JSON.stringify(result), { flag: 'wx' });
+    writeFileSync('private-rehearsal.json', JSON.stringify({ ...result, freshness }), { flag: 'wx' });
     console.log(JSON.stringify({ status: 'private-restored', documents: result.documents, generation: result.generation }));
   }
 } catch {
