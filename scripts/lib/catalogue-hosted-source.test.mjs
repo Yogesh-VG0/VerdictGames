@@ -22,11 +22,14 @@ test('encrypted source cannot be substituted, truncated or restored after retent
 test('database binding refuses other projects and ignores URL options that would weaken TLS', () => {
   const id = 'a'.repeat(20);
   const url = 'postgresql://postgres.' + id + ':secret@aws-0-ap-south-1.pooler.supabase.com:6543/postgres?sslmode=disable';
-  const options = connectionOptions(url, id);
+  const ca = '-----BEGIN CERTIFICATE-----';
+  assert.throws(() => connectionOptions(url, id));
+  const options = connectionOptions(url, id, ca);
+  assert.equal(options.ssl.ca, ca);
   assert.equal(options.ssl.rejectUnauthorized, true);
   assert.equal(options.prepare, false);
-  assert.throws(() => connectionOptions(url, 'b'.repeat(20)));
-  assert.throws(() => connectionOptions(url.replace('.com', '.com.example.com'), id));
+  assert.throws(() => connectionOptions(url, 'b'.repeat(20), ca));
+  assert.throws(() => connectionOptions(url.replace('.com', '.com.example.com'), id, ca));
 });
 
 test('source admission fails before data access without active RLS and a read only role', async () => {
