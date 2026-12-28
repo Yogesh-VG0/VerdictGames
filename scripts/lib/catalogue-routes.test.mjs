@@ -181,7 +181,10 @@ test('delivery build binds the route inventory, client and source and starts wit
   assert.equal(receipt.worker.files, 2);
   assert.equal(receipt.client.files, 1);
   assert.deepEqual(fs.readdirSync(join(out,'client/public')).sort(), ['_headers','vg-catalogue']);
-  assert.equal(fs.readdirSync(join(out,'catalogue/assets')).length, 2);
+  assert.deepEqual(fs.readdirSync(join(out,'catalogue')).sort(), ['index.mjs','wrangler.json']);
+  const stagedConfig = JSON.parse(fs.readFileSync(join(out,'catalogue/wrangler.json')));
+  assert.equal(stagedConfig.assets.directory, '../packs');
+  assert.equal(fs.readdirSync(join(out,'catalogue',stagedConfig.assets.directory)).length, 2);
   assert.equal(hash(fs.readFileSync(join(out,'catalogue/index.mjs'))), receipt.worker.digest);
   assert.throws(() => stageCatalogueDelivery(out, full), /already exists/);
   assert(script.includes(checked.client));

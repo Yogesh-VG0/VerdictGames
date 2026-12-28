@@ -89,7 +89,7 @@ export function buildCatalogueDelivery({ current, index, assets, security, bundl
     workers_dev: false,
     preview_urls: false,
     assets: {
-      directory: './assets',
+      directory: '../packs',
       binding: 'ASSETS',
       run_worker_first: true,
       html_handling: 'none',
@@ -116,7 +116,10 @@ export function stageCatalogueDelivery(out, options) {
   try {
     const client = stageCatalogueAssets(join(tmp, 'client'), current, previous);
     const worker = join(tmp, 'catalogue');
-    const packs = join(worker, 'assets');
+    // Wrangler --no-bundle also discovers .bin modules below the entry point.
+    // Keep static packs outside that tree to avoid a second upload as Worker code.
+    const packs = join(tmp, 'packs');
+    mkdirSync(worker);
     mkdirSync(packs, { recursive: true });
     let storage = 0;
     for (const [key, file] of assets) {
