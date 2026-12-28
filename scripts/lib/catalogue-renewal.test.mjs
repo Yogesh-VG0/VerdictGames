@@ -24,6 +24,7 @@ const session = (started, rows = inventory) => ({
       return { id: item.id, signature, item: known[item.id] === signature ? null : item };
     });
     if (sql.includes('string_agg')) return [{
+      changes: batch.filter(x => x.item !== null),
       n: batch.length, last: rows.at(-1).id, digest: hash(batch.map(r => r.signature).join('')),
     }];
     return batch;
