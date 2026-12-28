@@ -1,6 +1,7 @@
 // Uses an already installed Playwright runtime; no application dependency is
 // added. Pass PLAYWRIGHT_MODULE_PATH to that runtime's index.mjs.
 import assert from 'node:assert/strict';
+import { checkCatalogueSession } from './check-catalogue-session.mjs';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
@@ -57,6 +58,8 @@ try {
   // share the proxy's per-IP bucket. The limiter remains fully enabled.
   const context = await browser.newContext({ viewport: { width: 1440, height: 1000 },
     extraHTTPHeaders: { 'x-forwarded-for': `127.2.${parseInt(run.slice(0, 2), 16)}.${parseInt(run.slice(2, 4), 16)}` } });
+  const cataloguePath = '/game/browser-fixture-' + run + '-a';
+  await checkCatalogueSession(context, cataloguePath, null, 390);
   const page = await context.newPage();
   const pageErrors = [];
   const authEvents = [];
@@ -157,6 +160,7 @@ try {
     assert.equal('userId' in exported.games[0] || 'id' in exported.games[0], false, 'Exclude account and library-row identifiers');
     const own = await page.evaluate(async () => (await (await fetch('/api/auth/me')).json()).data.id);
     assert.equal(own, identity.id, 'Browser cookie session must match current identity');
+    await checkCatalogueSession(context, cataloguePath, identity, index ? 390 : 1366);
     await page.waitForFunction(() => [...document.querySelectorAll('.page-enter')].every(el => Number(getComputedStyle(el).opacity) > 0.99));
     await page.evaluate(async () => {
       await Promise.all(document.getAnimations().filter(animation => animation.effect?.getComputedTiming().iterations !== Infinity).map(animation => animation.finished.catch(() => {})));
@@ -217,6 +221,8 @@ try {
     assert.equal(await page.getByText(identity.title, { exact: true }).count(), 0, 'Private library must disappear on logout');
     assert.equal(await page.getByRole('button', { name: 'Export shown games' }).count(), 0);
   }
+  await checkCatalogueSession(context, cataloguePath, null, 1366);
+  console.log('PASS catalogue fallback with two real local browser sessions, anonymous and signed-out denial');
   assert.deepEqual(pageErrors, [], 'No browser JavaScript errors');
   assert.equal(injectedProfileFailure, true, 'Browser exercised real transient profile failure recovery');
   console.log('PASS browser login A → logout → login B → logout, same page, isolated libraries and verified cookies');
