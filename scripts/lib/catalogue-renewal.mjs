@@ -40,6 +40,13 @@ export async function captureRenewal(tx, { inventory, renderer, baseline, pinned
 export async function stageRenewal(out, { transaction, render, bundle, withdrawn, previous, minimumRemainingMs, ...options }) {
   if (existsSync(out)) throw Error('Release already exists');
   const plan = await transaction(tx => captureRenewal(tx, options));
+  return stageCapturedRenewal(out, plan, { transaction, render, bundle, withdrawn, previous, minimumRemainingMs, ...options });
+}
+
+// The runner retains the same captured plan across the isolated render. The
+// independent readback below remains mandatory even when inputs were reused.
+export async function stageCapturedRenewal(out, plan, { transaction, render, bundle, withdrawn, previous, minimumRemainingMs, ...options }) {
+  if (existsSync(out)) throw Error('Release already exists');
   const { scope, games, members, input, source, stamp, capturedAt } = plan;
   const { deployment } = input;
   const admitted = [...games.map(row => '/game/' + row.slug), ...Object.keys(members).map(k => '/developers/' + k)].sort();

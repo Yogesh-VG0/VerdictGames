@@ -2,7 +2,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import postgres from 'postgres';
 import { anonymousRead, connectionOptions, inventoryFor, restoreSource, sealSource } from './lib/catalogue-hosted-source.mjs';
-import { captureRenewal } from './lib/catalogue-renewal.mjs';
+import { captureRenewal, stageCapturedRenewal } from './lib/catalogue-renewal.mjs';
 import { checkPublicDocuments } from './lib/public-document-pack.mjs';
 
 const env = process.env;
@@ -30,14 +30,41 @@ try {
     phase = 'capture';
     return captureRenewal(tx, { inventory, renderer, baseline: prior?.baseline, pinnedDigest: prior?.pinnedDigest });
   });
-  phase = 'freshness';
-  await anonymousRead(sql, meter, tx => checkPublicDocuments(tx, plan.scope, plan.stamp));
+  let staged;
+  if (env.RENDER === 'true') {
+    phase = 'browser-identity';
+    const { browserSettings, createRenderer } = await import('../ops/catalogue/runner/render.mjs');
+    const { withdrawnCatalogueFallback } = await import('../src/lib/catalogue-withdrawal-fallback.ts');
+    const { buildSync } = (await import('node:module')).createRequire(
+      new URL('../ops/catalogue/runner/package.json', import.meta.url))('esbuild');
+    const browser = browserSettings(sourceProjectRef, env.BROWSER_ANON);
+    const render = createRenderer({ directory: env.RUNNER_TEMP + '/catalogue', head: env.GITHUB_SHA, renderer, browser });
+    phase = 'render';
+    staged = await stageCapturedRenewal('delivery', plan, {
+      render: async inputs => {
+        const result = await render(inputs);
+        phase = 'pack';
+        return result;
+      },
+      bundle: buildSync,
+      withdrawn: path => !!withdrawnCatalogueFallback(path),
+      transaction: job => {
+        phase = 'freshness';
+        return anonymousRead(sql, meter, job);
+      },
+    });
+    if (staged.receipt.active || staged.receipt.expires <= Date.now() + 3 * 3600000) throw Error();
+  } else {
+    phase = 'freshness';
+    await anonymousRead(sql, meter, tx => checkPublicDocuments(tx, plan.scope, plan.stamp));
+  }
   phase = 'persistence';
   const bytes = sealSource({ baseline: plan.baseline, pinnedDigest: plan.baselineDigest }, env.SOURCE_KEY);
   const saved = restoreSource(bytes, env.SOURCE_KEY);
   if (saved.pinnedDigest !== plan.baselineDigest) throw Error();
   writeFileSync('source.enc', bytes, { flag: 'wx', mode: 0o600 });
-  console.log(JSON.stringify({ status: 'verified-source-only', activation: false,
+  console.log(JSON.stringify({ status: staged ? 'verified-private-render' : 'verified-source-only', activation: false,
+    worker: staged?.receipt.worker, assets: staged?.receipt.client.files, expires: staged?.receipt.expires,
     capturedAt: plan.capturedAt, games: plan.games.length, developers: Object.keys(plan.members).length,
     reused: plan.reused, readBytes: meter.bytes, queries: meter.queries, encryptedBytes: bytes.length }));
 } catch (error) {
