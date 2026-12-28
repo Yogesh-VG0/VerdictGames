@@ -79,6 +79,11 @@ export async function checkCatalogueSession(context, path, user, width) {
         await route.abort().catch(() => {});
       }
     });
+    // Observe hydration itself. Additional profile fetches compete with the
+    // existing recovery and logout checks for the same auth rate limit.
+    const profileResponse = user && probe.waitForResponse(
+      response => response.url() === 'http://127.0.0.1:3100/api/auth/me',
+    ).catch(() => null);
     const response = await probe.goto(target, { waitUntil: 'domcontentloaded' });
     assert.equal(failed, false);
     assert.equal(attempts, 1);
@@ -86,23 +91,11 @@ export async function checkCatalogueSession(context, path, user, width) {
     assert.equal(response.status(), user ? 200 : 503);
     if (user) {
       await probe.locator('h1').filter({ hasText: 'Ownership Adventure A' }).first().waitFor();
-      const valid = await probe.evaluate(async (expected) => {
-        const profile = await fetch('/api/auth/me', { cache: 'no-store' });
-        return (
-          profile.status === 200 &&
-          profile.headers.get('cache-control')?.includes('no-store') &&
-          (await profile.json()).data.id === expected
-        );
-      }, user.id);
-      assert.ok(valid, 'Dynamic page must preserve the active account');
+      const profile = await profileResponse;
+      assert.ok(profile && profile.status() === 200, 'Expected the signed-in hydration response');
+      assert.match(profile.headers()['cache-control'], /no-store/);
+      assert.ok((await profile.json()).data.id === user.id, 'Dynamic page must preserve the active account');
       assert.equal(await probe.getByText(/Local private [AB]/).count(), 0);
-    }
-    if (!user) {
-      const signedOut = await context.request.get('http://127.0.0.1:3100/api/auth/me', {
-        maxRedirects: 0,
-      });
-      assert.equal(signedOut.status(), 401);
-      await signedOut.dispose();
     }
     assert.deepEqual(errors, []);
   } finally {
