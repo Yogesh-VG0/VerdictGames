@@ -75,11 +75,11 @@ export function connectionOptions(value, project, ca) {
   if (!/^[a-z0-9]{20}$/.test(project) || !(pooled || direct) || !url.password ||
       !['postgres:', 'postgresql:'].includes(url.protocol) || url.pathname !== '/postgres' ||
       !['', '5432', '6543'].includes(url.port)) throw Error('Wrong database binding');
+  if (!ca?.includes('-----BEGIN CERTIFICATE-----')) throw Error('Missing trusted source CA');
   return {
     host: url.hostname, port: Number(url.port || 5432), user: decodeURIComponent(url.username),
     password: decodeURIComponent(url.password), database: 'postgres', max: 1, prepare: false,
-    fetch_types: false, connect_timeout: 8, ssl: { rejectUnauthorized: true, servername: url.hostname,
-      ...(direct ? { ca } : {}) }, onnotice() {},
+    fetch_types: false, connect_timeout: 8, ssl: { rejectUnauthorized: true, servername: url.hostname, ca }, onnotice() {},
   };
 }
 
