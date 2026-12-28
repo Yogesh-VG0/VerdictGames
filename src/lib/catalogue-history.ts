@@ -73,6 +73,16 @@ export function guardCatalogueHistory() {
         },
       });
       if (controller !== active) return;
+      // A different generation may authorize a fresh document but never
+      // reveal the archived one. Keep the cover in place until navigation.
+      if (generation && response.status === 409 && !controller.signal.aborted &&
+          probePath() === path && response.headers.get('x-verdict-reload') === generation &&
+          response.headers.get('x-verdict-history') === challenge &&
+          response.headers.get('x-verdict-revision') === catalogueRevision &&
+          response.headers.get('cache-control') === 'private, no-store') {
+        location.reload();
+        return;
+      }
       if (probePath() === path && !controller.signal.aborted && response.status === 204 &&
           response.headers.get('x-verdict-history') === challenge &&
           response.headers.get('x-verdict-pilot-generation') === generation &&

@@ -38,6 +38,21 @@ function closed(status = 503) {
   });
 }
 
+// Only a nonce-bound positive visibility check can ask the browser to
+// discard the covered document. Never convert this response into a 204.
+function freshLoad(response, requestHeaders) {
+  const h = response.headers;
+  if (response.status !== 204 || h.has('location') || h.has('set-cookie') ||
+      h.get('cache-control') !== 'private, no-store' ||
+      h.get('x-verdict-history') !== requestHeaders.get('x-verdict-history') ||
+      !/^[1-9]\d*\.[a-f0-9]{64}$/.test(h.get('x-verdict-revision') ?? '')) return closed();
+  const reply = closed(409);
+  reply.headers.set('x-verdict-history', h.get('x-verdict-history'));
+  reply.headers.set('x-verdict-revision', h.get('x-verdict-revision'));
+  reply.headers.set('x-verdict-reload', requestHeaders.get('x-verdict-pilot-generation'));
+  return reply;
+}
+
 // Cloudflare may rewrite Accept-Encoding before dispatch. Only the original
 // client value can authorize sending a compressed representation.
 function acceptsPackedBytes(value) {
@@ -84,12 +99,12 @@ export function catalogueRouter({
     // Only a canonical single selection may share the game's admission.
     const selection = cataloguePickerSlug(url.pathname, url.search);
     const path = selection ? '/game/' + selection : url.pathname;
-    const enabled =
+    const selected =
       env.PUBLIC_GENERATION === generation &&
       env.ACTIVE_GENERATION === generation &&
       env.FLIGHT_GENERATION === generation &&
-      Date.now() < expires &&
       Object.hasOwn(routes, path) && (!selection || hasPicker(path));
+    const enabled = selected && Date.now() < expires;
     const history = h.has('x-verdict-pilot-generation');
     const flight = h.has('rsc');
     const client = h.get('x-deployment-id');
@@ -97,15 +112,32 @@ export function catalogueRouter({
     const privateRequest = privateHeaders.some((key) => h.has(key));
     if (history) {
       if (
-        !enabled ||
+        !selected ||
         privateRequest ||
         req.method !== 'HEAD' ||
         (url.search && !selection) ||
         flight ||
-        !h.has('x-verdict-history') ||
-        h.get('x-verdict-pilot-generation') !== generation
+        client !== null ||
+        navigationHeaders.some(key => h.has(key)) ||
+        !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(h.get('x-verdict-history') ?? '') ||
+        !/^[0-9a-f]{64}$/.test(h.get('x-verdict-pilot-generation') ?? '')
       )
         return closed();
+      // No pack was selected and no denial occurred. The dynamic origin can
+      // authorize a fresh load only, never restoration of an expired page.
+      if (!enabled) {
+        try {
+          const check = new Request(site + path, {
+            method: 'HEAD', redirect: 'manual', signal: AbortSignal.timeout(2000),
+            headers: { 'x-verdict-history': h.get('x-verdict-history'), 'cache-control': 'no-store' },
+          });
+          const reply = await dynamic(check);
+          if (reply.headers.has('x-verdict-pilot-generation')) return closed();
+          return freshLoad(reply, h);
+        } catch {
+          return closed();
+        }
+      }
     } else {
       // Ordinary Next history checks must reach its own revision guard.
       if (h.has('x-verdict-history')) return pinned ? closed() : dynamic(req);
@@ -144,6 +176,7 @@ export function catalogueRouter({
     ]) {
       if (h.has(key)) headers.set(key, h.get(key));
     }
+    if (history) headers.set('x-verdict-pilot-generation', generation);
     // No origin retry after selection, including on withdrawal or a missing asset.
     try {
       const res = await pilot.fetch(
@@ -170,6 +203,7 @@ export function catalogueRouter({
           !/^[1-9]\d*\.[a-f0-9]{64}$/.test(out.get('x-verdict-revision') ?? '')
         )
           return closed();
+        if (h.get('x-verdict-pilot-generation') !== generation) return freshLoad(res, h);
         return res;
       }
       if (
