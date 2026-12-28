@@ -1,3 +1,4 @@
+import { cataloguePickerSlug } from './catalogue-picker.mjs';
 import { catalogueRevision } from './catalogue-revision.mjs';
 
 // Capture the original navigation once, never the generation of a later
@@ -14,6 +15,13 @@ function pilotGeneration() {
 // withdrawal revision is known. No history writes or scroll changes.
 export function guardCatalogueHistory() {
   const generation = pilotGeneration();
+  // An archived Compare document needs the same game admission on Back.
+  // Ordinary pages never forward search strings, even for a single selection.
+  const probePath = () => {
+    if (!generation || location.pathname !== '/compare') return location.pathname;
+    const slug = cataloguePickerSlug(location.pathname, location.search);
+    return slug ? '/compare?g1=' + slug : null;
+  };
   const dialog = document.createElement('dialog');
   dialog.className = 'catalogue-history-check';
   dialog.setAttribute('aria-label', 'Catalogue availability');
@@ -48,17 +56,16 @@ export function guardCatalogueHistory() {
       reveal();
       return;
     }
-    // pageshow and popstate can announce the same traversal. No query
-    // parameters, referrers or authentication tokens belong in this probe.
-    const path = location.pathname;
+    // pageshow and popstate can announce the same traversal.
+    const path = probePath();
     if (pendingPath === path && active && !active.signal.aborted) return;
     cover();
-    pendingPath = path;
+    pendingPath = path ?? undefined;
     const controller = new AbortController();
     active = controller;
     const timer = window.setTimeout(() => controller.abort(), 3500);
     try {
-      if (generation === undefined) throw Error('Invalid pilot generation');
+      if (generation === undefined || !path) throw Error('Invalid catalogue history target');
       const challenge = crypto.randomUUID();
       const response = await fetch(location.origin + path, {
         method: 'HEAD', credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store', redirect: 'error',
@@ -68,7 +75,7 @@ export function guardCatalogueHistory() {
         },
       });
       if (controller !== active) return;
-      if (!controller.signal.aborted && response.status === 204 &&
+      if (probePath() === path && !controller.signal.aborted && response.status === 204 &&
           response.headers.get('x-verdict-history') === challenge &&
           response.headers.get('x-verdict-pilot-generation') === generation &&
           response.headers.get('x-verdict-revision') === catalogueRevision &&

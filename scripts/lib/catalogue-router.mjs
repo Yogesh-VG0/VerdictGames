@@ -1,3 +1,5 @@
+import { cataloguePickerSlug } from '../../src/lib/catalogue-picker.mjs';
+
 // Only for same-zone catalogue routes. Never serve the storage namespace.
 const site = 'https://www.verdict.games';
 const securityKeys = [
@@ -80,8 +82,8 @@ export function catalogueRouter({
       h = req.headers;
     if (url.origin !== site || /^\/[a-f0-9]{64}\.bin$/i.test(url.pathname)) return closed(404);
     // Only a canonical single selection may share the game's admission.
-    const selection = url.pathname === '/compare' && /^\?g1=([a-z0-9-]{1,100})$/.exec(url.search);
-    const path = selection ? '/game/' + selection[1] : url.pathname;
+    const selection = cataloguePickerSlug(url.pathname, url.search);
+    const path = selection ? '/game/' + selection : url.pathname;
     const enabled =
       env.PUBLIC_GENERATION === generation &&
       env.ACTIVE_GENERATION === generation &&

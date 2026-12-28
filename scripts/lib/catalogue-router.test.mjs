@@ -196,3 +196,20 @@ test('only the exact anonymous single picker can use its own game pack', async (
   assert.equal(await (await setup().get(picker())).text(), 'dynamic');
   assert.equal(packed.length, 1);
 });
+
+test('Compare restoration admits the selected game only while the same picker is available', async () => {
+  const headers = { 'x-verdict-history': crypto.randomUUID(), 'x-verdict-pilot-generation': generation };
+  const head = suffix => new Request(origin + '/compare' + suffix, { method: 'HEAD', headers });
+  const reply = () => new Response(null, { status: 204, headers: {
+    ...headers, 'x-verdict-revision': '4.' + '9'.repeat(64), 'cache-control': 'private, no-store',
+  } });
+  const { get, packed, dynamic } = setup(reply, undefined, key => key === path);
+  assert.equal((await get(head('?g1=stellaris'))).status, 204);
+  assert.equal(packed[0].url, 'https://pilot.invalid/game/stellaris?picker');
+  for (const query of ['', '?g1=missing', '?g1=stellaris&g2=other', '?g1=stellaris&token=test']) {
+    assert.equal((await get(head(query))).status, 503);
+  }
+  assert.equal((await setup(reply).get(head('?g1=stellaris'))).status, 503);
+  assert.equal(packed.length, 1);
+  assert.equal(dynamic.length, 0);
+});

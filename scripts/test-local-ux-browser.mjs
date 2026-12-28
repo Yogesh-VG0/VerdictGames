@@ -300,11 +300,32 @@ try {
           const select = page.getByRole('button', { name: 'Compare', exact: true });
           const target = await select.boundingBox();
           assert.ok(target && target.height >= 44 && target.x + target.width <= width);
+          const transitions = [];
+          const observe = request => {
+            if (new URL(request.url()).pathname === '/compare') transitions.push(request.resourceType());
+          };
+          if (width === 390) {
+            await page.evaluate(() => document.documentElement.setAttribute('data-dpl-id', 'vgcat-' + 'a'.repeat(32)));
+            page.on('request', observe);
+          }
           if (width === 390) await select.click();
           else await select.press('Enter');
           await page.waitForURL(url => url.pathname === '/compare' && url.search === '?g1=ux-fixture-hades');
           await page.getByRole('region', { name: 'Selected comparison game' })
             .getByRole('heading', { name: 'Hades', exact: true }).waitFor();
+          if (width === 390) {
+            assert.deepEqual(transitions, ['document'], 'A packaged game skips the incompatible Compare Flight request');
+            await page.evaluate(() => document.documentElement.setAttribute('data-dpl-id', 'vgcat-' + 'a'.repeat(32)));
+            await page.waitForFunction(() => {
+              const button = document.querySelector('button[aria-label="Remove first game"]');
+              return button && Object.keys(button).some(key => key.startsWith('__reactProps'));
+            });
+            await page.getByRole('button', { name: 'Remove first game' }).click();
+            await page.waitForURL(base + '/compare');
+            await page.getByText('Choose two games to compare', { exact: false }).waitFor();
+            page.off('request', observe);
+            assert.deepEqual(transitions, ['document', 'document'], 'Clearing the packaged selection returns to the live application');
+          }
         }
         if (name === 'library') {
           const trigger = page.getByRole('button', { name: 'Sign In to Get Started' });

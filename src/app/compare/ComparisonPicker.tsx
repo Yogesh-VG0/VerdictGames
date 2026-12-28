@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
+import { usesCatalogueDocuments } from "@/lib/catalogue-navigation";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowLeftRight, Gamepad2, Search, X } from "lucide-react";
 import { searchGames } from "@/lib/api";
@@ -150,7 +151,12 @@ export default function ComparisonPicker({ g1, g2, first, second, failed }: {
     const params = new URLSearchParams();
     if (next1) params.set("g1", next1);
     if (next2) params.set("g2", next2);
-    start(() => router.replace(params.size ? `/compare?${params}` : "/compare", { scroll: false }));
+    const href = params.size ? `/compare?${params}` : "/compare";
+    if (usesCatalogueDocuments()) {
+      window.location.replace(href);
+      return;
+    }
+    start(() => router.replace(href, { scroll: false }));
   }
 
   return (
