@@ -1,10 +1,9 @@
 "use client";
 
 import { NewsGrid, NewsStatus } from '@/components/NewsGrid';
-import { newsQuery } from '@/lib/services/news-query';
+import { useNews } from '@/lib/services/news-query';
 import { useState, useMemo, useRef, useEffect } from "react";
 import { preconnect } from "react-dom";
-import { useQuery } from "@tanstack/react-query";
 import Pagination from "@/components/ui/Pagination";
 import { newsPage, newsHref } from "./news-page";
 import { Newspaper } from "lucide-react";
@@ -34,7 +33,7 @@ export default function NewsPage() {
     }
   }
 
-  const { data, isLoading, isError, refetch } = useQuery(newsQuery);
+  const { data, isLoading, isError, refetch } = useNews();
   const { selected, publishers, items, page, pages, total, start } = useMemo(
     () => newsPage(data?.articles ?? [], search), [data, search]
   );

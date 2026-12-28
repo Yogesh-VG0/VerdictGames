@@ -1,3 +1,4 @@
+import { previewCredentials } from './preview-credentials';
 import type { GameCardData } from '@/lib/types';
 /**
  * VERDICT.GAMES — API Client
@@ -760,7 +761,7 @@ export async function getGXNewsFeed(): Promise<GXNewsItem[]> {
 
 export async function getGXNewsSnapshot(feed: "feed" | "popular", signal?: AbortSignal) {
   const response = await fetch(`${getBaseUrl()}/api/gx/news/${feed}`, {
-    credentials: "omit", signal: boundedClientSignal(signal),
+    credentials: previewCredentials(), redirect: "error", signal: boundedClientSignal(signal),
   });
   if (!response.ok) throw new Error("Gaming news is temporarily unavailable");
   const body = await response.json();

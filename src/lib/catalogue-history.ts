@@ -1,3 +1,4 @@
+import { previewCredentials } from './preview-credentials';
 import { pilotGeneration } from './catalogue-navigation';
 import { cataloguePickerSlug } from './catalogue-picker.mjs';
 import { catalogueRevision } from './catalogue-revision.mjs';
@@ -65,7 +66,7 @@ export function guardCatalogueHistory() {
       if (generation === undefined || !path) throw Error('Invalid catalogue history target');
       const challenge = crypto.randomUUID();
       const response = await fetch(location.origin + path, {
-        method: 'HEAD', credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store', redirect: 'error',
+        method: 'HEAD', credentials: generation ? 'omit' : previewCredentials(), referrerPolicy: 'no-referrer', cache: 'no-store', redirect: 'error',
         signal: controller.signal, headers: {
           'X-Verdict-History': challenge,
           ...(generation && { 'X-Verdict-Pilot-Generation': generation }),
