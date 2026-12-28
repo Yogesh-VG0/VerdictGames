@@ -1,4 +1,6 @@
-import { stageCataloguePreview } from './catalogue-preview.mjs';
+import { stripTypeScriptTypes } from 'node:module';
+import { execFileSync } from 'node:child_process';
+import { stageCataloguePreview, stageNextTrial } from './catalogue-preview.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -82,6 +84,41 @@ test('stages just the new release and retains earlier immutable assets for open 
       }),
     /receipt/,
   );
+  const overlay = join(dest, 'trial');
+  const inputs = {
+    proxy: readFileSync(new URL('../../src/proxy.ts', import.meta.url), 'utf8'),
+    configSource: readFileSync(new URL('../../next.config.ts', import.meta.url), 'utf8'),
+  };
+  assert.throws(() => stageNextTrial(overlay, next, prev, { ...inputs, proxy: '' }), /Unexpected/);
+  assert.throws(
+    () => stageNextTrial(overlay, next, prev, { ...inputs, configSource: '' }),
+    /Unexpected/,
+  );
+  const staged = stageNextTrial(overlay, next, prev, inputs);
+  assert.equal(staged.files, 1);
+  for (const file of ['src/proxy.ts', 'src/trial.mjs', 'next.config.ts']) {
+    const code = readFileSync(join(overlay, file), 'utf8');
+    execFileSync(process.execPath, ['--input-type=module', '--check'], {
+      input: file.endsWith('.ts') ? stripTypeScriptTypes(code) : code,
+    });
+  }
+  assert.deepEqual(readdirSync(join(overlay, 'public')), ['vg-catalogue']);
+  const trialSource = readFileSync(join(overlay, 'src/trial.mjs'), 'utf8');
+  assert(
+    trialSource.includes(next.release.generation) && !trialSource.includes(prev.release.generation),
+  );
+  const proxy = readFileSync(join(overlay, 'src/proxy.ts'), 'utf8');
+  assert(
+    proxy.indexOf('if (denial) return denial;') < proxy.indexOf('await catalogueTrial(request)'),
+  );
+  assert(
+    proxy.indexOf('await catalogueTrial(request)') < proxy.indexOf('await catalogueAdmission('),
+  );
+  assert(
+    readFileSync(join(overlay, 'next.config.ts'), 'utf8').includes('skipProxyUrlNormalize: true'),
+  );
+  assert.throws(() => stageNextTrial(overlay, next, prev, inputs), /already exists/);
+
   const result = stageCataloguePreview(out, next, prev);
   assert.equal(result.files, 1);
   const config = JSON.parse(readFileSync(join(out, 'config.json'), 'utf8'));
