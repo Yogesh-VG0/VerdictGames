@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import postgres from 'postgres';
-import { anonymousRead, connectionOptions, inventoryFor, restoreSource, sealSource } from './lib/catalogue-hosted-source.mjs';
+import { anonymousRead, connectionOptions, inventoryFor, recoverySeed, restoreSource, sealSource } from './lib/catalogue-hosted-source.mjs';
 import { captureRenewal, stageCapturedRenewal } from './lib/catalogue-renewal.mjs';
 import { checkPublicDocuments } from './lib/public-document-pack.mjs';
 
@@ -18,7 +18,11 @@ try {
   if (initial && (env.GITHUB_EVENT_NAME !== 'workflow_dispatch' || env.GITHUB_ACTOR_ID !== '175027490' ||
       env.GITHUB_RUN_ATTEMPT !== '1')) throw Error();
   phase = 'checkpoint';
-  const prior = existsSync('previous.enc') ? restoreSource(readFileSync('previous.enc'), env.SOURCE_KEY) : null;
+  const recovering = existsSync('recovery.enc');
+  if (recovering && (existsSync('previous.enc') || initial || env.RENDER === 'true' ||
+      env.PRIVATE_STAGE === 'true' || env.REHEARSE === 'true')) throw Error();
+  const prior = recovering ? recoverySeed(readFileSync('recovery.enc'), env.SOURCE_KEY) :
+    existsSync('previous.enc') ? restoreSource(readFileSync('previous.enc'), env.SOURCE_KEY) : null;
   if (initial === !!prior) throw Error();
   if (initial) meter.limit = 39_000_000;
   phase = 'source-binding';
@@ -87,7 +91,7 @@ try {
   if (saved.pinnedDigest !== plan.baselineDigest) throw Error();
   writeFileSync('source.enc', bytes, { flag: 'wx', mode: 0o600 });
   console.log(JSON.stringify({ status: staged ? 'verified-private-render' : 'verified-source-only', activation: false,
-    single, worker: staged?.receipt.worker, assets: staged?.receipt.client.files, expires: staged?.receipt.expires,
+    recovering, single, worker: staged?.receipt.worker, assets: staged?.receipt.client.files, expires: staged?.receipt.expires,
     capturedAt: plan.capturedAt, games: plan.games.length, developers: Object.keys(plan.members).length,
     reused: plan.reused, readBytes: meter.bytes, queries: meter.queries, encryptedBytes: bytes.length }));
 } catch (error) {
