@@ -4,6 +4,10 @@ on:
     - cron: '26 1,4,7,10,13,16,19,22 * * *'
   workflow_dispatch:
     inputs:
+      rehearse:
+        type: boolean
+        default: false
+        description: Verify isolated service delivery and automatically restore the closed version
       private_stage:
         type: boolean
         default: false
@@ -30,7 +34,7 @@ concurrency:
 
 jobs:
   source:
-    if: github.repository == 'Yogesh-VG0/VerdictGames' && github.ref == 'refs/heads/main' && ((github.event_name == 'schedule' && vars.CATALOGUE_SOURCE_SCHEDULE == 'enabled') || (github.event_name == 'workflow_dispatch' && (github.actor_id == '175027490' || (inputs.watchdog && !inputs.private_stage && !inputs.bootstrap && !inputs.render && vars.CATALOGUE_SOURCE_SCHEDULE == 'enabled' && github.actor_id == vars.CATALOGUE_EXTERNAL_CRON_ACTOR_ID))))
+    if: github.repository == 'Yogesh-VG0/VerdictGames' && github.ref == 'refs/heads/main' && ((github.event_name == 'schedule' && vars.CATALOGUE_SOURCE_SCHEDULE == 'enabled') || (github.event_name == 'workflow_dispatch' && (github.actor_id == '175027490' || (inputs.watchdog && !inputs.rehearse && !inputs.private_stage && !inputs.bootstrap && !inputs.render && vars.CATALOGUE_SOURCE_SCHEDULE == 'enabled' && github.actor_id == vars.CATALOGUE_EXTERNAL_CRON_ACTOR_ID))))
     environment: catalogue-publication
     runs-on: ubuntu-latest
     timeout-minutes: 42
@@ -71,15 +75,23 @@ jobs:
           echo "::error::No intact source checkpoint in the last three successful runs"
           exit 1
       - run: npm ci --omit=dev --ignore-scripts --no-fund --no-audit
+      - name: Install locked upload client
+        if: inputs.private_stage && inputs.render
+        run: npm ci --prefix ops/catalogue/staging --ignore-scripts --no-audit --no-fund
+      - name: Recover interrupted isolated checks and verify the private service connection
+        if: inputs.rehearse
+        env:
+          PROJECT_CONFIG: ${{ secrets.CATALOGUE_PUBLISHER_CONFIG }}
+          WORKER_TOKEN: ${{ secrets.CATALOGUE_PUBLISHER_WORKER_WRITE_TOKEN }}
+        run: |
+          test "${{ inputs.private_stage }}" = true && test "${{ inputs.render }}" = true || exit 1
+          node ops/catalogue/runner/activation.mjs preflight
       - name: Verify private upload access before any source read
         if: inputs.private_stage
         env:
           PROJECT_CONFIG: ${{ secrets.CATALOGUE_PUBLISHER_CONFIG }}
           WORKER_TOKEN: ${{ secrets.CATALOGUE_PUBLISHER_WORKER_WRITE_TOKEN }}
         run: node ops/catalogue/runner/private-version.mjs inspect
-      - name: Install locked upload client
-        if: inputs.private_stage && inputs.render
-        run: npm ci --prefix ops/catalogue/staging --ignore-scripts --no-audit --no-fund
       - name: Prepare an isolated copy of the exact application and locked bundler
         if: inputs.render
         shell: bash
@@ -94,6 +106,7 @@ jobs:
           npm ci --include=dev --ignore-scripts --no-fund --no-audit
       - name: Verify anonymous publication inputs in separate read-only transactions
         env:
+          REHEARSE: ${{ inputs.rehearse }}
           PRIVATE_STAGE: ${{ inputs.private_stage }}
           RENDER: ${{ inputs.render }}
           BROWSER_ANON: ${{ secrets.CATALOGUE_RENDER_BROWSER_ANON }}
@@ -109,6 +122,28 @@ jobs:
           PROJECT_CONFIG: ${{ secrets.CATALOGUE_PUBLISHER_CONFIG }}
           WORKER_TOKEN: ${{ secrets.CATALOGUE_PUBLISHER_WORKER_WRITE_TOKEN }}
         run: node ops/catalogue/runner/private-version.mjs upload
+      - name: Activate only inside the isolated Worker and read both document families
+        if: inputs.rehearse
+        env:
+          PROJECT_CONFIG: ${{ secrets.CATALOGUE_PUBLISHER_CONFIG }}
+          WORKER_TOKEN: ${{ secrets.CATALOGUE_PUBLISHER_WORKER_WRITE_TOKEN }}
+          LEDGER_READ: ${{ secrets.CATALOGUE_LEDGER_READ }}
+        run: node ops/catalogue/runner/activation.mjs activate
+      - name: Check private rollback after cancellation or failed activation
+        if: always() && inputs.rehearse && hashFiles('private-upload.json') != ''
+        timeout-minutes: 2
+        env:
+          PROJECT_CONFIG: ${{ secrets.CATALOGUE_PUBLISHER_CONFIG }}
+          WORKER_TOKEN: ${{ secrets.CATALOGUE_PUBLISHER_WORKER_WRITE_TOKEN }}
+        run: node ops/catalogue/runner/activation.mjs recover
+      - name: Persist verified private activation and rollback
+        if: inputs.rehearse
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: private-rehearsal-v1
+          path: private-rehearsal.json
+          if-no-files-found: error
+          retention-days: 30
       - name: Persist independent private version receipt
         if: inputs.private_stage && inputs.render
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
