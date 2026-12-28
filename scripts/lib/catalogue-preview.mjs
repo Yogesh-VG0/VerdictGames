@@ -47,7 +47,7 @@ export function stageCataloguePreview(out, current, previous) {
   const { graphs, deployment, generation, paths, release } = inspectTrial(current, previous);
   return stageEdge(out, graphs, deployment, generation, paths, release);
 }
-function inspectTrial(current, previous) {
+export function inspectTrial(current, previous) {
   const { release, paths } = current;
   const graphs = [client(current)];
   const { deployment, generation } = release;

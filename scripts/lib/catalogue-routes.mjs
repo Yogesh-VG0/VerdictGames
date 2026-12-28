@@ -1,17 +1,11 @@
 import { createHash } from 'node:crypto';
 import { gunzipSync } from 'node:zlib';
+import { decodeCatalogueRoute } from './catalogue-row.mjs';
 
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const maxBytes = 2 * 1024 * 1024;
 
-// The Worker only needs this decoder. It never scans other routes on a request.
-export function decodeCatalogueRoute(row, parts) {
-  const [sha, type, ...sizes] = JSON.parse(row);
-  const lengths = sizes.slice(8);
-  const offsets = [0];
-  for (let i = 0; i < 8; i++) offsets.push(offsets[i] + sizes[i]);
-  return { encoding: 'gzip', lengths, sha, length: offsets[8], parts: parts[type], offsets };
-}
+export { decodeCatalogueRoute };
 
 // Call only with an independently verified, visibility-approved inventory.
 // Reconstruct the full generation before uploading the smaller lookup.

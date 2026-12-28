@@ -1,0 +1,175 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { gzipSync, gunzipSync } from 'node:zlib';
+import { catalogueRouter } from './catalogue-router.mjs';
+
+const origin = 'https://www.verdict.games';
+const path = '/game/stellaris';
+const generation = '5'.repeat(64);
+const deployment = 'vgcat-' + 'a'.repeat(32);
+const env = {
+  PUBLIC_GENERATION: generation,
+  ACTIVE_GENERATION: generation,
+  FLIGHT_GENERATION: generation,
+};
+const security = {
+  'Content-Security-Policy': "default-src 'self'",
+  'X-Frame-Options': 'DENY',
+  'X-Content-Type-Options': 'nosniff',
+  'Strict-Transport-Security': 'max-age=300',
+  'Referrer-Policy': 'no-referrer',
+  'Permissions-Policy': 'camera=()',
+};
+const flight = { rsc: '1', 'x-deployment-id': deployment };
+function request(headers = {}, encoding = 'br, gzip', suffix = '', method = 'GET') {
+  const req = new Request(origin + path + suffix, { headers, method });
+  return Object.assign(req, { cf: { clientAcceptEncoding: encoding } });
+}
+function reply(req) {
+  const rsc = req.headers.has('rsc');
+  return new Response(gzipSync(rsc ? 'flight' : 'document'), {
+    headers: {
+      'content-encoding': 'gzip',
+      'content-type': rsc ? 'text/x-component' : 'text/html; charset=utf-8',
+      'cache-control': 'private, no-store',
+      'x-robots-tag': 'noindex',
+      'server-timing': 'verdict-pilot;desc="' + generation + '"',
+    },
+  });
+}
+function setup(fetch = reply, expires = Date.now() + 60000) {
+  const dynamic = [],
+    packed = [];
+  const route = catalogueRouter({
+    origin,
+    routes: { [path]: 'entry' },
+    generation,
+    expires,
+    deployment,
+    security,
+    dynamic(req) {
+      dynamic.push(req);
+      return new Response('dynamic');
+    },
+    pilot: {
+      fetch(req) {
+        packed.push(req);
+        return fetch(req);
+      },
+    },
+  });
+  return { get: (req, flags = env) => route(req, flags), dynamic, packed };
+}
+
+test('only explicitly gzip-capable anonymous clients get compressed bytes', async () => {
+  const { get, packed, dynamic } = setup();
+  for (const [headers, body] of [
+    [{}, 'document'],
+    [flight, 'flight'],
+  ]) {
+    const res = await get(request({ ...headers, 'x-test': 'secret' }, 'gzip;q=0.5, br'));
+    assert.equal(res.headers.get('content-encoding'), 'gzip');
+    assert.equal(res.headers.get('x-nextjs-deployment-id'), deployment);
+    assert.equal(res.headers.get('x-robots-tag'), body === 'document' ? null : 'noindex');
+    assert.equal(res.headers.get('content-security-policy'), security['Content-Security-Policy']);
+    assert.equal(gunzipSync(await res.arrayBuffer()).toString(), body);
+    assert.equal(packed.at(-1).headers.get('accept-encoding'), 'gzip');
+    assert(!packed.at(-1).headers.has('x-test'));
+  }
+  assert.equal(dynamic.length, 0);
+});
+
+test('send unmodified Next requests to their own origin before selection', async () => {
+  const { get, packed, dynamic } = setup();
+  const requests = [
+    ...['', '*', 'br', 'gzip;q=0', 'gzip;q=0.000', 'gzip, gzip;q=0', 'gzip;q=1.5'].map((encoding) =>
+      request({ 'accept-encoding': 'gzip' }, encoding),
+    ),
+    ...['authorization', 'range', 'cookie', 'next-action', 'x-prerender-revalidate', 'x-vg-origin'].map(
+      (name) => request({ [name]: 'present' }),
+    ),
+    request({ 'x-verdict-history': 'nonce' }, '', '', 'HEAD'),
+    request({ rsc: '1', 'x-deployment-id': 'vercel' }),
+    request({}, 'gzip', '?tab=reviews'),
+    request({}, 'gzip', '', 'POST'),
+    request({}, 'gzip', '-unknown'),
+  ];
+  for (const req of requests) {
+    assert.equal(await (await get(req)).text(), 'dynamic');
+    assert.equal(dynamic.at(-1), req);
+  }
+  assert.equal(packed.length, 0);
+});
+
+test('never mix incompatible Flight clients, including on rollback', async () => {
+  const { get, dynamic, packed } = setup();
+  for (const req of [
+    request(flight, 'identity'),
+    request({ ...flight, cookie: 'session=a' }),
+    request({ ...flight, 'x-deployment-id': 'vgcat-retired' }),
+    request(flight, 'gzip', '?page=3'),
+  ])
+    assert.equal((await get(req)).status, 409);
+  for (const key of Object.keys(env)) {
+    const flags = { ...env, [key]: 'off' };
+    assert.equal((await get(request(flight), flags)).status, 409);
+    assert.equal(await (await get(request(), flags)).text(), 'dynamic');
+  }
+  assert.equal(packed.length, 0);
+  assert.equal(dynamic.length, 3);
+});
+
+test('packaged restoration requires live matching revision and generation even without gzip', async () => {
+  const headers = { 'x-verdict-history': crypto.randomUUID(), 'x-verdict-pilot-generation': generation };
+  const valid = {
+    ...headers,
+    'x-verdict-revision': '4.' + '9'.repeat(64),
+    'cache-control': 'private, no-store',
+  };
+  const head = (extra = {}) => request({ ...headers, ...extra }, '', '', 'HEAD');
+  const { get, dynamic } = setup(() => new Response(null, { status: 204, headers: valid }));
+  assert.equal((await get(head())).status, 204);
+  assert.equal((await get(head({ cookie: 'session=a' }))).status, 503);
+  assert.equal((await get(head({ 'x-verdict-pilot-generation': 'old' }))).status, 503);
+  assert.equal((await get(head(), {})).status, 503);
+  assert.equal(dynamic.length, 0);
+  for (const name of Object.keys(valid)) {
+    const invalid = setup(
+      () => new Response(null, { status: 204, headers: { ...valid, [name]: 'incorrect' } }),
+    );
+    assert.equal((await invalid.get(head())).status, 503);
+    assert.equal(invalid.dynamic.length, 0);
+  }
+});
+
+test('private origin failures cannot trigger a dynamic retry or a cacheable response', async () => {
+  for (const fetch of [
+    () => {
+      throw Error('visibility');
+    },
+    () => new Response(null, { status: 503 }),
+    ...[
+      'location',
+      'set-cookie',
+      'content-encoding',
+      'server-timing',
+      'cache-control',
+      'x-robots-tag',
+      'content-type',
+    ].map((name) => (req) => {
+      const r = reply(req);
+      r.headers.set(name, 'unexpected');
+      return r;
+    }),
+  ]) {
+    const { get, dynamic } = setup(fetch);
+    const res = await get(request());
+    assert.equal(res.status, 503);
+    assert.equal(res.headers.get('cache-control'), 'private, no-store');
+    assert.equal(dynamic.length, 0);
+  }
+  const { get, dynamic } = setup();
+  for (const url of [origin + '/' + '9'.repeat(64) + '.bin', 'https://other.invalid' + path])
+    assert.equal((await get(new Request(url))).status, 404);
+  assert.equal(dynamic.length, 0);
+});

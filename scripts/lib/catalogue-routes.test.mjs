@@ -1,14 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { gzipSync } from 'node:zlib';
+import { gunzipSync, gzipSync } from 'node:zlib';
 import { compileCatalogueRoutes, decodeCatalogueRoute } from './catalogue-routes.mjs';
 
 const hash = b => createHash('sha256').update(b).digest('hex');
 
-function release() {
-  const revision = '4.' + hash('exclusions');
-  const capturedAt = 1798441895991;
+function release(revision = '4.' + hash('exclusions'), capturedAt = 1798441895991) {
   const index = {};
   const assets = new Map();
   for (const prefix of ['/game', '/developers']) {
@@ -67,4 +65,110 @@ test('reject corrupt bodies, invalid lengths and changed segment ordering', () =
   const mismatch = release();
   mismatch.index['/game/example'].lengths[0]++;
   assert.throws(() => compileCatalogueRoutes(mismatch), /body/);
+});
+
+test('packed Worker checks the live revision after asset I/O and never falls back on denial', async () => {
+  const { createCatalogueWorker } = await import('./catalogue-worker.mjs');
+  const { catalogueRevision, epoch, visibilityExclusions } = await import('../../src/lib/catalogue-revision.mjs');
+  const source = release(catalogueRevision, Date.now() - 1000);
+  const { generation } = source;
+  const security = {
+    'Content-Security-Policy': "default-src 'self'", 'X-Frame-Options': 'DENY',
+    'X-Content-Type-Options': 'nosniff', 'Strict-Transport-Security': 'max-age=300',
+    'Referrer-Policy': 'no-referrer', 'Permissions-Policy': 'camera=()',
+  };
+  const deployment = 'vgcat-' + 'a'.repeat(32);
+  const config = { ...source, ...compileCatalogueRoutes(source), security, deployment };
+  const events = [];
+  const worker = createCatalogueWorker(config, () => {
+    events.push('dynamic');
+    return new Response('dynamic');
+  });
+  const request = (path, headers = {}) => Object.assign(
+    new Request('https://www.verdict.games' + path, { headers }),
+    { cf: { clientAcceptEncoding: 'gzip' } },
+  );
+  let deny = false;
+  const env = {
+    PUBLIC_GENERATION: generation, ACTIVE_GENERATION: generation, FLIGHT_GENERATION: generation,
+    VERDICT_VISIBILITY_ACCESS: 'a'.repeat(64),
+    ASSETS: { async fetch(url) {
+      events.push('asset');
+      return new Response(source.assets.get(new URL(url).pathname));
+    } },
+    LEDGER: { async fetch(url, { headers }) {
+      events.push('ledger');
+      const challenge = new Headers(headers).get('x-visibility-challenge');
+      return new Response(null, { status: 204, headers: {
+        'cache-control': 'private, no-store', 'x-visibility-challenge': challenge,
+        'x-visibility-epoch': String(deny ? epoch + 1 : epoch),
+        'x-visibility-exclusions': visibilityExclusions,
+      } });
+    } },
+  };
+  for (const prefix of ['/game', '/developers']) {
+    const path = prefix + '/example';
+    const response = await worker.fetch(request(path), env);
+    assert.equal(response.status, 200);
+    assert.deepEqual(events.splice(0), ['asset', 'ledger']);
+    assert.equal(gunzipSync(await response.arrayBuffer()).toString(), prefix + 'html');
+    const segment = await worker.fetch(request(path, {
+      rsc: '1', 'x-deployment-id': deployment, 'next-router-segment-prefetch': '/_head',
+    }), env);
+    assert.equal(gunzipSync(await segment.arrayBuffer()).toString(), prefix + '/_head');
+    assert.deepEqual(events.splice(0), ['asset', 'ledger']);
+    deny = true;
+    const refused = await worker.fetch(request(path), env);
+    assert.equal(refused.status, 503);
+    assert.equal(await refused.text(), '');
+    assert.deepEqual(events.splice(0), ['asset', 'ledger']);
+    deny = false;
+    const key = '/' + source.index[path].sha + '.bin';
+    source.assets.get(key)[0] ^= 1;
+    assert.equal((await worker.fetch(request(path), env)).status, 503);
+    assert.deepEqual(events.splice(0), ['asset']);
+    await worker.fetch(request(path, { cookie: 'session=fixture' }), env);
+    assert.deepEqual(events.splice(0), ['dynamic']);
+  }
+});
+
+test('delivery build binds the route inventory, client and source and starts with no public routes', async () => {
+  const { buildCatalogueDelivery } = await import('./catalogue-delivery.mjs');
+  const { catalogueRevision } = await import('../../src/lib/catalogue-revision.mjs');
+  const source = release(catalogueRevision, Date.now()-2000);
+  const { capturedAt, generation, index, assets } = source;
+  const paths = Object.keys(index);
+  const deployment = 'vgcat-' + '9'.repeat(32);
+  const approved = {
+    deployment, files: paths.length, generation, capturedAt, expires: capturedAt + 21600000,
+    source: hash('verified pack'), active: false,
+  };
+  const checked = {
+    pathDigest: hash(JSON.stringify([...paths].sort())), client: hash('browser'), deployment,
+    routes: paths.length, digest: approved.source,
+  };
+  const current = { checked, release: approved, paths };
+  const security = {
+    'Content-Security-Policy': "default-src 'self'", 'X-Frame-Options': 'DENY',
+    'X-Content-Type-Options': 'nosniff', 'Strict-Transport-Security': 'max-age=300',
+    'Referrer-Policy': 'no-referrer', 'Permissions-Policy': 'camera=()',
+  };
+  const args = { current, index, assets, security,
+    bundle: opts => ({outputFiles:[{text:opts.stdin.contents}]}) };
+  const { config, script } = buildCatalogueDelivery(args);
+  assert(script.includes(checked.client));
+  assert.equal(config.workers_dev,false);
+  assert.equal(config.preview_urls,false);
+  assert.equal(config.routes,undefined);
+  assert.equal(config.assets.run_worker_first,true);
+  assert(Object.values(config.vars).every(value => value === 'off'));
+  for (const change of [
+    { checked: {...checked, client: ''} },
+    { release: {...approved, active: true} },
+    { release: {...approved, source: hash('unapproved')} },
+    { release: {...approved, expires: Date.now() - 1} },
+    { paths: [paths[0], paths[0]] },
+  ]) assert.throws(() => buildCatalogueDelivery({...args,current:{...current,...change}}));
+  assert.throws(() => buildCatalogueDelivery({...args,security:{}}));
+  assert.throws(() => buildCatalogueDelivery({...args,bundle:()=>({outputFiles:[]})}));
 });
