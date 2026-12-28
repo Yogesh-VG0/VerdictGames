@@ -2,9 +2,9 @@ import { gzipSync } from 'node:zlib';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { catalogueYears, upcomingCandidateIds, savedBrowseIndex } from './public-discovery';
 
-const mocks = vi.hoisted(() => ({ snapshot: vi.fn(), checked: vi.fn() }));
+const mocks = vi.hoisted(() => ({ snapshot: vi.fn(), legacy: vi.fn(), checked: vi.fn() }));
 vi.mock('./public-verdict-ranks', () => ({ checkedExclusions: mocks.checked, rankColumns: 'id,slug,title' }));
-vi.mock('next/cache', () => ({ unstable_cache: () => mocks.snapshot }));
+vi.mock('next/cache', () => ({ unstable_cache: (_read:unknown, keys:string[]) => keys.includes('discovery-public-v10') ? mocks.legacy : mocks.snapshot }));
 const pack = (year: number) => gzipSync(JSON.stringify({
   revision: 'a'.repeat(64), witnesses: ['highest-rated-v2'],
   years: { 'all:All': [year], 'released:All': [year] },
@@ -16,6 +16,7 @@ beforeEach(() => {
   vi.setSystemTime(Date.parse('2026-12-28T05:30Z'));
   vi.resetAllMocks();
   mocks.checked.mockReturnValue(['a']);
+  mocks.legacy.mockRejectedValue(Error('missing legacy'));
   mocks.snapshot.mockResolvedValue(pack(2026));
 });
 afterEach(() => vi.useRealTimers());
@@ -79,4 +80,25 @@ it('keeps concurrent callers on one pending read and retries after a clock rever
   vi.setSystemTime(Date.now() - 100);
   mocks.snapshot.mockResolvedValue(pack(2028));
   expect(await catalogueYears()).toEqual([2028]);
+});
+
+it('prefers the current gzip generation to a previous window without promoting it', async () => {
+  mocks.checked.mockReturnValue(['g']);
+  mocks.snapshot.mockRejectedValue(Error('cold'));
+  mocks.legacy.mockResolvedValue(pack(2025));
+  expect(await catalogueYears()).toEqual([2025]);
+  expect(mocks.legacy).toHaveBeenCalledTimes(1);
+  expect(mocks.legacy.mock.calls[0][1].id).toBe(mocks.snapshot.mock.calls[0][1].id);
+  mocks.snapshot.mockResolvedValue(pack(2026));
+  expect(await catalogueYears()).toEqual([2026]);
+  expect(mocks.legacy).toHaveBeenCalledTimes(1);
+});
+
+it('only uses the preceding gzip window as a final saved fallback', async () => {
+  mocks.checked.mockReturnValue(['h']);
+  mocks.snapshot.mockRejectedValue(Error('cold'));
+  mocks.legacy.mockRejectedValueOnce(Error('current missing')).mockResolvedValue(pack(2025));
+  expect(await catalogueYears()).toEqual([2025]);
+  expect(mocks.legacy).toHaveBeenCalledTimes(2);
+  expect(mocks.legacy.mock.calls[1][1].id).toBe(mocks.snapshot.mock.calls[0][1].id - 1);
 });
