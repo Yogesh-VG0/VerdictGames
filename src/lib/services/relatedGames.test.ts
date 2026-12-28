@@ -54,6 +54,7 @@ vi.mock("@/lib/supabase/public", () => ({
   }),
 }));
 
+import { decodePublic } from "./compact-public-cache";
 import { boundedHomepageRead } from "./homepage-budget";
 import * as mappers from "@/lib/db/mappers";
 import { getRelatedGamesForGame, precomputeRelatedGames, precomputeRelatedRankings } from "./relatedGames";
@@ -218,6 +219,24 @@ describe("related-games candidate", () => {
     } finally {
       map.mockRestore();
     }
+  });
+
+  it("stores only the reachable pool when quality satisfies every limit", async () => {
+    mocks.rows = [
+      row("fallback", "Fallback", false),
+      ...Array.from({ length: 12 }, (_, i) => row("quality-" + i, "Qualified " + i, true)),
+    ];
+    const full = await getRelatedGamesForGame(game, 12);
+    expect(full).toHaveLength(12);
+    expect(full.some(card => card.id === "fallback")).toBe(false);
+    expect(mocks.cache.size).toBe(1);
+    const cached = [...mocks.cache.values()][0] as Parameters<typeof decodePublic>[0];
+    expect(decodePublic(cached)).toMatchObject({ all: [], quality: expect.any(Array) });
+    for (let limit = 1; limit <= 13; limit++) {
+      const selected = await getRelatedGamesForGame(game, limit);
+      expect(selected.map(card => card.id)).toEqual(full.slice(0, limit).map(card => card.id));
+    }
+    expect(mocks.calls.filter(x => x === "candidate")).toHaveLength(7);
   });
 
   it("preserves the limit-dependent pools for every supported limit and does one round of queries", async () => {

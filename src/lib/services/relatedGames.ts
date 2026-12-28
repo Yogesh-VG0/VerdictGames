@@ -49,9 +49,11 @@ type RelatedCandidateBucket = {
   sources: Set<RelatedCandidateSource>;
 };
 
+const MAX_RELATED_RESULTS = 12;
+
 function clampLimit(limit: number): number {
   if (!Number.isFinite(limit)) return 4;
-  return Math.min(Math.max(Math.trunc(limit), 1), 12);
+  return Math.min(Math.max(Math.trunc(limit), 1), MAX_RELATED_RESULTS);
 }
 
 function normalizeSignal(value: string | null | undefined): string {
@@ -423,11 +425,11 @@ function rankCandidates(game: RelatedGameTarget, buckets: RelatedCandidateBucket
   const all: Game[] = [], quality: Game[] = [];
   for (const { row } of eligible) {
     const qualifies = isQualityGame(row, "generic");
-    if (!qualifies && all.length >= 12) continue;
+    if (!qualifies && all.length >= MAX_RELATED_RESULTS) continue;
     const card = projectCard(row, now);
-    if (all.length < 12) all.push(card);
+    if (all.length < MAX_RELATED_RESULTS) all.push(card);
     if (qualifies) quality.push(card);
-    if (quality.length === 12) break;
+    if (quality.length === MAX_RELATED_RESULTS) break;
   }
   return { all, quality };
 }
@@ -435,7 +437,13 @@ function rankCandidates(game: RelatedGameTarget, buckets: RelatedCandidateBucket
 async function fetchRelatedRankings(game: RelatedGameTarget): Promise<RelatedRankings> {
   const now = Date.now();
   const today = new Date(now).toISOString().slice(0, 10);
-  return rankCandidates(game, await fetchCandidateRows(game, today), now, today);
+  const rankings = rankCandidates(game, await fetchCandidateRows(game, today), now, today);
+  // Every supported limit selects quality when it is full. Keep the same
+  // cache shape and key so existing entries and rollback readers still work.
+  // Offline consumers of rankCandidates retain both pools.
+  return rankings.quality.length === MAX_RELATED_RESULTS
+    ? { all: [], quality: rankings.quality }
+    : rankings;
 }
 
 /** Build live-equivalent pools from a certified snapshot. Treat cards as read-only
