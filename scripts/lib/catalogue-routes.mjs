@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { gunzipSync, gzipSync } from 'node:zlib';
+import { verifyStudioDocument } from './complete-studio-routes.mjs';
 import { decodeCatalogueRoute } from './catalogue-row.mjs';
 
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -9,7 +10,7 @@ export { decodeCatalogueRoute };
 
 // Call only with an independently verified, visibility-approved inventory.
 // Reconstruct the full generation before uploading the smaller lookup.
-export function compileCatalogueRoutes({ index, assets, revision, capturedAt, generation, deployment, withdrawn }) {
+export function compileCatalogueRoutes({ index, assets, revision, capturedAt, generation, deployment, studioMembers, withdrawn }) {
   const paths = Object.keys(index);
   if (!paths.length || paths.length > 20_000 || assets.size !== paths.length ||
       !Number.isSafeInteger(capturedAt) || capturedAt <= 0 || !/^[1-9]\d*\.[0-9a-f]{64}$/.test(revision) ||
@@ -39,11 +40,18 @@ export function compileCatalogueRoutes({ index, assets, revision, capturedAt, ge
         referenced.has(key) || hash(file) !== entry.sha) throw Error('Unverified catalogue file');
     referenced.add(key);
     const sizes = [];
+    let studioHtml;
     for (let i = 0; i < count; i++) {
       const start = entry.offsets[i], end = entry.offsets[i + 1];
       if (!Number.isSafeInteger(end) || end <= start || end > file.length) throw Error('Invalid catalogue offsets');
       const body = gunzipSync(file.subarray(start, end), { maxOutputLength: entry.lengths[i] });
       if (body.length !== entry.lengths[i]) throw Error('Invalid catalogue body');
+      if (studioMembers && prefix === '/developers') {
+        const slug = path.slice(prefix.length + 1);
+        if (!Object.hasOwn(studioMembers, slug)) throw Error('Unqualified studio route');
+        if (i === 0) studioHtml = body;
+        if (i === 1 || i === 7) verifyStudioDocument(slug, studioMembers[slug], studioHtml, body);
+      }
       if (i === 8) verifyPicker(path, body, deployment);
       sizes.push(end - start);
     }

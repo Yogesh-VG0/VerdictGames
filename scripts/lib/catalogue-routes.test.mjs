@@ -6,13 +6,18 @@ import { appendCataloguePicker, compileCatalogueRoutes, decodeCatalogueRoute } f
 
 const hash = b => createHash('sha256').update(b).digest('hex');
 
-function release(revision = '4.' + hash('exclusions'), capturedAt = 1798441895991) {
+function release(revision = '4.' + hash('exclusions'), capturedAt = 1798441895991, studio = false) {
   const index = {};
   const assets = new Map();
   for (const prefix of ['/game', '/developers']) {
     const parts = ['html', 'flight', '/_tree', '/_head', '/_index', prefix,
       prefix + '/$d$slug', prefix + '/$d$slug/__PAGE__'];
     const bodies = parts.map(part => Buffer.from(prefix + part));
+    if (studio && prefix === '/developers') {
+      bodies[0] = Buffer.from('<a href="/game/example"></a>');
+      bodies[1] = Buffer.from('2a:["$","component",null,{"slug":"example","initialHub":{"gameCount":1,"games":[{"slug":"example"}]}}]');
+      bodies[7] = bodies[1];
+    }
     const lengths = bodies.map(b => b.length);
     const offsets = [0];
     const file = Buffer.concat(bodies.map(b => {
@@ -135,7 +140,7 @@ test('packed Worker checks the live revision after asset I/O and never falls bac
 test('delivery build binds the route inventory, client and source and starts with no public routes', async (t) => {
   const { buildCatalogueDelivery, stageCatalogueDelivery } = await import('./catalogue-delivery.mjs');
   const { catalogueRevision } = await import('../../src/lib/catalogue-revision.mjs');
-  const source = release(catalogueRevision, Date.now()-2000);
+  const source = release(catalogueRevision, Date.now()-2000, true);
   const { capturedAt, generation, index, assets } = source;
   const paths = Object.keys(index);
   const deployment = 'vgcat-' + '9'.repeat(32);
@@ -153,7 +158,9 @@ test('delivery build binds the route inventory, client and source and starts wit
     'X-Content-Type-Options': 'nosniff', 'Strict-Transport-Security': 'max-age=300',
     'Referrer-Policy': 'no-referrer', 'Permissions-Policy': 'camera=()',
   };
-  const args = { current, index, assets, security,
+  const rows = [{id:'a',slug:'example',title:'Title',is_adult:false,developer:'Example',cover_image:'cover'}];
+  const studioSource = { rows, inventory: rows };
+  const args = { current, index, assets, security, studioSource,
     bundle: opts => ({outputFiles:[{text:opts.stdin.contents}]}) };
   const { config, script } = buildCatalogueDelivery(args);
   const fs = await import('node:fs');
@@ -189,6 +196,10 @@ test('delivery build binds the route inventory, client and source and starts wit
     { release: {...approved, expires: Date.now() - 1} },
     { paths: [paths[0], paths[0]] },
   ]) assert.throws(() => buildCatalogueDelivery({...args,current:{...current,...change}}));
+  assert.throws(() => buildCatalogueDelivery({...args,studioSource:undefined}), /Missing independent/);
+  const changed = [...rows, { ...rows[0], id:'b', slug:'another' }];
+  assert.throws(() => buildCatalogueDelivery({...args,studioSource:{rows:changed, inventory:rows}}), /Unqualified/);
+  assert.throws(() => buildCatalogueDelivery({...args,studioSource:{rows:changed, inventory:changed}}), /Incomplete studio HTML/);
   assert.throws(() => buildCatalogueDelivery({...args,security:{}}));
   assert.throws(() => buildCatalogueDelivery({...args,bundle:()=>({outputFiles:[]})}));
 });

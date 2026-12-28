@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
 import { catalogueRevision } from '../../src/lib/catalogue-revision.mjs';
 import { withdrawnCatalogueFallback } from '../../src/lib/catalogue-withdrawal-fallback.ts';
+import { completeStudioRoutes } from './complete-studio-routes.mjs';
 import { compileCatalogueRoutes } from './catalogue-routes.mjs';
 import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -9,11 +10,18 @@ import { inspectTrial, stageCatalogueAssets } from './catalogue-preview.mjs';
 
 // Offline bundler. Use the same approved release and client receipt as the
 // preview. No environment variables, API credentials or public route bindings.
-export function buildCatalogueDelivery({ current, index, assets, security, bundle }) {
+export function buildCatalogueDelivery({ current, index, assets, security, bundle, studioSource }) {
   const { release, generation, deployment } = inspectTrial(current);
   const paths = Object.keys(index);
   if (JSON.stringify([...paths].sort()) !== JSON.stringify([...current.paths].sort())) {
     throw Error('Catalogue route set differs from client receipt');
+  }
+  // Derive memberships from the independent source, never from rendered output.
+  // Do not include this projection in the Worker or its public assets.
+  let studioMembers;
+  if (paths.some(path => path.startsWith('/developers/'))) {
+    if (!studioSource) throw Error('Missing independent studio projection');
+    studioMembers = completeStudioRoutes(studioSource.rows, studioSource.inventory).members;
   }
   const { capturedAt } = release;
   const { table, parts } = compileCatalogueRoutes({
@@ -23,6 +31,7 @@ export function buildCatalogueDelivery({ current, index, assets, security, bundl
     generation,
     deployment,
     revision: catalogueRevision,
+    studioMembers,
     withdrawn: withdrawnCatalogueFallback,
   });
   const headers = {};
