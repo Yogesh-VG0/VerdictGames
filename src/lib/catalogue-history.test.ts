@@ -10,7 +10,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function restore(markers: string[], approved: string | null) {
+function restore(markers: string[], approved: string | null, pathname = '/game/example', search = '') {
   const dialog = {
     open: false, setAttribute() {}, addEventListener() {}, append() {}, remove() {},
     showModal() { this.open = true; }, close() { this.open = false; },
@@ -21,11 +21,13 @@ function restore(markers: string[], approved: string | null) {
     createElement: (tag: string) => tag === 'dialog' ? dialog : tag === 'button' ? button : {setAttribute() {}},
     body: {append() {}},
   });
-  vi.stubGlobal('location', {origin: 'https://pilot.invalid', pathname: '/game/example'});
+  vi.stubGlobal('location', {origin: 'https://pilot.invalid', pathname, search});
   const serverTiming = markers.map(description => ({name: 'verdict-pilot', description}));
   vi.spyOn(performance, 'getEntriesByType').mockReturnValue([{serverTiming} as unknown as PerformanceNavigationTiming]);
   const requests: Headers[] = [];
-  vi.stubGlobal('fetch', async (_url: string, options: RequestInit) => {
+  const targets: string[] = [];
+  vi.stubGlobal('fetch', async (url: string, options: RequestInit) => {
+    targets.push(url);
     const headers = new Headers(options.headers);
     requests.push(headers);
     return new Response(null, {status: 204, headers: {
@@ -39,7 +41,7 @@ function restore(markers: string[], approved: string | null) {
   // Changing the current timing data must never retarget the saved document.
   serverTiming.splice(0, serverTiming.length, {name:'verdict-pilot', description:b});
   window.dispatchEvent(new Event('popstate'));
-  return {dialog, button, requests, cleanup};
+  return {dialog, button, requests, targets, cleanup};
 }
 
 test.each([
@@ -70,4 +72,37 @@ test('malformed or repeated pilot markers stay covered without a request', () =>
     expect(button.hidden).toBe(false);
     cleanup();
   }
+});
+
+test.each([
+  {markers: [a], path: '/compare', search: '?g1=portal-2', target: '/compare?g1=portal-2'},
+  {markers: [], path: '/compare', search: '?g1=portal-2', target: '/compare'},
+  {markers: [a], path: '/game/portal-2', search: '?token=private', target: '/game/portal-2'},
+])('uses only the approved history identity $target', async ({markers, path, search, target}) => {
+  const {dialog, targets, cleanup} = restore(markers, markers[0] ?? null, path, search);
+  try {
+    await Promise.resolve();
+    expect(targets).toEqual(['https://pilot.invalid' + target]);
+    expect(dialog.open).toBe(false);
+  } finally { cleanup(); }
+});
+
+test.each(['', '?g1=a&g1=b', '?g1=a&g2=b', '?g1=a&token=private', '?g1=%61', '?g1=' + 'x'.repeat(101)])(
+  'keeps an ambiguous packaged selection covered without forwarding %s', search => {
+    const {dialog, targets, cleanup} = restore([a], a, '/compare', search);
+    try {
+      expect(targets).toEqual([]);
+      expect(dialog.open).toBe(true);
+    } finally { cleanup(); }
+  },
+);
+
+test('does not reveal a new selection when an earlier history verification completes', async () => {
+  const {dialog, button, cleanup} = restore([a], a, '/compare', '?g1=first');
+  try {
+    location.search = '?g1=second';
+    await Promise.resolve();
+    expect(dialog.open).toBe(true);
+    expect(button.hidden).toBe(false);
+  } finally { cleanup(); }
 });

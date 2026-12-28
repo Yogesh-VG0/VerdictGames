@@ -7,6 +7,7 @@ import { detailPlayerObservation, reconcileDetailObservations } from "@/lib/serv
 import { useState, useCallback, useRef, useEffect, useLayoutEffect, useSyncExternalStore } from "react";
 import Link from "next/link";
 import Form from "next/form";
+import { usesCatalogueDocuments } from "@/lib/catalogue-navigation";
 import PCPriceCheck from '@/components/PCPriceCheck';
 import { useQuery } from "@tanstack/react-query";
 import { motion } from "framer-motion";
@@ -723,7 +724,11 @@ export default function GameDetailClientPage({
           <div className="flex items-center gap-2 shrink-0">
           {/* A selection is a GET form so crawlers see one Compare page, not a URL per title. */}
           {!isPreviewGame && (
-            <Form action="/compare" prefetch={false}>
+            <Form action="/compare" prefetch={false} onSubmit={event => {
+              if (!usesCatalogueDocuments()) return;
+              event.preventDefault();
+              event.currentTarget.submit();
+            }}>
               <input type="hidden" name="g1" value={game.slug} />
               <button type="submit" className="inline-flex min-h-11 items-center rounded-xl border border-border bg-surface px-3 text-sm font-medium text-foreground hover:bg-elevated transition-colors">
                 Compare
