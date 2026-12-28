@@ -1,11 +1,11 @@
-import { readFileSync, appendFileSync } from 'node:fs';
+import { existsSync, readFileSync, appendFileSync } from 'node:fs';
 import { restoreSource } from '../../../scripts/lib/catalogue-hosted-source.mjs';
 import { autoSource, nextTrial } from './trial-policy.mjs';
 
 const env = process.env;
 try {
   let run = false;
-  if (autoSource(env) && env.SOURCE_SCHEDULE === 'enabled' && env.REHEARSAL_SERIES === 'private-v1') {
+  if (!existsSync('recovery.enc') && autoSource(env) && env.SOURCE_SCHEDULE === 'enabled' && env.REHEARSAL_SERIES === 'private-v1') {
     const prior = restoreSource(readFileSync('previous.enc'), env.SOURCE_KEY);
     const now = Date.now();
     const path = 'https://api.github.com/repos/Yogesh-VG0/VerdictGames/actions/workflows/catalogue-source.yml/runs?branch=main&per_page=15';

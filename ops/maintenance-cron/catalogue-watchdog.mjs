@@ -12,10 +12,11 @@ export function recoveryDecision(runs, checkpoint, now) {
   if (runs.some(r => r.head_branch !== 'main' || !Number.isSafeInteger(r.id) || !(age(r) >= 0)))
     throw Error('Invalid run history');
   if (runs.some(r => r.status !== 'completed')) return 'busy';
-  const success = runs.find(r => r.conclusion === 'success');
+  const success = runs.find(r => r.conclusion === 'success' && r.id === checkpoint?.workflow_run?.id);
   if (!success || !checkpoint || checkpoint.expired !== false || checkpoint.name !== 'sealed-source-v1' ||
       checkpoint.workflow_run?.id !== success.id || !(checkpoint.size_in_bytes > 0 && checkpoint.size_in_bytes <= 13000000) ||
-      age(success) >= 47 * 60 * minute) return 'missing';
+      (age(success) >= 47 * 60 * minute && !(age(success) < 167 * 60 * minute &&
+        Date.parse(checkpoint.expires_at) > now + 30 * minute))) return 'missing';
   if (age(success) < 195 * minute) return 'current';
   if (runs.some(r => age(r) < 40 * minute)) return 'cooldown';
   if (runs.filter(r => age(r) < 6 * 60 * minute && r.conclusion === 'failure').length >= 2) return 'limited';
@@ -37,13 +38,33 @@ export async function watchCatalogue(env, { send = fetch, now = Date.now, creden
     return response.json();
   }
   const { workflow_runs: runs } = await github(workflow + '/runs?branch=main&per_page=10');
-  const success = runs.find(r => r.conclusion === 'success');
-  let checkpoint;
-  if (success && Number.isSafeInteger(success.id)) {
-    const data = await github(api + '/runs/' + success.id + '/artifacts?per_page=5');
-    checkpoint = data.artifacts.find(a => a.name === 'sealed-source-v1');
+  let history = runs;
+  async function receipt(run) {
+    if (!run || !Number.isSafeInteger(run.id)) return;
+    const data = await github(api + '/runs/' + run.id + '/artifacts?per_page=5');
+    const matches = data.artifacts.filter(a => a.name === 'sealed-source-v1');
+    return matches.length === 1 && matches[0].workflow_run?.id === run.id ? matches[0] : undefined;
   }
-  const result = recoveryDecision(runs, checkpoint, now());
+  const latest = runs.find(r => r.conclusion === 'success');
+  const checkpoint = await receipt(latest);
+  let result = recoveryDecision(history, checkpoint, now());
+  if (result === 'missing') {
+    // Only on failure, check a bounded list of retained seeds. The runner
+    // independently verifies ownership, success, ZIP digest and decryption.
+    const { artifacts } = await github(api + '/artifacts?name=sealed-source-v1&per_page=25');
+    const retained = artifacts.filter(a => a.workflow_run?.head_branch === 'main' && !a.expired &&
+      a.workflow_run.id !== latest?.id && Number.isSafeInteger(a.workflow_run.id) &&
+      Date.parse(a.expires_at) > now() + 30 * minute)
+      .sort((a,b) => Date.parse(b.created_at) - Date.parse(a.created_at));
+    const successes = retained.length ? (await github(workflow + '/runs?branch=main&status=success&per_page=10')).workflow_runs : [];
+    for (const item of retained) {
+      const run = successes.find(r => r.id === item.workflow_run.id);
+      if (!run) continue;
+      history = runs.some(r => r.id === run.id) ? runs : [...runs, run];
+      result = recoveryDecision(history, item, now());
+      if (result !== 'missing') break;
+    }
+  }
   if (result === 'recover' && env.CATALOGUE_WATCHDOG === 'enabled') {
     await github(workflow + '/dispatches', { ref: 'main', inputs: { watchdog: true } });
   }

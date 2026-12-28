@@ -36,3 +36,25 @@ test('watchdog dispatches only incremental repair and never bootstraps or render
     assert.deepEqual(posts, mode === 'observe' ? [] : [{ref:'main',inputs:{watchdog:true}}]);
   }
 });
+
+test('missing latest artifact uses a retained successful source, with cooldown and no bootstrap', async () => {
+  const old = run(72 * 60, 'success', 11);
+  const item = { ...checkpoint, expires_at: new Date(now+3600000).toISOString(),
+    workflow_run: { id: 11, head_branch:'main' } };
+  for (const problem of [false,true]) {
+    const posts = [];
+    const send = async (url, options) => {
+      if (options.method === 'POST') {
+        posts.push(JSON.parse(options.body));
+        return new Response(null, { status:204 });
+      }
+      if (url.includes('artifacts?name')) return Response.json({ artifacts:[item] });
+      if (url.includes('/artifacts')) return Response.json({artifacts:[]});
+      if (url.includes('status=success')) return Response.json({workflow_runs:[old]});
+      return Response.json({workflow_runs:[...(problem ? [run(5,'failure',21)] : []),run(300)]});
+    };
+    const result = await watchCatalogue({CATALOGUE_WATCHDOG:'enabled'}, {send, now:()=>now, credential:async ()=>'test'});
+    assert.equal(result, problem ? 'cooldown' : 'recover');
+    assert.deepEqual(posts,problem ? [] : [{ref:'main',inputs:{watchdog:true}}]);
+  }
+});

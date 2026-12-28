@@ -23,6 +23,17 @@ export function sealSource(record, secret) {
 }
 
 export function restoreSource(bytes, secret, now = Date.now()) {
+  return openSource(bytes, secret, now, 48);
+}
+
+// A recovery seed is only input to a new anonymous capture. Never return a
+// stale browser graph, release, page, or authority to bypass the current RLS.
+export function recoverySeed(bytes, secret, now = Date.now()) {
+  const { baseline, pinnedDigest, trials } = openSource(bytes, secret, now, 7 * 24);
+  return { baseline, pinnedDigest, trials };
+}
+
+function openSource(bytes, secret, now, hours) {
   if (bytes.length < 29 || bytes.length > limit) throw Error('Invalid checkpoint length');
   const decipher = createDecipheriv('aes-256-gcm', key(secret), bytes.subarray(0, 12));
   decipher.setAAD(aad);
@@ -31,7 +42,7 @@ export function restoreSource(bytes, secret, now = Date.now()) {
   const record = JSON.parse(gunzipSync(body, { maxOutputLength: 64 * 1024 ** 2 }));
   const { baseline, pinnedDigest } = record;
   if (!Number.isSafeInteger(baseline?.started) || baseline.started > now * 1000 ||
-      now * 1000 - baseline.started > 48 * 3600e6 ||
+      now * 1000 - baseline.started > hours * 3600e6 ||
       digest(JSON.stringify(baseline)) !== pinnedDigest) throw Error('Untrusted source checkpoint');
   return record;
 }
