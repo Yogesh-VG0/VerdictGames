@@ -1,3 +1,4 @@
+import { authorizeSlot } from './trial-policy.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -9,12 +10,7 @@ const env = process.env;
 let phase = 'context';
 let status;
 try {
-  assert.equal(env.GITHUB_REPOSITORY, 'Yogesh-VG0/VerdictGames');
-  assert.equal(env.GITHUB_REF, 'refs/heads/main');
-  assert.equal(env.GITHUB_EVENT_NAME, 'workflow_dispatch');
-  assert.equal(env.GITHUB_ACTOR_ID, '175027490');
-  assert.equal(env.GITHUB_RUN_ATTEMPT, '1');
-  assert.match(env.GITHUB_RUN_ID, /^\d+$/);
+  authorizeSlot(env);
   const { accountId } = JSON.parse(env.PROJECT_CONFIG);
   assert.match(accountId, /^[a-f0-9]{32}$/);
   const token = env.WORKER_TOKEN.trim();

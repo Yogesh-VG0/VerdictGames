@@ -74,7 +74,15 @@ try {
     await anonymousRead(sql, meter, tx => checkPublicDocuments(tx, plan.scope, plan.stamp));
   }
   phase = 'persistence';
-  const bytes = sealSource({ baseline: plan.baseline, pinnedDigest: plan.baselineDigest, client }, env.SOURCE_KEY);
+  const trials = prior?.trials ?? [];
+  if (env.RUN_PRIVATE === 'true') {
+    if (!single || !client || trials.length >= 2 || env.REHEARSE !== 'true') throw Error();
+    // This checkpoint can only leave the runner after both remote documents
+    // and the closed rollback have been verified, in a successful main job.
+    trials.push({ capturedAt: plan.capturedAt, generation: single.generation,
+      run: env.GITHUB_RUN_ID, reused: plan.reused, total: plan.baseline.rows.length });
+  }
+  const bytes = sealSource({ baseline: plan.baseline, pinnedDigest: plan.baselineDigest, client, trials }, env.SOURCE_KEY);
   const saved = restoreSource(bytes, env.SOURCE_KEY);
   if (saved.pinnedDigest !== plan.baselineDigest) throw Error();
   writeFileSync('source.enc', bytes, { flag: 'wx', mode: 0o600 });
