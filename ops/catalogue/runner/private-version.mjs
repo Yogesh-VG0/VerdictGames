@@ -1,4 +1,6 @@
-﻿import { execFileSync } from 'node:child_process';
+﻿import { verifyUploadedModules } from './verify-upload.mjs';
+import { writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -25,8 +27,8 @@ try {
   assert.match(accountId, /^[a-f0-9]{32}$/);
   assert.ok(token);
   const base = 'https://api.cloudflare.com/client/v4/accounts/' + accountId + '/workers/scripts/' + slot;
-  async function get(path) {
-    const res = await fetch(base + path, { headers: { authorization: 'Bearer ' + token },
+  async function get(path, prefix = base) {
+    const res = await fetch(prefix + path, { headers: { authorization: 'Bearer ' + token },
       redirect: 'error', signal: AbortSignal.timeout(8000) });
     status = res.status;
     assert.ok(res.ok);
@@ -88,8 +90,13 @@ try {
     assert.ok(bindings.some(x => x.name === 'ASSETS' && x.type === 'assets'));
     assert.ok(bindings.some(x => x.name === 'LEDGER' && x.service === cfg.services[0].service));
     for (const name of Object.keys(cfg.vars)) assert.ok(bindings.some(x => x.name === name && x.text === 'off'));
+    phase = 'module-readback';
+    const remote = await get('/versions/' + id + '?include=modules', base.replace('/workers/scripts/', '/workers/workers/'));
+    const verified = verifyUploadedModules(remote, id, proof, receipt);
     await verifyClosed();
-    console.log(JSON.stringify({ status: 'inactive-version', id, ...proof }));
+    const record = { ...verified, run: env.GITHUB_RUN_ID, commit: env.GITHUB_SHA, closedVersion };
+    writeFileSync('private-upload.json', JSON.stringify(record), { flag: 'wx', mode: 0o600 });
+    console.log(JSON.stringify(record));
   } else {
     console.log('Private slot confirmed closed');
   }

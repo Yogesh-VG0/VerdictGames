@@ -43,14 +43,20 @@ export function singleSlotDelivery(directory, tree, graphs, bundle) {
     }
     const source = readFileSync(join(directory, 'catalogue/index.mjs'));
     if (hash(source) !== receipt.worker.digest) throw Error('Worker drift');
+    const probe = { generation: receipt.generation, client: receipt.client.current,
+      deployment: receipt.deployment, expires: receipt.expires };
     const result = bundle({
       stdin: {
         resolveDir: import.meta.dirname,
         contents: "import catalogue from 'sealed:catalogue'; import { withBrowserAssets } from './catalogue-client-edge.mjs';" +
-          'export default withBrowserAssets(catalogue,' + JSON.stringify(files) + ');',
+          "import { WorkerEntrypoint } from 'cloudflare:workers';" +
+          "import { readPrivateDocument } from './catalogue-private-readback.mjs';" +
+          'const worker = withBrowserAssets(catalogue,' + JSON.stringify(files) + ');export default worker;' +
+          'export class CatalogueReceipt extends WorkerEntrypoint { inspect(family) {' +
+          'return readPrivateDocument(worker,this.env,this.ctx,' + JSON.stringify(probe) + ',family); } }',
       },
       platform: 'neutral', format: 'esm', bundle: true, minify: true, write: false,
-      external: ['node:crypto', 'sealed:catalogue'],
+      external: ['cloudflare:workers', 'node:crypto', 'sealed:catalogue'],
     });
     if (result.outputFiles.length !== 1) throw Error('Unverified wrapper');
     const wrapper = result.outputFiles[0].text.replace('"sealed:catalogue"', '"./catalogue.mjs"');
