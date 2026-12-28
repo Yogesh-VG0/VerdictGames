@@ -12,7 +12,7 @@ export async function readPrivateDocument(worker, env, ctx, expected, family, no
   // encoding from an untrusted header or override the public request.
   const req = new Request(url, { cf: { clientAcceptEncoding: 'gzip' },
     headers: { 'accept-encoding': 'gzip' }, redirect: 'manual' });
-  const response = await worker.fetch(req, env, ctx);
+  const response = await worker.fetch(req, { ...env, PRIVATE_READBACK: true }, ctx);
   const h = response.headers;
   if (response.status !== 200 || !response.body || h.has('x-vercel-id') || h.has('set-cookie') ||
       h.has('location') || h.has('x-robots-tag') || h.get('content-encoding') !== 'gzip' ||

@@ -128,9 +128,15 @@ test('packaged restoration requires live matching revision and generation even w
     'cache-control': 'private, no-store',
   };
   const head = (extra = {}) => request({ ...headers, ...extra }, '', '', 'HEAD');
-  const { get, dynamic } = setup(() => new Response(null, { status: 204, headers: valid }));
+  const { get, dynamic, packed } = setup(() => new Response(null, { status: 204, headers: valid }));
   assert.equal((await get(head())).status, 204);
-  assert.equal((await get(head({ cookie: 'session=a' }))).status, 503);
+  const changed = await get(head({ cookie: 'session=a' }));
+  assert.equal(changed.status, 409);
+  assert.equal(changed.headers.get('x-verdict-reload'), generation);
+  assert.equal(packed.at(-1).headers.has('cookie'), false);
+  for (const key of ['authorization', 'range', 'sec-fetch-site', 'rsc'])
+    assert.equal((await get(head({ cookie: 'session=a', [key]: 'other' }))).status, 503);
+  assert.equal(packed.length, 2);
   assert.equal((await get(head({ 'x-verdict-pilot-generation': 'old' }))).status, 503);
   assert.equal((await get(head(), {})).status, 503);
   assert.equal(dynamic.length, 0);
@@ -139,6 +145,7 @@ test('packaged restoration requires live matching revision and generation even w
       () => new Response(null, { status: 204, headers: { ...valid, [name]: 'incorrect' } }),
     );
     assert.equal((await invalid.get(head())).status, 503);
+    assert.equal((await invalid.get(head({ cookie: 'session=a' }))).status, 503);
     assert.equal(invalid.dynamic.length, 0);
   }
 });

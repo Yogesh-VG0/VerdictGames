@@ -66,7 +66,12 @@ export function guardCatalogueHistory() {
       if (generation === undefined || !path) throw Error('Invalid catalogue history target');
       const challenge = crypto.randomUUID();
       const response = await fetch(location.origin + path, {
-        method: 'HEAD', credentials: generation ? 'omit' : previewCredentials(), referrerPolicy: 'no-referrer', cache: 'no-store', redirect: 'error',
+        method: 'HEAD',
+        // An anonymous package may have been archived before sign-in.
+        credentials: generation
+          ? (location.origin === 'https://www.verdict.games' ? 'same-origin' : 'omit')
+          : previewCredentials(),
+        referrerPolicy: 'no-referrer', cache: 'no-store', redirect: 'error',
         signal: controller.signal, headers: {
           'X-Verdict-History': challenge,
           ...(generation && { 'X-Verdict-Pilot-Generation': generation }),

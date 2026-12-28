@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { catalogueAdmission } from '../../src/lib/catalogue-admission.ts';
 import { catalogueRevision } from '../../src/lib/catalogue-revision.mjs';
 import { withdrawnCatalogueFallback } from '../../src/lib/catalogue-withdrawal-fallback.ts';
-import { catalogueRouter } from './catalogue-router.mjs';
+import { admittedMissingPack, catalogueRouter } from './catalogue-router.mjs';
 import { decodeCatalogueRoute } from './catalogue-row.mjs';
 
 const endpoint =
@@ -64,6 +64,7 @@ export function createCatalogueWorker(
       const history = req.headers.get('x-verdict-history');
       const flight = req.headers.has('rsc');
       let bytes;
+      let missing = false;
       if (history !== null) {
         if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(history)) return deny();
       } else {
@@ -94,17 +95,20 @@ export function createCatalogueWorker(
           signal: AbortSignal.timeout(2000),
         });
         if (
-          res.status !== 200 ||
-          !res.body ||
           res.headers.has('set-cookie') ||
           res.headers.has('location') ||
           res.headers.has('content-encoding')
         )
           return deny();
-        const pack = await boundedBytes(res.body, route.length);
-        if (createHash('sha256').update(pack).digest('hex') !== route.sha) return deny();
-        bytes = pack.subarray(start, end);
-        if (bytes[0] !== 31 || bytes[1] !== 139) return deny();
+        if (res.status === 404 && !flight && !picker && !env.PRIVATE_READBACK) {
+          missing = true;
+        } else {
+          if (res.status !== 200 || !res.body) return deny();
+          const pack = await boundedBytes(res.body, route.length);
+          if (createHash('sha256').update(pack).digest('hex') !== route.sha) return deny();
+          bytes = pack.subarray(start, end);
+          if (bytes[0] !== 31 || bytes[1] !== 139) return deny();
+        }
       }
 
       // Check the real primary ledger after I/O, before returning any bytes.
@@ -119,6 +123,7 @@ export function createCatalogueWorker(
         (url, options) => sendChallenge(env.LEDGER, url, { ...options, signal: deadline }),
       );
       if (denied || deadline.aborted || Date.now() < capturedAt || Date.now() >= expires) return deny();
+      if (missing) return admittedMissingPack;
       if (history !== null)
         return new Response(null, {
           status: 204,

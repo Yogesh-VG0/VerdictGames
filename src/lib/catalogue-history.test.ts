@@ -146,6 +146,8 @@ test('ordinary initial pageshow never creates an extra visibility request', () =
 
 const preview = 'https://verdict-games-8r16j0a2x-verdict-games-team.vercel.app';
 test.each([
+  {origin: 'https://www.verdict.games', marker: a, credentials: 'same-origin'},
+  {origin: 'https://www.verdict.games.example.org', marker: a, credentials: 'omit'},
   {origin: preview, marker: null, credentials: 'same-origin'},
   {origin: preview, marker: a, credentials: 'omit'},
   {origin: preview + '.example.org', marker: null, credentials: 'omit'},
