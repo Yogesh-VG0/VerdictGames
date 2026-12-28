@@ -12,7 +12,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function restore(markers: string[], approved: string | null, pathname = '/game/example', search = '', early: Event[] = [], origin = "https://pilot.invalid") {
+function restore(markers: string[], approved: string | null, pathname = '/game/example', search = '', early: Event[] = [], origin = "https://pilot.invalid", sealed = false) {
   const dialog = {
     open: false, setAttribute() {}, addEventListener() {}, append() {}, remove() {},
     showModal() { this.open = true; }, close() { this.open = false; },
@@ -20,6 +20,7 @@ function restore(markers: string[], approved: string | null, pathname = '/game/e
   const button = {hidden: false, focus: vi.fn()};
   vi.stubGlobal('window', Object.assign(new EventTarget(), {setTimeout, clearTimeout}));
   vi.stubGlobal('document', {
+    querySelector: () => sealed ? {} : null,
     documentElement: {hidden: false},
     createElement: (tag: string) => tag === 'dialog' ? dialog : tag === 'button' ? button : {setAttribute() {}},
     body: {append() {}},
@@ -156,5 +157,16 @@ test.each([
     expect(dialog.open).toBe(false);
   } finally {
     cleanup();
+  }
+});
+
+test('an archived page without Server-Timing cannot fall back to ordinary history admission', () => {
+  const state = restore([], null, '/game/example', '', [], 'https://www.verdict.games', true);
+  try {
+    expect(state.requests).toHaveLength(0);
+    expect(state.dialog.open).toBe(true);
+    expect(state.button.hidden).toBe(false);
+  } finally {
+    state.cleanup();
   }
 });

@@ -1,6 +1,7 @@
 "use client";
 
 import { Suspense, useEffect, useRef, useState } from 'react';
+import { openDynamicPage } from '@/lib/catalogue-navigation';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { Home, Compass, LayoutGrid, Gamepad2, User } from 'lucide-react';
@@ -30,7 +31,7 @@ function BottomNavContent() {
     const notice = pending.current;
     if (loading || !notice?.hidePopover || !notice.matches(':popover-open')) return;
     notice.hidePopover();
-    if (accountHref) router.push(accountHref);
+    if (accountHref) openDynamicPage(router, accountHref);
     else {
       // Synchronise a pre-hydration activation from the native popover.
       // eslint-disable-next-line react-hooks/set-state-in-effect

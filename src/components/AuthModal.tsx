@@ -10,7 +10,7 @@
 
 import { Suspense, useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo } from "react";
 import { usePathname, useSearchParams, useRouter } from "next/navigation";
-import Link from 'next/link';
+import { finishAuthNavigation } from '@/lib/catalogue-navigation';
 import { motion, AnimatePresence, useReducedMotion } from "framer-motion";
 import { useAuth } from "@/hooks/useAuth";
 import { getUsernameValidationError, normalizeUsername, sanitizeUsername } from "@/lib/auth/username";
@@ -73,7 +73,7 @@ function AuthModalContent({ isOpen, onClose, defaultTab = "login", message }: Au
   useEffect(() => {
     if (isOpen && codePurpose === 'email' && user && sessionEmail?.toLowerCase() === verificationEmail) {
       onClose();
-      router.refresh();
+      finishAuthNavigation(router, 'confirmed');
     }
   }, [isOpen, codePurpose, user, sessionEmail, verificationEmail, onClose, router]);
 
@@ -266,7 +266,10 @@ function AuthModalContent({ isOpen, onClose, defaultTab = "login", message }: Au
     if (view === "login") {
       const result = await signInWithEmail(email, password);
       if (result.error) setError(result.error);
-      else onClose();
+      else {
+        onClose();
+        finishAuthNavigation(router, 'password');
+      }
     } else {
       const cleanUsername = normalizeUsername(username);
       const usernameValidationError = getUsernameValidationError(cleanUsername);
@@ -462,8 +465,7 @@ function AuthModalContent({ isOpen, onClose, defaultTab = "login", message }: Au
             {codePurpose ? <EmailCodeForm key={`${codePurpose}:${verificationEmail}`} email={verificationEmail} purpose={codePurpose}
               onVerified={() => {
                 onClose();
-                if (codePurpose === 'recovery') router.push('/reset-password');
-                router.refresh();
+                finishAuthNavigation(router, codePurpose === 'recovery' ? 'recovery' : 'confirmed');
               }}
               onBack={() => { setCodePurpose(null); setVerificationEmail(''); setSuccessMsg(''); setError(''); }} /> : (
             <form onSubmit={handleSubmit} className="space-y-3">
@@ -646,7 +648,7 @@ function AuthModalContent({ isOpen, onClose, defaultTab = "login", message }: Au
                   view === "login" ? "Log In" : view === "signup" ? "Create Account" : "Send Recovery Code"
                 )}
               </button>
-              {view === 'signup' && <Link prefetch={false} href="/auth/confirm" onClick={onClose} className="block text-center text-sm font-medium text-accent">Already received a code? Verify your email</Link>}
+              {view === 'signup' && <a href="/auth/confirm" onClick={onClose} className="block text-center text-sm font-medium text-accent">Already received a code? Verify your email</a>}
             </form>
             )}
           </motion.div>
