@@ -26,6 +26,14 @@ beforeEach(() => {
 });
 
 describe("related games route", () => {
+  it.each(["", "0", "13", "1.1", "Infinity", "04", "1&limit=2"])("rejects an invalid limit before resolving the target (%s)", async limit => {
+    const input = new NextRequest("https://verdict.games/api/games/target/related?limit=" + limit);
+    const response = await GET(input, { params: Promise.resolve({ slug: "target" }) });
+    expect(response.status).toBe(400);
+    expect(mocks.loadTarget).not.toHaveBeenCalled();
+    expect(mocks.related).not.toHaveBeenCalled();
+  });
+
   it("returns the resolved canonical slug and forwards the requested limit", async () => {
     const response = await handle();
     expect(response.status).toBe(200);

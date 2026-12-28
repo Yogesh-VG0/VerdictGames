@@ -50,10 +50,12 @@ async function query(type:RawgListType, year:number, genre:string, platform:stri
   }
   const value=data as unknown as CataloguePage;
   if (!value || !Number.isSafeInteger(value.count) || value.count<0 || !Number.isFinite(Date.parse(value.fetchedAt))
-    || !Array.isArray(value.rows) || value.rows.length>pageSize
-    || value.rows.some(row=>!row || typeof row.slug!=='string' || typeof row.title!=='string'
+    || !Array.isArray(value.rows)
+    || value.rows.length !== Math.min(pageSize, Math.max(0, value.count - (page - 1) * pageSize))
+    || value.rows.some(row=>!row || typeof row.slug!=='string' || !row.slug.trim() || typeof row.title!=='string' || !row.title.trim()
       || !Number.isFinite(row.ranking_score)
-      || type==='all-time' && (!Number.isInteger(row.rank) || row.rank!<1 || row.rank!>250))) {
+      || type==='all-time' && (!Number.isInteger(row.rank) || row.rank!<1 || row.rank!>250))
+    || new Set(value.rows.map(row => row.slug)).size !== value.rows.length) {
     throw new Error('Invalid catalogue query response');
   }
   return value;

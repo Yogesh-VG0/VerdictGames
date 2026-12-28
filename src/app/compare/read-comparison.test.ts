@@ -67,3 +67,19 @@ it('discards expired prepared evidence before reading by slug', async () => {
   expect((await readPageComparison('one', 'two'))?.certificate).toBeNull();
   expect(query).toHaveBeenLastCalledWith(expect.stringContaining('description'), 'slug', ['one', 'two']);
 });
+
+it('only fetches the selected poster and safety fields for a single page selection', async () => {
+  const selection = await readPageComparison('one', 'one');
+  const [fields, column, values] = query.mock.calls[0];
+  expect(column).toBe('slug');
+  expect(values).toEqual(['one']);
+  expect(fields.split(',')).toEqual(expect.arrayContaining([
+    'slug', 'title', 'cover_image', 'description', 'tags', 'genres', 'is_adult',
+    'release_status', 'rawg_id', 'steam_app_id', 'igdb_id',
+  ]));
+  expect(fields).not.toMatch(/\*|price_current|verdict_score|current_players/);
+  expect(selection?.games.game2).toBe(selection?.games.game1);
+  expect(selection?.games.game1.title).toBe('One');
+  await readComparison('one', 'one');
+  expect(query).toHaveBeenLastCalledWith('*', 'slug', ['one', 'one']);
+});

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { jsonUnavailable, jsonNotFound } from "@/lib/api/response";
+import { jsonBadRequest, jsonUnavailable, jsonNotFound } from "@/lib/api/response";
 import { boundedHomepageRead } from "@/lib/services/homepage-budget";
 import { loadRelatedGameTarget } from "@/lib/services/game-detail";
 import { RelatedDependencyError, relatedFailureReason, type RelatedStage } from "@/lib/services/related-errors";
@@ -21,8 +21,11 @@ export async function GET(
   { params }: { params: Promise<{ slug: string }> }
 ) {
   const { slug } = await params;
-  const parsedLimit = Number(request.nextUrl.searchParams.get("limit") ?? "4");
-  const limit = Number.isFinite(parsedLimit) ? parsedLimit : 4;
+  const limits = request.nextUrl.searchParams.getAll("limit");
+  if (limits.length > 1 || (limits.length === 1 && !/^(?:[1-9]|1[0-2])$/.test(limits[0]))) {
+    return jsonBadRequest("Expected one limit between 1 and 12.");
+  }
+  const limit = Number(limits[0] ?? 4);
 
   let stage: RelatedStage = "game-resolution";
   try {

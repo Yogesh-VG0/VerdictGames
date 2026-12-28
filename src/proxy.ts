@@ -14,7 +14,6 @@ import { isMutation, isTrustedMutationOrigin, rateLimitBucket } from "@/lib/secu
 import { createHmac } from 'node:crypto';
 import { catalogueAdmission } from '@/lib/catalogue-admission';
 import { withdrawnCatalogueFallback } from '@/lib/catalogue-withdrawal-fallback';
-import { getServerSupabase } from '@/lib/supabase/server';
 import { previewEdgeGX } from '@/lib/services/preview-edge-gx';
 
 import { WINDOW_SECONDS, checkRateLimit, getConfigForPath } from '@/lib/security/burst';
@@ -67,6 +66,9 @@ export async function proxy(request: NextRequest) {
   if (allowed && sharedLimit && process.env.SUPABASE_SERVICE_ROLE_KEY && process.env.NEXT_PUBLIC_SUPABASE_URL) {
     const bucket = createHmac('sha256', process.env.CRON_SECRET || process.env.SUPABASE_SERVICE_ROLE_KEY).update(key).digest('hex');
     try {
+      // Only trusted mutations use the shared Postgres limit. Keep the
+      // service client out of the initialization path for public documents.
+      const { getServerSupabase } = await import('@/lib/supabase/server');
       const { data, error } = await getServerSupabase().rpc('consume_api_rate_limit', {
         p_bucket: bucket, p_limit: config.limit, p_window: WINDOW_SECONDS,
       }).abortSignal(AbortSignal.timeout(5000));
@@ -115,8 +117,8 @@ export async function proxy(request: NextRequest) {
   return response;
 }
 
-// The static robots file contains no catalogue data. Keep sitemaps,
-// dynamic metadata and every nested or lookalike path behind admission.
+// Only static client files are served from the catalogue asset prefix.
+// HTML, Flight, packs, sitemaps and dynamic metadata still require admission.
 export const config = {
-  matcher: ["/((?!_next/static/|_next/image$|favicon[.]ico$|robots[.]txt$|icon-32[.]png$|icon-192[.]png$|icon-512[.]png$|icon-maskable-512[.]png$|VERDICT_LOGO_main[.]png$|og-default[.]png$).*)"],
+  matcher: ["/((?!_next/static/|vg-catalogue/_next/static/(?:chunks/[a-zA-Z0-9_-]+[.](?:js|css)|media/[a-zA-Z0-9_.-]+[.](?:woff2|png|ico)|[a-f0-9]{40}/_(?:buildManifest|ssgManifest|clientMiddlewareManifest)[.]js)$|_next/image$|favicon[.]ico$|robots[.]txt$|icon-32[.]png$|icon-192[.]png$|icon-512[.]png$|icon-maskable-512[.]png$|VERDICT_LOGO_main[.]png$|og-default[.]png$).*)"],
 };
