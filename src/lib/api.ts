@@ -207,7 +207,8 @@ export async function getPersonalizedGames(limit = 12, trendingCache?: Game[]): 
    REVIEW QUERIES
    ═══════════════════════════════════════════════════ */
 
-type GameReviewsPage = PaginatedResponse<Review> & {
+export type GameReviewsPage = PaginatedResponse<Review> & {
+  noPublishedEditorial?: true;
   observation?: import('./services/game-detail-observations').PlayerObservation;
 };
 

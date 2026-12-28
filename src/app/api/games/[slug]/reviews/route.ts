@@ -55,7 +55,9 @@ async function readReviews(request: NextRequest, params: Promise<{ slug: string 
     const gameLookup = includeUserVotes
       ? games.select("id").eq("slug", slug).abortSignal(signal).maybeSingle()
           .then(({data, error}) => ({data: data && {id: data.id, activity: null}, error}))
-      : games.select("id,slug,steam_app_id,current_players,players_updated_at")
+      : games.select("id,slug,steam_app_id,current_players,players_updated_at,editorial_reviews(id)")
+          .eq("editorial_reviews.is_published", true)
+          .limit(1, { referencedTable: "editorial_reviews" })
           .eq("slug", slug).abortSignal(signal).maybeSingle()
           .then(({data, error}) => ({data: data && {id: data.id, activity: data}, error}));
     const [{ data: gameData, error: gameError }, user] = await Promise.all([
@@ -126,7 +128,11 @@ async function readReviews(request: NextRequest, params: Promise<{ slug: string 
       hasMore: start + PAGE_SIZE < (count ?? 0),
     };
 
+    // A left embed preserves games with no published review. Return only an
+    // explicit absence signal, never the embedded IDs or private vote data.
     const row = gameData.activity;
+    const pageData = row?.slug === slug && Array.isArray(row.editorial_reviews) &&
+      row.editorial_reviews.length === 0 ? { ...result, noPublishedEditorial: true } : result;
     if (!includeUserVotes && row && row.slug === slug &&
         row.steam_app_id && row.steam_app_id > 0 && !reviewedSpelling(row) &&
         !isLegacySharedSteamListing(slug, row.steam_app_id) &&
@@ -136,9 +142,9 @@ async function readReviews(request: NextRequest, params: Promise<{ slug: string 
         id: gameId, slug, steamAppId: row.steam_app_id,
         currentPlayers: row.current_players, playersUpdatedAt: row.players_updated_at,
       };
-      return jsonOk({ ...result, observation });
+      return jsonOk({ ...pageData, observation });
     }
-    return jsonOk(result);
+    return jsonOk(pageData);
   } catch (err) {
     console.error("[Community reviews] Request failed", { stage, reason: gameApiFailureReason(err) });
     return jsonUnavailable("Community reviews temporarily unavailable");
