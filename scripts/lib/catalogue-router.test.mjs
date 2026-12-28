@@ -213,3 +213,54 @@ test('Compare restoration admits the selected game only while the same picker is
   assert.equal(packed.length, 1);
   assert.equal(dynamic.length, 0);
 });
+
+test('a new generation verifies current visibility before requesting a covered reload', async () => {
+  const old = 'e'.repeat(64);
+  const nonce = crypto.randomUUID();
+  const req = request({ 'x-verdict-history': nonce, 'x-verdict-pilot-generation': old }, '', '', 'HEAD');
+  const approved = setup(input => {
+    assert.equal(input.headers.get('x-verdict-pilot-generation'), generation);
+    return new Response(null, { status: 204, headers: {
+      'x-verdict-history': nonce, 'x-verdict-pilot-generation': generation,
+      'x-verdict-revision': '4.' + 'a'.repeat(64), 'cache-control': 'private, no-store',
+    } });
+  });
+  const res = await approved.get(req);
+  assert.equal(res.status, 409);
+  assert.equal(res.headers.get('x-verdict-reload'), old);
+  assert.equal(res.headers.get('x-verdict-history'), nonce);
+  assert.equal(approved.packed.length, 1);
+  assert.equal(approved.dynamic.length, 0);
+  const denied = setup(() => new Response(null, { status: 404 }));
+  assert.equal((await denied.get(req)).headers.has('x-verdict-reload'), false);
+  assert.equal(denied.dynamic.length, 0);
+});
+
+test('expired documents can only request a reload through an independent positive origin check', async () => {
+  const nonce = crypto.randomUUID();
+  const req = request({ 'x-verdict-history': nonce, 'x-verdict-pilot-generation': generation }, '', '', 'HEAD');
+  for (const code of [204, 401, 403, 404, 429, 503, 'offline', 'stale', 'cookie']) {
+    let checks = 0;
+    const route = catalogueRouter({ origin, routes: { [path]: true }, generation, deployment, security,
+      expires: Date.now() - 1, pilot: { fetch: () => assert.fail('expired asset read') },
+      dynamic(check) {
+        checks++;
+        assert.equal(check.method, 'HEAD');
+        assert.equal(check.url, origin + path);
+        assert.equal(check.redirect, 'manual');
+        assert.equal(check.headers.has('x-verdict-pilot-generation'), false);
+        if (code === 'offline') throw Error('offline');
+        return new Response(null, { status: typeof code === 'number' ? code : 204, headers: {
+          'x-verdict-history': code === 'stale' ? crypto.randomUUID() : nonce,
+          'x-verdict-revision': '4.' + 'f'.repeat(64), 'cache-control': 'private, no-store',
+          ...(code === 'cookie' && { 'set-cookie': 'bad' }),
+        } });
+      },
+    });
+    const response = await route(req, env);
+    assert.equal(checks, 1);
+    assert.equal(response.status, code === 204 ? 409 : 503);
+    assert.equal(response.headers.has('x-verdict-reload'), code === 204);
+    assert.equal(response.body, null);
+  }
+});

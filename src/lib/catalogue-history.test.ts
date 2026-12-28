@@ -12,7 +12,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function restore(markers: string[], approved: string | null, pathname = '/game/example', search = '', early: Event[] = [], origin = "https://pilot.invalid", sealed = false) {
+function restore(markers: string[], approved: string | null, pathname = '/game/example', search = '', early: Event[] = [], origin = "https://pilot.invalid", sealed = false, reload?: string) {
   const dialog = {
     open: false, setAttribute() {}, addEventListener() {}, append() {}, remove() {},
     showModal() { this.open = true; }, close() { this.open = false; },
@@ -25,7 +25,7 @@ function restore(markers: string[], approved: string | null, pathname = '/game/e
     createElement: (tag: string) => tag === 'dialog' ? dialog : tag === 'button' ? button : {setAttribute() {}},
     body: {append() {}},
   });
-  vi.stubGlobal('location', {origin, pathname, search});
+  vi.stubGlobal('location', {origin, pathname, search, reload: vi.fn()});
   const serverTiming = markers.map(description => ({name: 'verdict-pilot', description}));
   vi.spyOn(performance, 'getEntriesByType').mockReturnValue([{serverTiming} as unknown as PerformanceNavigationTiming]);
   const requests: Headers[] = [];
@@ -36,7 +36,8 @@ function restore(markers: string[], approved: string | null, pathname = '/game/e
     optionsSeen.push(options);
     const headers = new Headers(options.headers);
     requests.push(headers);
-    return new Response(null, {status: 204, headers: {
+    return new Response(null, {status: reload ? 409 : 204, headers: {
+      ...(reload && {'x-verdict-reload': reload}),
       'cache-control': 'private, no-store',
       'x-verdict-history': headers.get('x-verdict-history')!,
       'x-verdict-revision': catalogueRevision,
@@ -166,6 +167,18 @@ test('an archived page without Server-Timing cannot fall back to ordinary histor
     expect(state.requests).toHaveLength(0);
     expect(state.dialog.open).toBe(true);
     expect(state.button.hidden).toBe(false);
+  } finally {
+    state.cleanup();
+  }
+});
+
+test.each([a, b])('a verified reload keeps the old page covered during rollover (%s)', async reload => {
+  const state = restore([a], null, '/game/example', '', [], 'https://www.verdict.games', false, reload);
+  try {
+    await Promise.resolve();
+    expect(state.dialog.open).toBe(true);
+    expect(location.reload).toHaveBeenCalledTimes(reload === a ? 1 : 0);
+    expect(state.button.hidden).toBe(reload === a);
   } finally {
     state.cleanup();
   }
