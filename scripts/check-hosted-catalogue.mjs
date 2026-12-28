@@ -65,7 +65,7 @@ try {
     const { catalogueDeliveryDigest } = await import('./lib/catalogue-schedule.mjs');
     const { inspectTrial } = await import('./lib/catalogue-preview.mjs');
     const { graphs } = inspectTrial(staged.current, previous);
-    single = singleSlotDelivery('delivery', catalogueDeliveryDigest('delivery'), graphs, buildSync);
+    single = singleSlotDelivery('delivery', catalogueDeliveryDigest('delivery'), graphs, buildSync, env.REHEARSE === 'true');
     // Only an uploaded, independently read-back private version can become
     // the prior private client. Restore selects successful jobs exclusively.
     if (env.PRIVATE_STAGE === 'true') client = archiveClient(staged.current);

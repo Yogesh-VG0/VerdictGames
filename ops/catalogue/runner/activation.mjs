@@ -1,0 +1,132 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { setTimeout as wait } from 'node:timers/promises';
+import { closed, rehearse, restoreInterrupted, slot } from './rehearse.mjs';
+import { verifyUploadedModules } from './verify-upload.mjs';
+
+const env = process.env;
+let phase = 'context';
+let status;
+try {
+  assert.equal(env.GITHUB_REPOSITORY, 'Yogesh-VG0/VerdictGames');
+  assert.equal(env.GITHUB_REF, 'refs/heads/main');
+  assert.equal(env.GITHUB_EVENT_NAME, 'workflow_dispatch');
+  assert.equal(env.GITHUB_ACTOR_ID, '175027490');
+  assert.equal(env.GITHUB_RUN_ATTEMPT, '1');
+  assert.match(env.GITHUB_RUN_ID, /^\d+$/);
+  const { accountId } = JSON.parse(env.PROJECT_CONFIG);
+  assert.match(accountId, /^[a-f0-9]{32}$/);
+  const token = env.WORKER_TOKEN.trim();
+  assert.ok(token);
+  const account = 'https://api.cloudflare.com/client/v4/accounts/' + accountId;
+  const script = account + '/workers/scripts/' + slot;
+  const versions = account + '/workers/workers/' + slot + '/versions/';
+  async function api(url, method = 'GET', body) {
+    const res = await fetch(url, { method, redirect: 'error', signal: AbortSignal.timeout(15000),
+      headers: { Authorization: 'Bearer ' + token,
+        'Content-Type': method === 'PATCH' ? 'application/merge-patch+json' : 'application/json' },
+      body: body && JSON.stringify(body) });
+    status = res.status;
+    assert.ok(res.ok);
+    const data = await res.json();
+    assert.equal(data.success, true);
+    return data.result;
+  }
+  const version = id => api(versions + id);
+  async function active() {
+    const list = (await api(script + '/deployments')).deployments[0].versions;
+    assert.equal(list.length, 1);
+    assert.equal(list[0].percentage, 100);
+    return list[0].version_id;
+  }
+  async function deploy(id) {
+    await api(script + '/deployments', 'POST', { strategy: 'percentage',
+      versions: [{ version_id: id, percentage: 100 }],
+      annotations: { 'workers/message': 'Private rehearsal ' + env.GITHUB_RUN_ID } });
+  }
+  function verify(v) {
+    assert.equal(v.env.LEDGER.service, 'verdictgames-withdrawal-ledger-rehearsal');
+    assert.equal(v.env.ASSETS.type, 'assets');
+    for (const key of ['VERDICT_VISIBILITY_ACCESS','CLIENT_SHA256','ACTIVE_GENERATION','PUBLIC_GENERATION','FLIGHT_GENERATION'])
+      assert.equal(v.env[key].type, 'secret_text');
+  }
+  function probe(mode) {
+    status = undefined;
+    try {
+      execFileSync(process.execPath, ['ops/catalogue/runner/remote-probe.mjs', mode], {
+        timeout: 65000, killSignal: 'SIGKILL', stdio: 'pipe', env: {
+          PATH: env.PATH, HOME: env.RUNNER_TEMP, CI: 'true', WRANGLER_SEND_METRICS: 'false',
+          CLOUDFLARE_ACCOUNT_ID: accountId, CLOUDFLARE_API_TOKEN: token,
+        },
+      });
+    } catch (e) {
+      const message = String(e.stderr);
+      const diagnostic = message.match(/code:\s*(\d{3,6})/)?.[1];
+      status = diagnostic || (message.includes('does not implement') ? 'binding-unavailable' : 'probe-failed');
+      throw Error();
+    }
+  }
+  phase = 'isolation';
+  const domain = await api(script + '/subdomain');
+  assert.equal(domain.enabled, false);
+  assert.equal(domain.previews_enabled, false);
+  assert.deepEqual((await api(script + '/schedules')).schedules, []);
+  if (['recover','preflight'].includes(process.argv[2])) {
+    phase = 'recovery';
+    if (await restoreInterrupted({ active, deploy, version, verify })) console.log('Restored closed slot');
+    if (process.argv[2] === 'preflight') {
+      phase = 'remote preflight';
+      probe('preflight');
+      console.log('Verified private binding on closed version');
+    }
+  } else {
+    assert.equal(process.argv[2], 'activate');
+    phase = 'pin';
+    const proof = JSON.parse(readFileSync('private-upload.json'));
+    assert.equal(proof.run, env.GITHUB_RUN_ID);
+    assert.equal(proof.commit, env.GITHUB_SHA);
+    assert.equal(proof.closedVersion, closed);
+    const receipt = JSON.parse(readFileSync('delivery/receipt.json'));
+    const tag = 'isolated-check-' + proof.run;
+    const latest = await version('latest');
+    assert.equal(latest.id, proof.id);
+    assert.equal(latest.annotations['workers/tag'], 'catalogue-' + proof.run);
+    assert.equal(await active(), closed);
+    const key = env.LEDGER_READ?.trim();
+    assert.ok(/^[0-9a-f]{64}$/.test(key));
+    const secret = text => ({ type: 'secret_text', text });
+    phase = 'prepare';
+    const prepared = await api(versions + 'latest', 'PATCH', {
+      annotations: { 'workers/tag': tag, 'workers/message': 'Private activation check' },
+      env: { VERDICT_VISIBILITY_ACCESS: secret(key), CLIENT_SHA256: secret(proof.current),
+        ACTIVE_GENERATION: secret(proof.generation), PUBLIC_GENERATION: secret(proof.generation),
+        FLIGHT_GENERATION: secret(proof.generation) },
+    });
+    phase = 'verify prepared version';
+    assert.match(prepared.id, /^[a-f0-9-]{36}$/);
+    const candidate = prepared.id;
+    const exact = await version(candidate + '?include=modules');
+    assert.equal(exact.annotations['workers/tag'], tag);
+    verify(exact);
+    verifyUploadedModules(exact, candidate, proof, receipt);
+    let rows;
+    phase = 'activation';
+    const result = await rehearse({ active, deploy, candidate, proof, inspect: async () => {
+      phase = 'document readback';
+      if (!rows) {
+        await wait(12000);
+        probe('read');
+        rows = JSON.parse(readFileSync('private-rows.json'));
+        assert.equal(rows.length, 2);
+      }
+      return rows.shift();
+    } });
+    phase = 'persist';
+    writeFileSync('private-rehearsal.json', JSON.stringify(result), { flag: 'wx' });
+    console.log(JSON.stringify({ status: 'private-restored', documents: result.documents, generation: result.generation }));
+  }
+} catch {
+  console.error('Private rehearsal stopped', phase, status || 'validation');
+  process.exitCode = 1;
+}

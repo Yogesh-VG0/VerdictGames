@@ -9,7 +9,7 @@ const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 
 // The original private delivery and the Worker source never enter the
 // binding. Only a fresh verified delivery can construct the combined version.
-export function singleSlotDelivery(directory, tree, graphs, bundle) {
+export function singleSlotDelivery(directory, tree, graphs, bundle, isolated = false) {
   const out = directory + '-single';
   if (existsSync(out) || tree !== catalogueDeliveryDigest(directory)) throw Error('Delivery drift');
   const read = name => JSON.parse(readFileSync(join(directory, name)));
@@ -51,7 +51,8 @@ export function singleSlotDelivery(directory, tree, graphs, bundle) {
         contents: "import catalogue from 'sealed:catalogue'; import { withBrowserAssets } from './catalogue-client-edge.mjs';" +
           "import { WorkerEntrypoint } from 'cloudflare:workers';" +
           "import { readPrivateDocument } from './catalogue-private-readback.mjs';" +
-          'const worker = withBrowserAssets(catalogue,' + JSON.stringify(files) + ');export default worker;' +
+          'const worker = withBrowserAssets(catalogue,' + JSON.stringify(files) + ');' +
+          (isolated ? 'export default {fetch(){return new Response(null,{status:404})}};' : 'export default worker;') +
           'export class CatalogueReceipt extends WorkerEntrypoint { inspect(family) {' +
           'return readPrivateDocument(worker,this.env,this.ctx,' + JSON.stringify(probe) + ',family); } }',
       },
