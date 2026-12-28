@@ -9,7 +9,7 @@ export async function publicNewsResponse(key: "news_feed" | "news_popular") {
   if (source === "empty" || !news.length) {
     return jsonError("Gaming news is temporarily unavailable.", 503);
   }
-  const response = jsonOk(news, 200, { cacheControl: publicFeedCacheControl(fetchedAt) });
+  const response = jsonOk(news, 200, { cacheControl: publicFeedCacheControl(fetchedAt, Date.now(), "news") });
   response.headers.set("x-verdict-news-source", source === "data-cache" ? "data-cache-path" :
     source === "live" ? "provider-refresh" : "durable-fallback");
   if (fetchedAt) response.headers.set("x-verdict-news-fetched-at", fetchedAt);

@@ -19,6 +19,7 @@ import {
   getGameNews,
   getGameAchievements,
   getSystemRequirements,
+  editorialReadState,
   getEditorialReviews,
   type EditorialReview,
   type SteamNewsData,
@@ -355,25 +356,16 @@ export default function GameDetailClientPage({
     retry: false,
   });
 
-  // Only a successful anonymous lookup can suppress the nearby panel.
-  // Failed lookups and older responses keep the independent editorial read.
-  const editorialAbsent = !publicReviews.isError && publicReviews.data?.noPublishedEditorial === true;
-  const [independentEditorialSlug, setIndependentEditorialSlug] = useState<string | null>(null);
-  const waitingForHint = loadEditorial && publicReviews.isLoading && independentEditorialSlug !== slug;
-  useEffect(() => {
-    if (!waitingForHint) return;
-    const timer = window.setTimeout(() => setIndependentEditorialSlug(slug), 450);
-    return () => window.clearTimeout(timer);
-  }, [waitingForHint, slug]);
+  const editorialState = editorialReadState(publicReviews);
   const editorialQuery = useQuery({
     queryKey: ["editorialReviews", slug],
     queryFn: ({ signal }) => getEditorialReviews(slug, signal),
-    enabled: !!game && loadEditorial && !waitingForHint && !editorialAbsent,
+    enabled: !!game && loadEditorial && editorialState === "read",
     initialData: initialEditorialReviews,
     staleTime: 60 * 60 * 1000,
     retry: false,
   });
-  const editorialReviews = editorialAbsent ? [] : editorialQuery.data;
+  const editorialReviews = editorialState === "absent" ? [] : editorialQuery.data;
 
   const ACHIEVEMENTS_PER_PAGE = 10;
 

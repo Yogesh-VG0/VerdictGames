@@ -8,12 +8,14 @@ interface LazySectionProps {
   className?: string;
   fallback?: React.ReactNode;
   minHeight?: string;
+  rootMargin?: string;
 }
 
 export default function LazySection({
   children,
   className,
   fallback,
+  rootMargin = "200px",
   minHeight = "200px",
 }: LazySectionProps) {
   const ref = useRef<HTMLDivElement>(null);
@@ -23,16 +25,20 @@ export default function LazySection({
     const el = ref.current;
     if (!el) return;
 
+    if (!window.IntersectionObserver) {
+      const task = requestAnimationFrame(() => setIsVisible(true));
+      return () => cancelAnimationFrame(task);
+    }
     const observer = new IntersectionObserver(
       ([entry]) => {
         if (entry.isIntersecting) setIsVisible(true);
       },
-      { rootMargin: "200px" }
+      { rootMargin }
     );
 
     observer.observe(el);
     return () => observer.disconnect();
-  }, []);
+  }, [rootMargin]);
 
   const defaultFallback = (
     <div

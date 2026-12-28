@@ -12,7 +12,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function restore(markers: string[], approved: string | null, pathname = '/game/example', search = '', early: Event[] = []) {
+function restore(markers: string[], approved: string | null, pathname = '/game/example', search = '', early: Event[] = [], origin = "https://pilot.invalid") {
   const dialog = {
     open: false, setAttribute() {}, addEventListener() {}, append() {}, remove() {},
     showModal() { this.open = true; }, close() { this.open = false; },
@@ -24,13 +24,15 @@ function restore(markers: string[], approved: string | null, pathname = '/game/e
     createElement: (tag: string) => tag === 'dialog' ? dialog : tag === 'button' ? button : {setAttribute() {}},
     body: {append() {}},
   });
-  vi.stubGlobal('location', {origin: 'https://pilot.invalid', pathname, search});
+  vi.stubGlobal('location', {origin, pathname, search});
   const serverTiming = markers.map(description => ({name: 'verdict-pilot', description}));
   vi.spyOn(performance, 'getEntriesByType').mockReturnValue([{serverTiming} as unknown as PerformanceNavigationTiming]);
   const requests: Headers[] = [];
   const targets: string[] = [];
+  const optionsSeen: RequestInit[] = [];
   vi.stubGlobal('fetch', async (url: string, options: RequestInit) => {
     targets.push(url);
+    optionsSeen.push(options);
     const headers = new Headers(options.headers);
     requests.push(headers);
     return new Response(null, {status: 204, headers: {
@@ -47,7 +49,7 @@ function restore(markers: string[], approved: string | null, pathname = '/game/e
   // Changing the current timing data must never retarget the saved document.
   serverTiming.splice(0, serverTiming.length, {name:'verdict-pilot', description:b});
   if (!early.length) window.dispatchEvent(new Event('popstate'));
-  return {dialog, button, requests, targets, cleanup, coveredBeforeHydration};
+  return {dialog, button, requests, targets, optionsSeen, cleanup, coveredBeforeHydration};
 }
 
 test.each([
@@ -138,4 +140,21 @@ test('ordinary initial pageshow never creates an extra visibility request', () =
     expect(state.requests).toHaveLength(1);
     expect(document.documentElement.hidden).toBe(false);
   } finally { state.cleanup(); }
+});
+
+const preview = 'https://verdict-games-8r16j0a2x-verdict-games-team.vercel.app';
+test.each([
+  {origin: preview, marker: null, credentials: 'same-origin'},
+  {origin: preview, marker: a, credentials: 'omit'},
+  {origin: preview + '.example.org', marker: null, credentials: 'omit'},
+  {origin: 'https://www.verdict.games', marker: null, credentials: 'omit'},
+])('history credentials on $origin with $marker', async ({origin, marker, credentials}) => {
+  const { dialog, optionsSeen, cleanup } = restore(marker ? [marker] : [], marker, '/', '', [], origin);
+  try {
+    await Promise.resolve();
+    expect(optionsSeen).toMatchObject([{ method: 'HEAD', cache: 'no-store', redirect: 'error', credentials }]);
+    expect(dialog.open).toBe(false);
+  } finally {
+    cleanup();
+  }
 });

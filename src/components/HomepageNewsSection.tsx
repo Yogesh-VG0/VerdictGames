@@ -1,16 +1,15 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Newspaper } from "lucide-react";
-import { newsQuery } from "@/lib/services/news-query";
+import { useNews } from "@/lib/services/news-query";
 import { NewsGrid, NewsStatus } from "@/components/NewsGrid";
 import SectionHeader from "@/components/SectionHeader";
 import LazySection from "@/components/LazySection";
 
 function Stories() {
   const [expanded, setExpanded] = useState(false);
-  const { data, isError, isLoading } = useQuery(newsQuery);
+  const { data, isError, isLoading, refetch } = useNews();
 
   if (isLoading) return (
     <div role="status" className="min-h-[300px] rounded-lg bg-surface p-4 text-sm text-secondary">
@@ -24,6 +23,11 @@ function Stories() {
       {!data?.articles.length ? (
         <p className="text-sm text-secondary">
           {isError ? "Gaming news is temporarily unavailable." : "No stories are available right now."}
+          {isError && (
+            <button type="button" onClick={refetch} className="ml-3 min-h-11 text-accent hover:underline">
+              Retry news
+            </button>
+          )}
         </p>
       ) : (
         <>
@@ -45,7 +49,7 @@ export default function HomepageNewsSection() {
     <section className="mx-auto max-w-[1400px] px-4 py-8">
       <SectionHeader title="Gaming News" icon={<Newspaper className="size-5" />}
         gradient="var(--rail-news)" href="/news" linkLabel="View all news" />
-      <LazySection minHeight="300px">
+      <LazySection minHeight="300px" rootMargin="800px 0px">
         <Stories />
       </LazySection>
     </section>

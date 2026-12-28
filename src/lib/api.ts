@@ -1,3 +1,4 @@
+import { previewCredentials } from './preview-credentials';
 import type { GameCardData } from '@/lib/types';
 /**
  * VERDICT.GAMES — API Client
@@ -37,6 +38,10 @@ import { buildSearchApiPath } from "@/lib/search";
 function getBaseUrl(): string {
   if (typeof window !== "undefined") return "";
   return process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000";
+}
+
+function publicReadOptions(): RequestInit {
+  return { credentials: previewCredentials(), redirect: "error" };
 }
 
 function boundedClientSignal(signal?: AbortSignal): AbortSignal {
@@ -164,7 +169,7 @@ export async function getGameBySlug(slug: string, rawgId?: number): Promise<Game
 export async function refreshGameDetail(game: Pick<Game, "id" | "slug">, rawgId?: number, signal?: AbortSignal): Promise<Game | null> {
   const params = rawgId ? `?rawgId=${rawgId}` : "";
   const response = await fetch(`${getBaseUrl()}/api/games/${encodeURIComponent(game.slug)}${params}`, {
-    credentials: "omit",
+    ...publicReadOptions(),
     signal: boundedClientSignal(signal),
   });
   if (response.status === 404 || response.status === 410) return null;
@@ -186,7 +191,7 @@ export async function getRelatedGames(slug: string, limit = 4, signal?: AbortSig
 
   const suffix = params.toString();
   const data = await apiFetchOrThrow<Game[]>(`/api/games/${encodeURIComponent(slug)}/related${suffix ? `?${suffix}` : ""}`,
-    { credentials: "omit", signal: boundedClientSignal(signal) });
+    { ...publicReadOptions(), signal: boundedClientSignal(signal) });
   return checkedPanelItems(data, game => hasGameText(game.id) && hasGameText(game.slug) && hasGameText(game.title)
     && Array.isArray(game.platforms) && Array.isArray(game.genres));
 }
@@ -212,6 +217,19 @@ export type GameReviewsPage = PaginatedResponse<Review> & {
   observation?: import('./services/game-detail-observations').PlayerObservation;
 };
 
+// Only an explicit absence from a successful public read suppresses editorial.
+// The reviews request already has server and client deadlines. Racing it
+// against a shorter timer creates an extra function call on slow connections.
+export function editorialReadState(reviews: {
+  isLoading: boolean;
+  isError: boolean;
+  data?: Pick<GameReviewsPage, "noPublishedEditorial">;
+}) {
+  if (reviews.isError) return "read";
+  if (reviews.isLoading) return "wait";
+  return reviews.data?.noPublishedEditorial === true ? "absent" : "read";
+}
+
 /** Get reviews for a specific game. */
 export async function getGameReviews(
   slug: string,
@@ -224,7 +242,7 @@ export async function getGameReviews(
   if (options?.publicOnly) params.set("public", "1");
   const data = await apiFetchOrThrow<GameReviewsPage>(
     `/api/games/${encodeURIComponent(slug)}/reviews?${params.toString()}`,
-    { signal: boundedClientSignal(options?.signal), ...(options?.publicOnly ? { credentials: "omit" } : {}) }
+    { signal: boundedClientSignal(options?.signal), ...(options?.publicOnly ? publicReadOptions() : {}) }
   );
   checkedPanelItems(data.items, review => hasGameText(review.id) && hasGameText(review.body)
     && hasGameText(review.username) && (!review.pros || Array.isArray(review.pros)) && (!review.cons || Array.isArray(review.cons)));
@@ -256,7 +274,7 @@ export interface EditorialReview {
 /** Get editorial reviews for a game. */
 export async function getEditorialReviews(slug: string, signal?: AbortSignal): Promise<EditorialReview[]> {
   const data = await apiFetchOrThrow<{ reviews: EditorialReview[] }>(
-    `/api/games/${encodeURIComponent(slug)}/editorial`, { credentials: "omit", signal: boundedClientSignal(signal) }
+    `/api/games/${encodeURIComponent(slug)}/editorial`, { ...publicReadOptions(), signal: boundedClientSignal(signal) }
   );
   return checkedPanelItems(data.reviews, review => hasGameText(review.content)
     && Array.isArray(review.pros) && review.pros.every(hasGameText)
@@ -342,7 +360,7 @@ export async function getGameNews(
   signal?: AbortSignal,
 ): Promise<SteamNewsData> {
   const data = await apiFetchOrThrow<SteamNewsData>(
-    `/api/games/${encodeURIComponent(slug)}/news?count=${count}`, { credentials: "omit", signal: boundedClientSignal(signal) }
+    `/api/games/${encodeURIComponent(slug)}/news?count=${count}`, { ...publicReadOptions(), signal: boundedClientSignal(signal) }
   );
   checkedPanelItems(data.news, article => hasGameText(article.title) && hasGameText(article.contents) && hasGameText(article.url));
   return data;
@@ -355,7 +373,7 @@ export async function getGameAchievements(
   signal?: AbortSignal,
 ): Promise<SteamAchievementsData> {
   const data = await apiFetchOrThrow<SteamAchievementsData>(
-    `/api/games/${encodeURIComponent(slug)}/achievements?limit=${limit}`, { credentials: "omit", signal: boundedClientSignal(signal) }
+    `/api/games/${encodeURIComponent(slug)}/achievements?limit=${limit}`, { ...publicReadOptions(), signal: boundedClientSignal(signal) }
   );
   checkedPanelItems(data.achievements, achievement => hasGameText(achievement.name) && (achievement.globalUnlockPercent === null || (Number.isFinite(achievement.globalUnlockPercent) && achievement.globalUnlockPercent >= 0 && achievement.globalUnlockPercent <= 100))
     && (achievement.description === null || hasGameText(achievement.description)));
@@ -379,7 +397,7 @@ export async function getSystemRequirements(
   signal?: AbortSignal,
 ): Promise<SystemRequirementsData> {
   const data = await apiFetchOrThrow<SystemRequirementsData>(
-    `/api/games/${encodeURIComponent(slug)}/system-requirements`, { credentials: "omit", signal: boundedClientSignal(signal) }
+    `/api/games/${encodeURIComponent(slug)}/system-requirements`, { ...publicReadOptions(), signal: boundedClientSignal(signal) }
   );
   for (const platform of Object.values(data.requirements ?? {})) {
     for (const entries of [platform?.minimum, platform?.recommended]) {
@@ -450,7 +468,7 @@ export async function getSteamReviews(
 ): Promise<SteamReviewsData> {
   const data = await apiFetchOrThrow<SteamReviewsData>(
     `/api/games/${encodeURIComponent(slug)}/steam-reviews?limit=${limit}`,
-    { credentials: "omit", signal: boundedClientSignal(signal) }
+    { ...publicReadOptions(), signal: boundedClientSignal(signal) }
   );
   checkedPanelItems(data.reviews, review => hasGameText(review.recommendationId) && hasGameText(review.reviewText)
     && Number.isFinite(review.playtimeAtReview));
@@ -760,7 +778,7 @@ export async function getGXNewsFeed(): Promise<GXNewsItem[]> {
 
 export async function getGXNewsSnapshot(feed: "feed" | "popular", signal?: AbortSignal) {
   const response = await fetch(`${getBaseUrl()}/api/gx/news/${feed}`, {
-    credentials: "omit", signal: boundedClientSignal(signal),
+    ...publicReadOptions(), signal: boundedClientSignal(signal),
   });
   if (!response.ok) throw new Error("Gaming news is temporarily unavailable");
   const body = await response.json();
