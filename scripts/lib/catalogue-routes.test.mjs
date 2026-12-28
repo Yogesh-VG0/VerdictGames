@@ -1,3 +1,4 @@
+import { packGameSelection } from './catalogue-selection.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -217,6 +218,22 @@ test('a picker is bound to its selection, game pack, client and generation', () 
     <a href="/game/example"></a><button aria-label="Remove first game"></button>
     <script>{\"g1\":\"example\",\"g2\":\"\",</script></html>`);
   const { pack, entry: next } = appendCataloguePicker(path, entry, file, html, deployment);
+  const row = { id: 'a', slug: 'example', release_status: null, is_adult: false };
+  const selection = { path, row, id: 'a', entry, file, deployment, readPicker: () => html };
+  assert.deepEqual(packGameSelection(selection), { pack, entry: next });
+  for (const status of ['CANCELLED', 'canceled', 'withdrawn', 'delisted']) {
+    const result = packGameSelection({
+      ...selection, row: { ...row, release_status: status },
+      readPicker: () => assert.fail('Unavailable games must keep dynamic Compare'),
+    });
+    assert.equal(result.pack, file);
+    assert.equal(result.entry, entry);
+  }
+  for (const change of [{ slug: 'other' }, { id: 'b' }, { is_adult: true }, { release_status: undefined }]) {
+    assert.throws(() => packGameSelection({ ...selection, row: { ...row, ...change } }), /Unverified/);
+  }
+  assert.throws(() => packGameSelection({ ...selection, readPicker: () => Buffer.from('unavailable') }), /mismatch/);
+
   assert.throws(() => appendCataloguePicker('/game/another', entry, file, html, deployment));
   assert.throws(() => appendCataloguePicker('/developers/example', entry, file, html, deployment));
   assert.throws(() => appendCataloguePicker(path, next, pack, html, deployment));

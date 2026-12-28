@@ -125,6 +125,41 @@ export async function capturePublicDocuments(tx, options) {
   return { ...pack, stamp, studio: packStudios({ ...scope, records }) };
 }
 
+// Offline only. Pin the baseline independently and retain it outside the
+// public output. Recheck stamp with checkPublicDocuments before any release.
+// An unchanged signature saves row transfer, never the anonymous RLS read.
+export async function refreshPublicDocuments(tx, options, previous, pinnedDigest) {
+  const scope = documentScope(options);
+  const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+  let prior;
+  if (previous !== undefined || pinnedDigest !== undefined) {
+    if (!previous || !pinnedDigest || digest(previous) !== pinnedDigest)
+      throw Error('Untrusted full snapshot');
+    prior = JSON.parse(JSON.stringify(previous));
+    if (prior.revision !== scope.revision || !Number.isSafeInteger(prior.started) ||
+        prior.started <= 0 || !Array.isArray(prior.rows) ||
+        prior.rows.length !== scope.inventory?.length)
+      throw Error('Invalid full snapshot');
+    const allowed = new Map(scope.inventory.map(({ id, slug }) => [id, slug]));
+    let last;
+    for (const { item, signature } of prior.rows) {
+      if (!item || typeof item.id !== 'string' || !allowed.has(item.id) ||
+          allowed.get(item.id) !== item.slug || (last && last >= item.id) ||
+          typeof signature !== 'string' || !/^[a-f0-9]{64}$/.test(signature))
+        throw Error('Full snapshot inventory changed');
+      last = item.id;
+    }
+  }
+  const cache = { prior: prior?.rows, rows: [], reused: 0 };
+  const { records, stamp } = await publicSnapshot(tx, scope, 'capture', prior?.started, false, cache);
+  const pack = packPublicGameDocuments({ ...scope, records });
+  const baseline = { revision: scope.revision, started: stamp.started, rows: cache.rows };
+  return {
+    ...pack, stamp, baseline, baselineDigest: digest(baseline), reused: cache.reused,
+    ...(scope.studios && { studio: packStudios({ ...scope, records }) }),
+  };
+}
+
 export async function checkPublicDocuments(tx, options, stamp) {
   if (
     !Number.isSafeInteger(stamp?.started) ||
@@ -348,6 +383,7 @@ async function publicSnapshot(
   mode,
   after = 0,
   pilot = false,
+  cache,
 ) {
   if (
     revision !== visibilityExclusions ||
@@ -409,16 +445,22 @@ async function publicSnapshot(
     checked = 0;
   const size = 250;
   for (let page = 0; page <= Math.floor(inventory.length / size); page++) {
-    const batch = await tx.unsafe(
-      'SELECT ' +
-        projection +
-        ' FROM (SELECT ' +
-        fields +
-        ' FROM public.games ' +
-        (selection ?? (cursor ? 'WHERE id > $1::uuid ' : '') + 'ORDER BY id LIMIT 250') +
-        ') g',
-      pilot ? ids : cursor ? [cursor] : [],
-    );
+    const previous = cache?.prior?.slice(page * size, (page + 1) * size);
+    const args = pilot ? ids : cursor ? [cursor] : [];
+    const pageSource = ' FROM (SELECT ' + fields + ' FROM public.games ' +
+      (selection ?? (cursor ? 'WHERE id > $1::uuid ' : '') + 'ORDER BY id LIMIT 250') + ') g';
+    let query = 'SELECT ' + projection + pageSource;
+    if (previous) {
+      const known = Object.fromEntries(previous.map(({ item, signature }) => [item.id, signature]));
+      args.push(JSON.stringify(known));
+      // Project and sign each row once. Only changed rows cross the network
+      // in full. The driver still checks the ordered IDs against its baseline.
+      query = 'WITH page AS MATERIALIZED (SELECT g.id, row_to_json(g) AS body' + pageSource +
+        "), signed AS MATERIALIZED (SELECT id, body, encode(sha256(convert_to(body::text,'UTF8')),'hex') AS signature FROM page)" +
+        ' SELECT id, signature, CASE WHEN ($' + args.length + '::jsonb ->> id::text) = signature' +
+        ' THEN NULL ELSE body END AS item FROM signed ORDER BY id';
+    }
+    const batch = await tx.unsafe(query, args);
     if (mode === 'check') {
       const { n, last, digest } = batch[0] ?? {};
       if (
@@ -445,7 +487,20 @@ async function publicSnapshot(
     }
     const pageHash = createHash('sha256');
     if (batch.length > size) throw Error('Oversized public batch');
-    for (const { item, signature } of batch) {
+    for (const row of batch) {
+      let { item } = row;
+      const { signature } = row;
+      if (previous) {
+        const old = cache.prior[records.length];
+        if (!old || old.item.id !== row.id) throw Error('Full snapshot page changed');
+        if ((item === null) !== (signature === old.signature))
+          throw Error('Inconsistent full snapshot signature');
+        if (item === null) {
+          item = old.item;
+          cache.reused++;
+        }
+        if (item?.id !== row.id) throw Error('Invalid full snapshot replacement');
+      }
       if (
         !item ||
         typeof item.id !== 'string' ||
@@ -461,6 +516,7 @@ async function publicSnapshot(
         pageHash.update(signature);
       }
       cursor = item.id;
+      if (cache) cache.rows.push({ item, signature });
       records.push(item);
     }
     proof.update(pageHash.digest('hex'));
