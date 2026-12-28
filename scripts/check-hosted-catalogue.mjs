@@ -30,7 +30,7 @@ try {
     phase = 'capture';
     return captureRenewal(tx, { inventory, renderer, baseline: prior?.baseline, pinnedDigest: prior?.pinnedDigest });
   });
-  let staged;
+  let staged, single;
   if (env.RENDER === 'true') {
     phase = 'browser-identity';
     const { browserSettings, createRenderer } = await import('../ops/catalogue/runner/render.mjs');
@@ -54,6 +54,12 @@ try {
       },
     });
     if (staged.receipt.active || staged.receipt.expires <= Date.now() + 3 * 3600000) throw Error();
+    phase = 'atomic-assets';
+    const { singleSlotDelivery } = await import('./lib/catalogue-single-slot.mjs');
+    const { catalogueDeliveryDigest } = await import('./lib/catalogue-schedule.mjs');
+    const current = staged.current;
+    single = singleSlotDelivery('delivery', catalogueDeliveryDigest('delivery'),
+      [{ root: current.root, manifest: current.manifest, sha256: current.checked.client }], buildSync);
   } else {
     phase = 'freshness';
     await anonymousRead(sql, meter, tx => checkPublicDocuments(tx, plan.scope, plan.stamp));
@@ -64,7 +70,7 @@ try {
   if (saved.pinnedDigest !== plan.baselineDigest) throw Error();
   writeFileSync('source.enc', bytes, { flag: 'wx', mode: 0o600 });
   console.log(JSON.stringify({ status: staged ? 'verified-private-render' : 'verified-source-only', activation: false,
-    worker: staged?.receipt.worker, assets: staged?.receipt.client.files, expires: staged?.receipt.expires,
+    single, worker: staged?.receipt.worker, assets: staged?.receipt.client.files, expires: staged?.receipt.expires,
     capturedAt: plan.capturedAt, games: plan.games.length, developers: Object.keys(plan.members).length,
     reused: plan.reused, readBytes: meter.bytes, queries: meter.queries, encryptedBytes: bytes.length }));
 } catch (error) {
