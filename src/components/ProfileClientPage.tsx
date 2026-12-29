@@ -22,7 +22,7 @@ interface Props {
 }
 
 export default function ProfileClientPage({ username, initialUser }: Props) {
-  const { user: currentUser } = useAuth();
+  const { user: currentUser, hasSession, loading: authLoading, refreshUser, profileThrottled } = useAuth();
   const queryClient = useQueryClient();
   const [authModalOpen, setAuthModalOpen] = useState(false);
 
@@ -281,7 +281,8 @@ export default function ProfileClientPage({ username, initialUser }: Props) {
               <button
                 onClick={() => {
                   if (!currentUser) {
-                    setAuthModalOpen(true);
+                    if (hasSession) void refreshUser();
+                    else setAuthModalOpen(true);
                     return;
                   }
                   if (relationship.isError) {
@@ -290,10 +291,11 @@ export default function ProfileClientPage({ username, initialUser }: Props) {
                   }
                   followMutation.mutate(relationship.data ? "unfollow" : "follow");
                 }}
-                disabled={followMutation.isPending || (!!viewer && relationship.isFetching)}
+                disabled={authLoading || followMutation.isPending || (!!viewer && relationship.isFetching)}
                 className="px-3 py-1 rounded-lg text-xs font-medium bg-accent/10 border border-accent/30 text-accent hover:bg-accent/20 transition-all disabled:opacity-50"
               >
-                {followMutation.isPending ? "Saving..." : !viewer ? "Follow" :
+                {authLoading ? "Checking..." : followMutation.isPending ? "Saving..." :
+                  !viewer && hasSession ? (profileThrottled ? "Retry in a minute" : "Retry account") : !viewer ? "Follow" :
                   relationship.isFetching ? "Checking..." : relationship.isError ? "Retry follow status" :
                   relationship.data ? "Unfollow" : "Follow"}
               </button>

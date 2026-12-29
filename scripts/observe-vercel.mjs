@@ -13,7 +13,7 @@ export function deliveryFailure(error) {
 
 export async function observeVercel({chunk, policy, expectedBuild, send = healthFetch, clock = Date.now}) {
   if (!/^[a-zA-Z0-9_-]{8,80}\.js$/.test(chunk) || policy || expectedBuild)
-    throw new DeliveryError('invalid configuration');
+    throw new DeliveryError('Invalid origin pin or conflicting configuration');
   const result = {chunk, at:clock()};
   for (const path of ['/', '/game/palworld', '/api/auth/me']) {
     const name = path === '/' ? 'home' : path === '/api/auth/me' ? 'anonymous' : 'detail';

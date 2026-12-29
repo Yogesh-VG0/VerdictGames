@@ -23,6 +23,7 @@ import { clearIdentityQueries } from '@/lib/auth/identity-queries';
 interface AuthContextType {
   user: AuthUser | null;
   hasSession: boolean;
+  profileThrottled: boolean;
   sessionId: string | null;
   isPasswordRecovery: boolean;
   sessionEmail: string | null;
@@ -132,6 +133,7 @@ function mapAuthError(message: string, action: AuthAction) {
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null);
+  const [profileThrottled, setProfileThrottled] = useState(false);
   const [hasSession, setHasSession] = useState(false);
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [isPasswordRecovery, setIsPasswordRecovery] = useState(false);
@@ -148,6 +150,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const activateIdentity = useCallback((id: string | null) => {
     if (activeAuthId.current === id) return;
     activeAuthId.current = id;
+    setProfileThrottled(false);
     resolvedAuthId.current = null;
     setSessionId(id);
     profileRequest.current++;
@@ -164,11 +167,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (!force && resolvedAuthId.current === authId) return Promise.resolve();
     if (pendingProfile.current?.id === authId) return pendingProfile.current.promise;
     const requestId = ++profileRequest.current;
+    setProfileThrottled(false);
     setProfileLoading(true);
     const promise = (async () => {
     try {
       const profile = await loadOwnProfile(authId,
-        () => requestId === profileRequest.current && activeAuthId.current === authId);
+        () => requestId === profileRequest.current && activeAuthId.current === authId,
+        fetch, () => setProfileThrottled(true));
       if (profile && requestId === profileRequest.current && activeAuthId.current === authId) {
         resolvedAuthId.current = authId;
         setUser(profile);
@@ -385,6 +390,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       value={{
         user,
         hasSession,
+        profileThrottled,
         sessionId,
         isPasswordRecovery,
         sessionEmail,

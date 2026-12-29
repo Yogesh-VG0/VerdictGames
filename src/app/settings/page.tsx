@@ -22,7 +22,7 @@ const GENRE_OPTIONS = [
 type EditableProfile = Pick<ProfileRow, 'id' | 'username' | 'display_name' | 'bio' | 'avatar_url' | 'favorite_genres'>;
 
 export default function SettingsPage() {
-  const { user, hasSession, loading: authLoading } = useAuth();
+  const { user, hasSession, refreshUser, profileThrottled, loading: authLoading } = useAuth();
   const [authOpen, setAuthOpen] = useState(false);
   const { data: profile, isLoading, refetch } = useQuery<EditableProfile>({
     queryKey: ['settings', user?.profileId],
@@ -41,8 +41,10 @@ export default function SettingsPage() {
   if (authLoading) return <p role="status" className="py-16 text-center text-secondary">Loading your settings…</p>;
   if (!user && hasSession) return <div role="alert" className="px-4 py-16 text-center space-y-4">
     <h1 className="text-2xl font-bold">Your settings are temporarily unavailable</h1>
-    <p className="text-sm text-secondary">Your session is active, but we couldn&apos;t load your profile. Please try again.</p>
-    <button type="button" onClick={() => window.location.reload()} className="rounded-xl bg-action text-action-foreground px-5 py-2.5">Try again</button>
+    <p className="text-sm text-secondary">{profileThrottled
+      ? "You are still signed in. Please wait a minute before trying again."
+      : "Your session is active, but we could not load your profile."}</p>
+    <button type="button" onClick={() => void refreshUser()} className="rounded-xl bg-action text-action-foreground px-5 py-2.5">Try again</button>
   </div>;
 
   if (!user) {
