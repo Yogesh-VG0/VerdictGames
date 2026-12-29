@@ -1,3 +1,4 @@
+import { probeFailure } from './probe-failure.mjs';
 import { verifyHydration } from './browser-gate.mjs';
 import { verifyFreshness } from './freshness.mjs';
 import { autoSource, authorizeSlot } from './trial-policy.mjs';
@@ -11,7 +12,7 @@ import { verifyUploadedModules } from './verify-upload.mjs';
 
 const env = process.env;
 let phase = 'context';
-let status;
+let status, readFailure;
 try {
   authorizeSlot(env);
   const { accountId } = JSON.parse(env.PROJECT_CONFIG);
@@ -60,9 +61,7 @@ try {
         },
       });
     } catch (e) {
-      const message = String(e.stderr);
-      const diagnostic = message.match(/code:\s*(\d{3,6})/)?.[1];
-      status = diagnostic || (message.includes('does not implement') ? 'binding-unavailable' : 'probe-failed');
+      readFailure = probeFailure(e);
       throw Error();
     }
   }
@@ -141,11 +140,12 @@ try {
         // Never expire permission to restore the closed version.
         if (id === candidate) verifyFreshness(proof, freshness);
         return deploy(id);
-      }, inspect: async () => {
-      phase = 'document readback';
+      }, inspect: async family => {
+      phase = 'document readback '+family;
       if (!rows) {
         await wait(12000);
         probe('read');
+        phase = 'receipt validation';
         ({ rows, browser, binding } = JSON.parse(readFileSync('private-rows.json')));
         if (retain) {
           assert.equal(binding, proof.generation);
@@ -158,6 +158,7 @@ try {
         assert.deepEqual(browser.history, { current:204, session:409, prior:409, offline:503 });
         assert.equal(rows.length, 2);
       }
+      phase = 'document validation '+family;
       return rows.shift();
     } });
     phase = 'persist';
@@ -165,6 +166,9 @@ try {
     console.log(JSON.stringify({ status: retain ? 'private-serving' : 'private-restored', documents: result.documents, browser, generation: result.generation }));
   }
 } catch {
-  console.error('Private rehearsal stopped', phase, status || 'validation');
+  // A successful rollback can overwrite the last API status. It cannot
+  // explain the initiating error or attest to a successful read.
+  console.error('Private rehearsal stopped', phase, readFailure ?? 'validation',
+    status >= 400 ? 'provider HTTP '+status : '');
   process.exitCode = 1;
 }
