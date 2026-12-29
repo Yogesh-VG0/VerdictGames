@@ -11,6 +11,7 @@ vi.mock('@/lib/supabase/public', () => ({ getPublicSupabase: () => {
   query.then = (resolve: (value: unknown) => unknown) => Promise.resolve({ data: state.rows, error: null }).then(resolve);
   return { from: () => query };
 } }));
+import { readReleaseTimings } from './release-timing';
 import { loadExplore, sortExploreItems } from './explore';
 import type { RawgListGameItem } from '@/lib/api';
 
@@ -116,6 +117,24 @@ describe('Explore catalogue regressions', () => {
     expect(second.hasNext).toBe(false);
     expect(second.degraded).toBe(false);
     expect(new Set([...first.items,...second.items].map(g=>g.rawgId)).size).toBe(143);
+  });
+  it('indexes dates once while rejecting ambiguous names, empty keys and missing explicit IDs', async () => {
+    vi.stubEnv('TWITCH_CLIENT_ID', 'fixture');
+    vi.stubEnv('TWITCH_CLIENT_SECRET', 'fixture');
+    try {
+      const release_dates = [{ y: 2027, date_format: { format: 'YYYY' } }];
+      const names = vi.fn((i: number) => ['A-B','AB','Unique','\u6771\u4eac'][i]);
+      state.dates.mockResolvedValue([0,1,2,3].map(i => ({
+        get name() { return names(i); }, id:i+1, release_dates:i===1 ? [] : release_dates,
+      })));
+      const lookup = await readReleaseTimings([{title:'Unique'}]);
+      expect(lookup({title:'A B'})).toBeUndefined();
+      expect(lookup({title:'\u6771\u4eac'})).toBeUndefined();
+      expect(lookup({title:'Unique',igdbId:99})).toBeUndefined();
+      expect(lookup({title:'A B',igdbId:1})).toEqual({precision:'year',value:'2027'});
+      expect(lookup({title:'Unique'})).toEqual({precision:'year',value:'2027'});
+      expect(names).toHaveBeenCalledTimes(4);
+    } finally { vi.unstubAllEnvs(); }
   });
   it('retains past dates supported by IGDB beyond the first hundred names and drops collector bundles',async()=>{
     vi.stubEnv('TWITCH_CLIENT_ID','fixture');
