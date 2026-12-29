@@ -46,6 +46,11 @@ describe('store evidence and role safety',()=>{
     expect(reviewedHubMemberships.some(([id,,,,name])=>id===book.id && name==='Thing Trunk')).toBe(true);
     expect(reviewedStoreDevelopers.some(([id])=>id===book.id)).toBe(false);
     expect(buildStudioDirectory([book])).toEqual([{name:'Thing Trunk',slug:'thing-trunk',count:1,sample:book.title}]);
+    for(const change of [{igdb_id:2},{rawg_id:3},{title:'Book of Demons Deluxe'}]) {
+      const changed={...book,...change};
+      expect(buildStudioDirectory([changed]).map(entry=>entry.name)).toEqual(['SONKA']);
+      expect(sitemapRowPaths('games',changed)).not.toContain('/developers/thing-trunk');
+    }
     expect(sitemapRowPaths('games',book)).toEqual(['/game/book-of-demons','/developers/thing-trunk']);
     for(const change of [{id:'other'},{slug:'other'},{steam_app_id:1},{igdb_id:2},{rawg_id:3},{title:'Book of Demons Deluxe'}])
       expect(reviewedGameMetadata({...book,...change})).toEqual({});
