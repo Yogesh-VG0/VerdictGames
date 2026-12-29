@@ -12,7 +12,7 @@ export interface GameNotice {
 const COUNTER_STRIKE_2_SLUG = "/game/counter-strike-2";
 const LEGACY_CSGO_APP_ID = 4465480;
 
-export function getGameNotices(game: Pick<Game, "slug" | "steamAppId"> & Partial<Pick<Game,"id">>): GameNotice[] {
+export function getGameNotices(game: Pick<Game, "slug" | "steamAppId"> & Partial<Pick<Game,"id" | "rawgId" | "title">>): GameNotice[] {
   const owner = reviewedSpelling({id:game.id,slug:game.slug,steam_app_id:game.steamAppId});
   if (owner) return [{
     id: 'alternate-title',
@@ -28,6 +28,14 @@ export function getGameNotices(game: Pick<Game, "slug" | "steamAppId"> & Partial
     body: 'Steam app 730 includes reviews for both versions. Reviews before September 27, 2023 refer to Counter-Strike: Global Offensive.',
     ctaHref: '/game/counter-strike-global-offensive',
     ctaLabel: 'View the legacy game',
+  }];
+
+  if (game.id === '17eb8f9a-f308-42b5-beec-868abcca819d' && game.slug === 'book-of-demons' &&
+      game.steamAppId === 449960 && (game.rawgId == null || game.rawgId === 10638) &&
+      (game.title == null || game.title === 'Book of Demons')) return [{
+    id: 'book-of-demons-platform-credits',
+    title: 'PC and console credits',
+    body: 'Thing Trunk developed and published Book of Demons on PC. SONKA adapted it for consoles, and 505 Games published those versions.',
   }];
 
   // https://blog.playstation.com/archive/2013/03/28/acclaimed-sandbox-adventure-terraria-coming-soon-to-ps-vita/
