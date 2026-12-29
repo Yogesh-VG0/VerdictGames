@@ -7,8 +7,19 @@ const header = (key,value) => ({type:'header',key,...(value && {value})});
 // pinned Flight rule and one asset rule use the Worker's exact indexes.
 // The retained origin only accepts these two paths. In particular, a
 // client-side navigation away from either page must stay on the main site.
+const retainedPaths = ['/game/portal-2','/developers/wooden-crow'];
+
+export function retainedTrialPlan(paths, deployment) {
+  // Growth can block a future full rollout without blocking renewal of the
+  // two retained documents. Validate the entire inventory in both cases.
+  const privateRouteCount = cataloguePathPatterns(paths).length + 2;
+  if (!retainedPaths.every(path => paths.includes(path))) throw Error('Missing retained trial document');
+  return {privateRouteCount, fullTrialFits: privateRouteCount <= 100,
+    retainedTrialCount: retainedTrialRoutes(deployment).length, cataloguePaths: paths.length};
+}
+
 export function retainedTrialRoutes(deployment, available = 100) {
-  return buildRoutes(['/game/portal-2','/developers/wooden-crow'], deployment, available, true);
+  return buildRoutes(retainedPaths, deployment, available, true);
 }
 
 export function catalogueTrialRoutes(paths, deployment, available = 100) {

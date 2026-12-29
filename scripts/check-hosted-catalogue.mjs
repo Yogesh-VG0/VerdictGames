@@ -73,15 +73,12 @@ try {
     const { inspectTrial } = await import('./lib/catalogue-preview.mjs');
     const { graphs, paths, deployment } = inspectTrial(staged.current, previous);
     if (env.SERVICE_RUN === 'true') {
-      const { catalogueTrialRoutes, retainedTrialRoutes } = await import('./lib/catalogue-trial-routes.mjs');
-      const rules = catalogueTrialRoutes(paths, deployment);
-      const trial = retainedTrialRoutes(deployment);
-      if (!['/game/portal-2','/developers/wooden-crow'].every(path => paths.includes(path)))
-        throw Error('Missing retained trial document');
+      const { retainedTrialPlan } = await import('./lib/catalogue-trial-routes.mjs');
+      const trial = retainedTrialPlan(paths, deployment);
       // Only the current graph may hydrate a new document. Keep this manifest
       // local to the runner, outside both the upload and checkpoint artifacts.
       writeFileSync('service-client.json', graphs[0].manifest, {flag:'wx', mode:0o600});
-      console.log(JSON.stringify({ privateRouteCount: rules.length, retainedTrialCount: trial.length, cataloguePaths: paths.length }));
+      console.log(JSON.stringify(trial));
     }
     single = singleSlotDelivery('delivery', catalogueDeliveryDigest('delivery'), graphs, buildSync, env.REHEARSE === 'true', env.SERVICE_RUN === 'true');
     // Only an uploaded, independently read-back private version can become
