@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {matchesWriter} from '../../ops/maintenance-cron/vercel-rotation.mjs';
 import {isFreshSlot} from '../../ops/maintenance-cron/slots.mjs';
 import {observeVercel} from '../observe-vercel.mjs';
 import {assertRotationGuards,readRotationGuards} from './vercel-rotation-source.mjs';
@@ -20,7 +21,10 @@ export function eligibleAdmission(env,slot,proof,attempt,now=Date.now()) {
     env.CATALOGUE_ROTATION_CLAIMED==='true' && env.GITHUB_RUN_ATTEMPT==='1' && env.GITHUB_ACTIONS==='true' && env.AUTOMATIC_SLOT===slot &&
     env.CATALOGUE_SCOPED_PUBLICATION_HOLD==='true' && !env.CATALOGUE_PAIR_POLICY_ENABLED &&
     /^[a-f0-9]{40}$/.test(sha) && /^[a-zA-Z0-9_-]{8,80}\.js$/.test(chunk) &&
-    env.CATALOGUE_VERCEL_ROTATION===sha+':'+chunk && isFreshSlot(slot,now) &&
+    (env.VERIFIED_STOREFRONT_CHECKOUT === undefined
+      ? env.CATALOGUE_VERCEL_ROTATION===sha+':'+chunk
+      : matchesWriter(env,env.VERIFIED_STOREFRONT_CHECKOUT)) &&
+    isFreshSlot(slot,now) &&
     proof.state==='qualified-private-proposal' && proof.record.rawg_id===null &&
     Date.parse(proof.observedAt)>=Date.parse(slot) && Date.parse(proof.observedAt)<=now,
     'Storefront admission pins or evidence changed');

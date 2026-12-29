@@ -50,3 +50,15 @@ test('the scheduled failure log distinguishes pre-write timeouts without exposin
     {outcome:'storefront-admission-stopped',stage:'identity',code:'57014'}
   ]);
 });
+test('a newer controller needs its own verified storefront checkout, never an enrichment receipt',()=>{
+  const controller={...env,GITHUB_SHA:'b'.repeat(40),CATALOGUE_SOURCE_MUTATION_GUARD:'1',
+    CATALOGUE_ROTATION_CAPACITY:'full-v2',CATALOGUE_PUBLISHER_ENABLED:'false',
+    GITHUB_WORKFLOW_REF:env.GITHUB_REPOSITORY+'/.github/workflows/scheduled-maintenance.yml@refs/heads/main'};
+  const checked={...controller,VERIFIED_STOREFRONT_CHECKOUT:sha};
+  assert.ok(eligibleAdmission(checked,slot,proof,lane,now));
+  for(const change of [{VERIFIED_STOREFRONT_CHECKOUT:undefined,VERIFIED_ENRICHMENT_CHECKOUT:sha},
+    {VERIFIED_STOREFRONT_CHECKOUT:controller.GITHUB_SHA},{GITHUB_WORKFLOW_REF:'other'},
+    {CATALOGUE_SOURCE_MUTATION_GUARD:''},{CATALOGUE_PUBLISHER_ENABLED:'true'}])
+    assert.throws(()=>eligibleAdmission({...checked,...change},slot,proof,lane,now));
+  assert.throws(()=>eligibleAdmission({...checked,GITHUB_SHA:sha,VERIFIED_STOREFRONT_CHECKOUT:'bad'},slot,proof,lane,now));
+});

@@ -219,6 +219,7 @@ jobs:
           CATALOGUE_MANUAL_OPERATOR_IDS: ${{ vars.CATALOGUE_MANUAL_OPERATOR_IDS }}
           CATALOGUE_CRON_ENABLED: ${{ vars.CATALOGUE_CRON_ENABLED }}
           VERDICT_VERCEL_HOME_CHUNK: ${{ vars.VERDICT_VERCEL_HOME_CHUNK }}
+          VERDICT_STOREFRONT_ADMISSION: ${{ vars.VERDICT_STOREFRONT_ADMISSION }}
           CATALOGUE_VERCEL_ROTATION: ${{ vars.CATALOGUE_VERCEL_ROTATION }}
           CATALOGUE_PAIR_POLICY_ENABLED: ${{ vars.CATALOGUE_PAIR_POLICY_ENABLED }}
           CATALOGUE_ROTATION_CAPACITY: ${{ vars.CATALOGUE_ROTATION_CAPACITY }}
@@ -270,9 +271,10 @@ jobs:
           node-version: 24
           cache: npm
 
-      - name: Verify approved enrichment checkout before database access
-        if: needs.resolve.outputs.job == 're-enrich' && (needs.resolve.outputs.writer != '' || vars.CATALOGUE_VERCEL_ROTATION != '')
+      - name: Verify approved writer checkout before database access
+        if: needs.resolve.outputs.writer != '' || (needs.resolve.outputs.job == 're-enrich' && vars.CATALOGUE_VERCEL_ROTATION != '')
         env:
+          WRITER_JOB: ${{ needs.resolve.outputs.job }}
           EXPECTED_WRITER: ${{ needs.resolve.outputs.writer }}
           VERDICT_VERCEL_HOME_CHUNK: ${{ vars.VERDICT_VERCEL_HOME_CHUNK }}
           CATALOGUE_VERCEL_ROTATION: ${{ vars.CATALOGUE_VERCEL_ROTATION }}

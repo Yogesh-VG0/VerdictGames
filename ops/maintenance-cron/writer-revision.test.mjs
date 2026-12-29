@@ -42,3 +42,17 @@ test('controller changes, missing commits, dirty files, revision and pin drift s
   assert.throws(()=>resolveWriter({...env,CATALOGUE_VERCEL_ROTATION:'main:abcdefgh.js'},()=>head));
   assert.equal(resolveWriter({...env,GITHUB_SHA:approved},()=>approved),approved);
 });
+test('only storefront slots select a separate verified checkout',async()=>{
+  const {storefrontWriterSlot}=await import('./resolve.mjs');
+  const {writerReceipt}=await import('./writer-revision.mjs');
+  const job='refresh-upcoming-snapshot';
+  for (const hour of ['02','08','14','20']) {
+    const slot='2026-12-29T'+hour+':53:00.000Z';
+    assert.equal(storefrontWriterSlot(job,slot),hour==='08'||hour==='20');
+    assert.equal(storefrontWriterSlot('players',slot),false);
+  }
+  assert.equal(storefrontWriterSlot(job,undefined),false);
+  assert.equal(writerReceipt(job),'VERIFIED_STOREFRONT_CHECKOUT');
+  assert.equal(writerReceipt('re-enrich'),'VERIFIED_ENRICHMENT_CHECKOUT');
+  assert.throws(()=>writerReceipt('other'));
+});
