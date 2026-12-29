@@ -61,9 +61,13 @@ try {
     const input={primary:read('private-upload'),origin:read('retained-upload'),freshness:read('freshness'),
       service:read('verified-service'),receipt:read('private-rehearsal'),delivery:read('delivery/receipt')};
     const {origin,service,delivery}=input;
-    const confirm=async()=>{
+    const confirm=async phase=>{
       assert.equal(await active('scripts/'+slot),service.id);
-      verifiedOriginInput(env,input);
+      if(phase==='after') {
+        // Source age gates the switch. The independent remote readback
+        // must finish on the same live service with renewal margin.
+        assert.ok(origin.expires>Date.now()+10800000);
+      } else verifiedOriginInput(env,input);
     };
     phase='isolation';
     const sub=await api(script+'/subdomain');
@@ -95,7 +99,10 @@ try {
     verifyUploadedModules(version,candidate,origin,delivery);
     save('origin-candidate',{candidate,run:env.GITHUB_RUN_ID});
     phase='verification';
-    await qualifyOrigin({active,deploy,confirm,candidate,base,async readback(){
+    await qualifyOrigin({active,deploy(id){
+      if(id===candidate) verifiedOriginInput(env,input);
+      return deploy(id);
+    },confirm,candidate,base,async readback(){
       await wait(12000);
       execFileSync(process.execPath,['ops/catalogue/runner/remote-probe.mjs','retained-read'],{
         stdio:'pipe',timeout:100000,killSignal:'SIGKILL',env:{PATH:env.PATH,HOME:env.RUNNER_TEMP,CI:'true',SERVICE_RUN:'true',

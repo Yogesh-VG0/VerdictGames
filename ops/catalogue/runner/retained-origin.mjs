@@ -62,13 +62,14 @@ export async function qualifyOrigin({active,deploy,readback,confirm,base,candida
   assert.equal(await active(),base);
   let accepted=false;
   try {
-    await confirm();
+    await confirm('before');
     assert.equal(await active(),base);
     await deploy(candidate);
     assert.equal(await active(),candidate);
     await readback();
     assert.equal(await active(),candidate);
-    await confirm();
+    await confirm('after');
+    assert.equal(await active(),candidate);
     accepted=true;
   } finally {
     if(!accepted && await active()===candidate) {
@@ -101,9 +102,17 @@ export async function originBase(versions,version,lookup,proof,now=Date.now()) {
   assert.equal(run.path,'.github/workflows/catalogue-source.yml');
   assert.equal(run.workflow_id,472136651);
   assert.equal(run.status,'completed');
-  assert.equal(run.conclusion,'success');
   assert.equal(run.run_attempt,1);
   assert.equal(String(run.id),previous);
+  // A lost runner can leave a candidate without a durable receipt. Never
+  // credit or reuse that generation. Once even the latest possible lease
+  // has elapsed, allow the next independently verified version to replace
+  // this exact, still-owned isolated pointer. Do not deploy during preflight.
+  if (active.annotations['workers/message']==='Inactive origin verification' &&
+      ['success','failure','cancelled','timed_out'].includes(run.conclusion) &&
+      Date.parse(run.created_at)<=Date.parse(run.updated_at) &&
+      Date.parse(run.updated_at)+21600000<now) return id;
+  assert.equal(run.conclusion,'success');
   const page=await lookup(previous+'/artifacts?per_page=30');
   assert.equal(page.artifacts.length,page.total_count);
   const entries=page.artifacts.filter(x=>x.name.startsWith('origin-qualified-v1-'));

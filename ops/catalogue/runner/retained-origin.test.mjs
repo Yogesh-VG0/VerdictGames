@@ -70,4 +70,14 @@ test('only an acknowledged version with matching live graph can be the next roll
   await assert.rejects(read({},{},{...proof,current:'x'}));
   assert.equal(await read({},{},{...proof,current:'x',previous:proof.current}),id);
   assert.equal(await read({},{name:item.name.slice(0,-13)+(now-1)},{...proof,current:'x'}),id);
+  active.annotations['workers/message']='Inactive origin verification';
+  const lost={created_at:new Date(now-25000000).toISOString(),updated_at:new Date(now-21600001).toISOString()};
+  for(const conclusion of ['success','failure','cancelled','timed_out']){
+    assert.equal(await read({...lost,conclusion},{expired:true}),id);
+    await assert.rejects(read({...lost,conclusion,updated_at:new Date(now-21600000).toISOString()},{expired:true}));
+  }
+  await assert.rejects(read({...lost,status:'in_progress'},{expired:true}));
+  await assert.rejects(read({...lost,head_branch:'different'},{expired:true}));
+  active.annotations['workers/message']='different';
+  await assert.rejects(read(lost,{expired:true}));
 });
