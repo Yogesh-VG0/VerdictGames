@@ -21,7 +21,7 @@ export default function PrivacyPage() {
       <header className="space-y-2">
         <h1 className="text-3xl font-bold text-foreground">Privacy Policy</h1>
         <div className="w-24 h-px bg-gradient-to-r from-accent to-transparent" />
-        <p className="text-xs text-tertiary">Last updated December 7, 2026</p>
+        <p className="text-xs text-tertiary">Last updated December 29, 2026</p>
       </header>
 
       <div className="space-y-4 text-sm text-secondary leading-relaxed">
@@ -54,7 +54,7 @@ export default function PrivacyPage() {
             <span className="text-accent mt-0.5">▸</span>
             <span>
               <strong className="text-foreground">Browser storage.</strong> We use local storage
-              to remember your theme and heading animation preferences on your device.
+              to remember your theme. Session storage keeps your grid or list preference for Browse and Explore in this tab.
             </span>
           </li>
         </ul>

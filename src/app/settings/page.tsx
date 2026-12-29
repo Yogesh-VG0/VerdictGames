@@ -6,7 +6,8 @@ import { useRouter } from "next/navigation";
 import { useAuth } from "@/hooks/useAuth";
 import AuthModal from "@/components/AuthModal";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { getUserProfile } from "@/lib/api";
+import type { AuthUser } from "@/lib/types";
+import type { ProfileRow } from "@/lib/supabase/types";
 import GradientText from "@/components/ui/GradientText";
 import { Settings, AlertCircle } from "lucide-react";
 import { useToast } from "@/components/ui/Toast";
@@ -18,35 +19,86 @@ const GENRE_OPTIONS = [
   "Roguelike", "Sandbox", "Visual Novel", "Rhythm",
 ];
 
+type EditableProfile = Pick<ProfileRow, 'id' | 'username' | 'display_name' | 'bio' | 'avatar_url' | 'favorite_genres'>;
+
 export default function SettingsPage() {
-  const { user, hasSession, loading: authLoading, refreshUser } = useAuth();
+  const { user, hasSession, loading: authLoading } = useAuth();
   const [authOpen, setAuthOpen] = useState(false);
+  const { data: profile, isLoading, refetch } = useQuery<EditableProfile>({
+    queryKey: ['settings', user?.profileId],
+    enabled: !!user?.profileId,
+    gcTime: 0,
+    retry: false,
+    refetchOnWindowFocus: false,
+    queryFn: async ({ signal }) => {
+      const res = await fetch('/api/profile/settings', { cache:'no-store', signal });
+      const result = res.ok ? await res.json() : null;
+      if (!result?.data || result.data.id !== user?.profileId) throw new Error('Profile unavailable');
+      return result.data;
+    },
+  });
+
+  if (authLoading) return <p role="status" className="py-16 text-center text-secondary">Loading your settings…</p>;
+  if (!user && hasSession) return <div role="alert" className="px-4 py-16 text-center space-y-4">
+    <h1 className="text-2xl font-bold">Your settings are temporarily unavailable</h1>
+    <p className="text-sm text-secondary">Your session is active, but we couldn&apos;t load your profile. Please try again.</p>
+    <button type="button" onClick={() => window.location.reload()} className="rounded-xl bg-action text-action-foreground px-5 py-2.5">Try again</button>
+  </div>;
+
+  if (!user) {
+    return (
+      <div className="min-h-[60vh] flex flex-col items-center justify-center text-center space-y-4 px-4">
+        <Settings aria-hidden="true" className="w-12 h-12 text-accent mx-auto" />
+        <h1 className="text-2xl font-bold text-foreground">Your settings</h1>
+        <p className="text-sm text-secondary max-w-md">Sign in to change your profile, avatar and favorite genres.</p>
+        <button type="button" onClick={() => setAuthOpen(true)}
+          className="px-6 py-2.5 rounded-xl bg-action text-action-foreground text-sm font-semibold hover:bg-action-hover transition-colors">
+          Sign in
+        </button>
+        <AuthModal isOpen={authOpen} onClose={() => setAuthOpen(false)} message="Sign in to edit your profile" />
+      </div>
+    );
+  }
+
+  if (isLoading) return <p role="status" className="py-16 text-center text-secondary">Loading your profile...</p>;
+  if (!profile || profile.id !== user.profileId) return (
+    <div role="alert" className="space-y-4 px-4 py-16 text-center">
+      <h1 className="text-2xl font-bold">We couldn&apos;t load your settings</h1>
+      <button type="button" onClick={() => void refetch()} className="min-h-11 rounded-xl bg-action px-5 text-action-foreground">Try again</button>
+    </div>
+  );
+
+  // Unmount the entire draft, including the file input, when the account changes.
+  return <SettingsEditor key={user.profileId} user={user} profile={profile} />;
+}
+
+function SettingsEditor({ user, profile }: { user: AuthUser; profile: EditableProfile }) {
+  const { refreshUser } = useAuth();
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
   const router = useRouter();
   const queryClient = useQueryClient();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const { addToast } = useToast();
   const [avatarError, setAvatarError] = useState("");
 
-  const { data: profile, isLoading } = useQuery({
-    queryKey: ["user", user?.username],
-    queryFn: () => getUserProfile(user?.username ?? ""),
-    enabled: !!user?.username,
-  });
-
-  const [displayName, setDisplayName] = useState("");
-  const [bio, setBio] = useState("");
-  const [favoriteGenres, setFavoriteGenres] = useState<string[]>([]);
-  const [avatarPreview, setAvatarPreview] = useState("");
+  const [displayName, setDisplayName] = useState(profile.display_name ?? "");
+  const [bio, setBio] = useState(profile.bio ?? "");
+  const [favoriteGenres, setFavoriteGenres] = useState<string[]>(profile.favorite_genres ?? []);
+  const [avatarPreview, setAvatarPreview] = useState(profile.avatar_url ?? "");
   const [avatarFile, setAvatarFile] = useState<{ base64: string; contentType: string } | null>(null);
   const [saved, setSaved] = useState(false);
 
   // Track dirty state for unsaved changes warning
-  const isDirty = profile ? (
-    displayName !== (profile.displayName ?? "") ||
+  const isDirty = (
+    displayName !== (profile.display_name ?? "") ||
     bio !== (profile.bio ?? "") ||
-    JSON.stringify(favoriteGenres) !== JSON.stringify(profile.favoriteGenres ?? []) ||
+    JSON.stringify(favoriteGenres) !== JSON.stringify(profile.favorite_genres ?? []) ||
     avatarFile !== null
-  ) : false;
+  );
 
   useEffect(() => {
     if (!isDirty) return;
@@ -57,59 +109,31 @@ export default function SettingsPage() {
     return () => window.removeEventListener("beforeunload", handler);
   }, [isDirty]);
 
-  // Initialize form from profile data — moved to useEffect
-  useEffect(() => {
-    if (profile) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect
-      setDisplayName(profile.displayName ?? "");
-      setBio(profile.bio ?? "");
-      setFavoriteGenres(profile.favoriteGenres ?? []);
-      setAvatarPreview(profile.avatar ?? "");
-    }
-  }, [profile]);
-
   const saveMutation = useMutation({
-    mutationFn: async () => {
-      // Upload avatar if changed
-      if (avatarFile) {
-        const uploadRes = await fetch("/api/profile/settings", {
-          method: "POST",
-          credentials: "include",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ avatar: avatarFile.base64, contentType: avatarFile.contentType }),
-        });
-
-        if (!uploadRes.ok) {
-          const errJson = await uploadRes.json().catch(() => ({}));
-          throw new Error(errJson.error ?? "Avatar upload failed");
-        }
-
-        // Use the returned avatar URL
-        const uploadData = await uploadRes.json();
-        if (uploadData.data?.avatarUrl) {
-          setAvatarPreview(uploadData.data.avatarUrl);
-        }
-      }
-
-      // Update profile fields
-      const res = await fetch("/api/profile/settings", {
-        method: "PATCH",
-        credentials: "include",
-        headers: { "Content-Type": "application/json" },
+    gcTime: 0,
+    mutationFn: async (): Promise<EditableProfile> => {
+      const res = await fetch('/api/profile/settings', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          expectedProfileId: user.profileId,
           display_name: displayName,
           bio,
           favorite_genres: favoriteGenres,
+          ...(avatarFile && { avatar: avatarFile.base64, contentType: avatarFile.contentType }),
         }),
       });
-
-      if (!res.ok) {
-        const json = await res.json();
-        throw new Error(json.error ?? "Failed to save");
+      const result = await res.json().catch(() => null);
+      if (!res.ok || result?.data?.profile?.id !== user.profileId) {
+        throw new Error(result?.error ?? 'Could not save your settings. Try again.');
       }
+      return result.data.profile;
     },
-    onSuccess: async () => {
-      queryClient.invalidateQueries({ queryKey: ["user", user?.username] });
+    onSuccess: async updated => {
+      if (!mounted.current) return;
+      queryClient.setQueryData(['settings', user.profileId], updated);
+      void queryClient.invalidateQueries({ queryKey: ["user", user.username] });
+      setAvatarPreview(updated.avatar_url ?? '');
       setAvatarFile(null); // Clear pending upload
       setSaved(true);
       addToast("Settings saved successfully!", "success");
@@ -122,6 +146,10 @@ export default function SettingsPage() {
   const handleAvatarChange = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+      setAvatarError('Choose a JPEG, PNG or WebP image.');
+      return;
+    }
     if (file.size > 2 * 1024 * 1024) {
       setAvatarError("Image must be under 2MB. Please choose a smaller file.");
       return;
@@ -129,7 +157,9 @@ export default function SettingsPage() {
     setAvatarError("");
 
     const reader = new FileReader();
+    reader.onerror = () => setAvatarError('Could not read this photo. Try again.');
     reader.onload = () => {
+      if (!mounted.current || fileInputRef.current?.files?.[0] !== file) return;
       const result = reader.result as string;
       setAvatarPreview(result);
       // Extract base64 data
@@ -154,38 +184,6 @@ export default function SettingsPage() {
     }
   };
 
-  if (authLoading) return <p role="status" className="py-16 text-center text-secondary">Loading your settings…</p>;
-  if (!user && hasSession) return <div role="alert" className="px-4 py-16 text-center space-y-4">
-    <h1 className="text-2xl font-bold">Your settings are temporarily unavailable</h1>
-    <p className="text-sm text-secondary">Your session is active, but we couldn&apos;t load your profile. Please try again.</p>
-    <button type="button" onClick={() => window.location.reload()} className="rounded-xl bg-action text-action-foreground px-5 py-2.5">Try again</button>
-  </div>;
-
-  if (!user) {
-    return (
-      <div className="min-h-[60vh] flex flex-col items-center justify-center text-center space-y-4 px-4">
-        <Settings aria-hidden="true" className="w-12 h-12 text-accent mx-auto" />
-        <h1 className="text-2xl font-bold text-foreground">Your settings</h1>
-        <p className="text-sm text-secondary max-w-md">Sign in to change your profile, avatar and favorite genres.</p>
-        <button type="button" onClick={() => setAuthOpen(true)}
-          className="px-6 py-2.5 rounded-xl bg-action text-action-foreground text-sm font-semibold hover:bg-action-hover transition-colors">
-          Sign in
-        </button>
-        <AuthModal isOpen={authOpen} onClose={() => setAuthOpen(false)} message="Sign in to edit your profile" />
-      </div>
-    );
-  }
-
-  if (isLoading) {
-    return (
-      <div className="max-w-2xl mx-auto px-4 py-8 space-y-6">
-        {Array.from({ length: 5 }).map((_, i) => (
-          <div key={i} className="h-16 rounded-xl bg-surface animate-pulse" />
-        ))}
-      </div>
-    );
-  }
-
   return (
     <div className="max-w-2xl mx-auto px-4 py-6 sm:py-8 space-y-8">
       {/* Back button + header */}
@@ -206,6 +204,7 @@ export default function SettingsPage() {
         <p className="text-sm text-secondary mt-1">Customize how others see you on Verdict</p>
       </div>
 
+      <fieldset disabled={saveMutation.isPending} className="min-w-0 space-y-6">
       {/* Avatar */}
       <div className="rounded-2xl border border-border bg-surface p-5 sm:p-6 space-y-4">
         <h2 className="text-sm font-bold text-foreground uppercase tracking-wider">Avatar</h2>
@@ -225,7 +224,7 @@ export default function SettingsPage() {
             </div>
             <button
               onClick={() => fileInputRef.current?.click()}
-              className="absolute inset-0 rounded-full bg-black/50 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity"
+              className="absolute inset-0 rounded-full bg-black/50 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 flex items-center justify-center transition-opacity"
             >
               <span className="text-white text-xs font-medium">Change</span>
             </button>
@@ -237,7 +236,7 @@ export default function SettingsPage() {
             >
               Upload new photo
             </button>
-            <p className="text-[10px] text-tertiary">JPG, PNG or WebP. Max 2MB.</p>
+            <p className="text-[10px] text-tertiary">Still JPG, PNG or WebP. Up to 2 MB and 16 megapixels.</p>
           </div>
           <input
             id="settings-avatar"
@@ -302,6 +301,7 @@ export default function SettingsPage() {
             <button
               key={g}
               type="button"
+              aria-pressed={favoriteGenres.includes(g)}
               onClick={() => toggleGenre(g)}
               className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition-all ${
                 favoriteGenres.includes(g)
@@ -315,11 +315,13 @@ export default function SettingsPage() {
         </div>
       </div>
 
+      </fieldset>
+
       {/* Save */}
-      <div className="flex items-center gap-4">
+      <div className="flex flex-wrap items-center gap-3">
         <button
           onClick={() => saveMutation.mutate()}
-          disabled={saveMutation.isPending}
+          disabled={saveMutation.isPending || !isDirty}
           className="px-6 py-2.5 rounded-xl bg-action text-action-foreground font-medium text-sm hover:bg-action-hover transition-colors disabled:opacity-50"
         >
           {saveMutation.isPending ? "Saving..." : "Save Changes"}
@@ -330,11 +332,11 @@ export default function SettingsPage() {
         >
           View Profile
         </button>
-        {saved && (
-          <span className="text-sm text-success font-medium animate-fade-in">✓ Saved!</span>
+        {saved && !isDirty && (
+          <span role="status" className="text-sm text-success font-medium animate-fade-in">✓ Saved!</span>
         )}
         {saveMutation.isError && (
-          <span className="text-sm text-danger">{(saveMutation.error as Error).message}</span>
+          <span role="alert" className="text-sm text-danger">{saveMutation.error.message}</span>
         )}
       </div>
 
