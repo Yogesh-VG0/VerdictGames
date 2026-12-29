@@ -1,4 +1,5 @@
 import { watchCatalogue } from './catalogue-watchdog.mjs';
+import { watchPublicHealth } from './public-health-watchdog.mjs';
 import { slots, externalOwns, matchesSlot, parsePlan, workflowCron } from "./slots.mjs";
 import { dispatchCredential } from "./dispatch-credential.mjs";
 
@@ -20,6 +21,12 @@ export async function dispatchScheduled(controller, env, {
   // Use an existing idle trigger for a second observation, never for
   // replay. Reserved maintenance slots keep priority even if disabled.
   const minute = new Date(time).getUTCMinutes();
+  // The 03:37 discovery slot owns its entire tick. Observe at 03:29 instead.
+  if (minute === (new Date(time).getUTCHours() === 3 ? 29 : 37) &&
+      ['observe', 'enabled'].includes(env.PUBLIC_HEALTH_WATCHDOG) &&
+      !Object.keys(slots).some(cron => matchesSlot(cron, time))) {
+    return watchPublicHealth(env, { send, now, deadline: time + maxDispatchAgeMs });
+  }
   if ((minute === 9 || minute === 51) && ['observe', 'enabled'].includes(env.CATALOGUE_WATCHDOG) &&
       !Object.keys(slots).some(cron => matchesSlot(cron, time))) {
     return watchCatalogue(env, { send, now });
