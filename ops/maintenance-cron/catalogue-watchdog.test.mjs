@@ -114,3 +114,29 @@ test('an early source-only receipt cannot postpone the independent service deadl
   assert.equal(recoveryDecision([run(5)],{...checkpoint,serviceStarted:0},now),'cooldown');
   assert.equal(recoveryDecision([run(240)],{...checkpoint,serviceStarted:now},now),'recover');
 });
+
+test('compact history cannot authorize a repair across omitted failures or a concurrent start', async () => {
+  for (const mode of ['current','limited','busy','recover','changed']) {
+    const recent = [run(mode === 'current' ? 10 : 200), run(210,'failure',2), run(220,'cancelled',3)];
+    const full = [...recent,run(240,mode === 'limited' ? 'failure' : 'success',4)];
+    if (mode === 'busy') full.unshift({...run(1,null,5),status:'queued'});
+    if (mode === 'changed') full.unshift(run(1,'success',5));
+    const pages = [];
+    let posts = 0;
+    const send = async (url, options) => {
+      if (options.method === 'POST') { posts++; return new Response(null,{status:204}); }
+      if (url.includes('/artifacts')) {
+        const id = url.includes('/runs/5/') ? 5 : 1;
+        return Response.json({artifacts:[{...checkpoint,workflow_run:{id}}]});
+      }
+      const size = Number(new URL(url).searchParams.get('per_page'));
+      pages.push(size);
+      return Response.json({workflow_runs:size === 3 ? recent : full});
+    };
+    const task = watchCatalogue({CATALOGUE_WATCHDOG:'enabled'},{send,now:()=>now,credential:async ()=>'test'});
+    if (mode === 'limited') await assert.rejects(task,/requires recovery/);
+    else assert.equal(await task,mode === 'changed' ? 'current' : mode);
+    assert.deepEqual(pages, mode === 'current' ? [3] : [3,10]);
+    assert.equal(posts,mode === 'recover' ? 1 : 0);
+  }
+});
