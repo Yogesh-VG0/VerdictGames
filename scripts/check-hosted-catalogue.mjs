@@ -75,6 +75,9 @@ try {
     if (env.SERVICE_RUN === 'true') {
       const { catalogueTrialRoutes } = await import('./lib/catalogue-trial-routes.mjs');
       const rules = catalogueTrialRoutes(paths, deployment);
+      // Only the current graph may hydrate a new document. Keep this manifest
+      // local to the runner, outside both the upload and checkpoint artifacts.
+      writeFileSync('service-client.json', graphs[0].manifest, {flag:'wx', mode:0o600});
       console.log(JSON.stringify({ privateRouteCount: rules.length, cataloguePaths: paths.length }));
     }
     single = singleSlotDelivery('delivery', catalogueDeliveryDigest('delivery'), graphs, buildSync, env.REHEARSE === 'true', env.SERVICE_RUN === 'true');
