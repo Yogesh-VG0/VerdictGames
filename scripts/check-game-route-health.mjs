@@ -1,3 +1,4 @@
+import { steamReviewSummaryForApp } from '../src/lib/external/steam-review-summary.mjs';
 import { healthFetch, healthRoute } from './health-fetch.mjs';
 import { observeVercel } from './observe-vercel.mjs';
 import { pathToFileURL } from 'node:url';
@@ -45,18 +46,23 @@ export async function checkGameRouteHealth({ now = Date.now(), fetcher = healthF
   return results;
 }
 
-function activityState(observed, detail, now) {
+function activityState(observed, detail, now, ranked = true) {
   if (detail?.id !== observed.id || detail?.slug !== observed.slug || detail?.steamAppId !== observed.steamAppId) {
     return 'identity-mismatch';
   }
   const rankedAt = Date.parse(observed.playersUpdatedAt);
   const detailAt = Date.parse(detail.playersUpdatedAt);
   if (!(rankedAt <= now && rankedAt >= now - popularWindow && detailAt <= now) ||
-      !Number.isSafeInteger(observed.currentPlayers) || observed.currentPlayers <= 0 ||
+      !Number.isSafeInteger(observed.currentPlayers) || observed.currentPlayers < (ranked ? 1 : 0) ||
       !Number.isSafeInteger(detail.currentPlayers) || detail.currentPlayers < 0) return 'invalid-observation';
   if (detailAt < rankedAt) return now - rankedAt > propagationWindow ? 'overdue' : 'propagating';
   if (detailAt === rankedAt && observed.currentPlayers !== detail.currentPlayers) return 'count-mismatch';
   return 'current';
+}
+
+// Next also serializes data into script blocks. Only inspect rendered markup.
+function renderedMarkup(html) {
+  return html.replace(/<script\b[^>]*>[\s\S]*?<\/script\s*>/gi, '').replaceAll('<!-- -->', '');
 }
 
 function signedObservation(html) {
@@ -64,19 +70,15 @@ function signedObservation(html) {
   return part && { currentPlayers: Number(part[1].replaceAll(',', '')), playersUpdatedAt: part[2] };
 }
 
-function signedReviewState(html, detail) {
-  const summary = detail?.steamReviewSummary;
-  if (detail?.steamAppId !== 933110 || detail.slug !== reviewCanary ||
-      !Number.isSafeInteger(summary?.total) || !Number.isSafeInteger(summary?.positive) ||
-      !Number.isSafeInteger(summary?.negative) || summary.negative < 0 || summary.positive < 0 ||
-      summary.negative + summary.positive !== summary.total ||
-      summary.appId !== detail.steamAppId || summary.scope !== 'all-languages' || summary.purchase !== 'steam') {
-    return 'invalid-reference';
-  }
-  const scoped = html.replaceAll('<!-- -->', '').match(/([\d,]+) positive out of ([\d,]+) reviews from Steam purchasers across all languages/);
+function signedReviewState(html, detail, now) {
+  const summary = steamReviewSummaryForApp(detail?.steamReviewSummary, 933110, now);
+  if (detail?.id !== '7ccd3c11-2d98-482d-a313-09827119f2fc' ||
+      detail.steamAppId !== 933110 || detail.slug !== reviewCanary ||
+      !summary?.total || now - summary.observedAt > 86_400_000) return 'invalid-reference';
+  const scoped = html.match(/>([A-Za-z][A-Za-z -]{0,59}) on Steam\s+\S+\s+([\d,]+) positive out of ([\d,]+) reviews from Steam purchasers across all languages/);
   if (!scoped) return 'missing';
-  return Number(scoped[1].replaceAll(',', '')) === summary.positive &&
-    Number(scoped[2].replaceAll(',', '')) === summary.total ? 'current' : 'mismatch';
+  return scoped[1] === summary.label && Number(scoped[2].replaceAll(',', '')) === summary.positive &&
+    Number(scoped[3].replaceAll(',', '')) === summary.total ? 'current' : 'mismatch';
 }
 
 const publicPanel = slug => '/api/games/' + slug + '/reviews?sort=helpful&public=1';
@@ -248,7 +250,7 @@ export async function checkPublicCatalogueHealth({ now = Date.now(), fetcher = h
     });
     if (response.status === 200 && response.headers.get('x-verdict-generation') === generation &&
         response.headers.get('content-type')?.includes('text/html')) {
-      const html = await response.text();
+      const html = renderedMarkup(await response.text());
       if (html.includes(`rel="canonical" href="${origin}/game/${slug}"`)) return html;
       return '';
     }
@@ -281,7 +283,21 @@ export async function checkPublicCatalogueHealth({ now = Date.now(), fetcher = h
     const baseline = activationGames.includes(observed) ? { ...detail, ...observed } : observed;
     const dynamic = detail ? activityState(baseline, detail, checkedAt) : 'detail-unavailable';
     const reference = dynamic === 'current' ? detail : observed;
-    const rendered = ssrObservation && activityState(reference, { ...reference, ...ssrObservation }, checkedAt);
+    // Popular rankings require a positive count. A later observation for
+    // the same game may legitimately be zero. A newer timestamp on its own
+    // never proves a displayed count, whether rendered by the server or client.
+    const verifyDisplayed = async actual => {
+      if (!actual || actual.playersUpdatedAt == null || actual.currentPlayers == null) return 'missing';
+      const at = Date.parse(actual.playersUpdatedAt);
+      const state = activityState(reference, { ...reference, ...actual },
+        now + performance.now() - startedAt, false);
+      if (state !== 'current' || at <= Date.parse(reference.playersUpdatedAt)) return state;
+      const latest = await read('/api/games/' + observed.slug).catch(() => null);
+      return latest && activityState(reference, latest, now + performance.now() - startedAt, false) === 'current' &&
+        Date.parse(latest.playersUpdatedAt) === at && latest.currentPlayers === actual.currentPlayers
+        ? 'current' : 'unconfirmed-observation';
+    };
+    const rendered = ssrObservation && await verifyDisplayed(ssrObservation);
     let hydrated = 'not-run';
     let browserDiagnostic;
     // Signed pages are published with their observation, so overdue HTML stays
@@ -291,16 +307,7 @@ export async function checkPublicCatalogueHealth({ now = Date.now(), fetcher = h
         (dynamic === 'current' || dynamic === 'propagating')) {
       try {
         const actual = await browserObservation(observed.slug, generation, reference.playersUpdatedAt);
-        hydrated = actual ? activityState(reference, { ...reference, ...actual },
-          now + performance.now() - startedAt) : 'missing';
-        // A sample can advance during navigation. A later time alone cannot
-        // establish that the displayed count came from this game's API.
-        if (hydrated === 'current' && Date.parse(actual.playersUpdatedAt) > Date.parse(reference.playersUpdatedAt)) {
-          const latest = await read(`/api/games/${observed.slug}`);
-          if (!latest || activityState(reference, latest, now + performance.now() - startedAt) !== 'current' ||
-              Date.parse(latest.playersUpdatedAt) !== Date.parse(actual.playersUpdatedAt) ||
-              latest.currentPlayers !== actual.currentPlayers) hydrated = 'unconfirmed-observation';
-        }
+        hydrated = await verifyDisplayed(actual);
       } catch (error) {
         if (error instanceof ObservationFailure) browserDiagnostic = error.diagnostic;
         hydrated = 'unavailable';
@@ -317,7 +324,7 @@ export async function checkPublicCatalogueHealth({ now = Date.now(), fetcher = h
   const verdict = reviewReference?.verdictScore ?? reviewReference?.score;
   return { pages, generation, signed: Boolean(signed), ...(vercel && { vercel }),
     activity: sample[0] ?? { state: 'no-eligible-observation' }, activitySamples: sample,
-    review: { slug: reviewCanary, state: signedReviewState(reviewPage, reviewReference),
+    review: { slug: reviewCanary, state: signedReviewState(reviewPage, reviewReference, now + performance.now() - startedAt),
       verdict: !signedScore || !Number.isInteger(verdict) ? 'missing' :
         Number(signedScore[1]) === verdict ? 'current' : 'mismatch' } };
 }
