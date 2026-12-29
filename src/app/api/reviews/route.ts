@@ -1,3 +1,4 @@
+import { visibleCatalogueGame } from "@/lib/catalogue-withdrawal-fallback";
 /**
  * GET /api/reviews — Global reviews feed
  * POST /api/reviews — Submit a new review (authenticated)
@@ -65,11 +66,12 @@ export async function GET(request: NextRequest) {
 
     if (error) throw error;
 
-    const reviewIds = (data ?? []).map((r: Record<string, unknown>) => r.id as string);
+    const visible = (data ?? []).filter(row => visibleCatalogueGame(row.game));
+    const reviewIds = visible.map((r: Record<string, unknown>) => r.id as string);
     const voteCounts = await getReviewVoteAggregates(supabase, reviewIds);
     const userVotes = await getUserReviewVotes(supabase, reviewIds, currentProfileId);
 
-    const reviews = (data ?? []).map((row: Record<string, unknown>) => {
+    const reviews = visible.map((row: Record<string, unknown>) => {
       const enriched = attachReviewVoteFields(
         row as unknown as Parameters<typeof attachReviewVoteFields>[0],
         userVotes,
@@ -81,7 +83,8 @@ export async function GET(request: NextRequest) {
 
     const result: PaginatedResponse<Review> = {
       items: reviews,
-      total: count ?? 0,
+      // Keep later database pages reachable when a stale join is hidden.
+      total: count && count > start + PAGE_SIZE ? count : Math.max(0, (count ?? 0) - ((data?.length ?? 0) - visible.length)),
       page,
       pageSize: PAGE_SIZE,
       hasMore: start + PAGE_SIZE < (count ?? 0),

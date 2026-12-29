@@ -1,3 +1,4 @@
+import { visibleCatalogueGame } from "@/lib/catalogue-withdrawal-fallback";
 import { NextRequest } from "next/server";
 import { unstable_rethrow } from "next/navigation";
 import { jsonPrivateOk as jsonOk, jsonUnavailable } from "@/lib/api/response";
@@ -46,13 +47,14 @@ export async function GET(
       throw error;
     }
 
-    const reviewIds = (data ?? []).map((row: Record<string, unknown>) => row.id as string);
+    const visible = (data ?? []).filter(row => visibleCatalogueGame(row.game));
+    const reviewIds = visible.map((row: Record<string, unknown>) => row.id as string);
     const currentUser = await getCurrentUser();
     const authSupabase = await getAuthSupabase();
     const voteCounts = await getReviewVoteAggregates(authSupabase, reviewIds);
     const userVotes = await getUserReviewVotes(authSupabase, reviewIds, currentUser?.profileId ?? null);
 
-    const reviews = (data ?? []).map((row: Record<string, unknown>) => {
+    const reviews = visible.map((row: Record<string, unknown>) => {
       const enrichedRow = attachReviewVoteFields(
         row as unknown as Parameters<typeof attachReviewVoteFields>[0],
         userVotes,

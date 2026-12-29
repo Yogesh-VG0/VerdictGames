@@ -1,3 +1,4 @@
+import { visibleCatalogueGame } from "@/lib/catalogue-withdrawal-fallback";
 /**
  * GET /api/profile/[username]
  *
@@ -66,6 +67,7 @@ export async function GET(
       for (const r of recentReviewsRes.data) {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const game = r.game as any;
+        if (!visibleCatalogueGame(game)) continue;
         recentActivity.push({
           id: `review-${r.id}`,
           type: "review",
@@ -81,6 +83,7 @@ export async function GET(
       for (const ug of recentLibraryRes.data) {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const game = ug.game as any;
+        if (!visibleCatalogueGame(game)) continue;
         recentActivity.push({
           id: `library-${ug.id}`,
           type: ug.personal_rating ? "rating" : "library",
