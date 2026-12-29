@@ -21,7 +21,7 @@ test('reject invalid inventories and expression metacharacters', () => {
     assert.throws(() => cataloguePathPatterns(invalid));
   }
 });
-import { catalogueTrialRoutes } from './catalogue-trial-routes.mjs';
+import { catalogueTrialRoutes, retainedTrialRoutes } from './catalogue-trial-routes.mjs';
 import { catalogueOrigin, catalogueIngress, privateFields, trialIngress } from './catalogue-ingress.mjs';
 
 const key = 'c'.repeat(64);
@@ -170,4 +170,24 @@ test('same-slot HTTP trial needs a generation-specific grant and exact canary pa
   for (const url of [path,'/developers/wooden-crow']) assert.equal((await run(request(url))).status,200);
   assert.deepEqual(calls,[['https://www.verdict.games'+path,false,false],
     ['https://www.verdict.games/developers/wooden-crow',false,false]]);
+});
+
+test('retained trial selects only the two approved documents and their matching Flight paths', () => {
+  const rules = retainedTrialRoutes(release.deployment);
+  assert.equal(rules.length, 4);
+  assert.throws(() => retainedTrialRoutes(release.deployment, 3));
+  const matches = path => rules.filter(rule => new RegExp(rule.src).test(path));
+  for (const path of ['/game/portal-2', '/developers/wooden-crow']) {
+    const selected = matches(path);
+    assert.equal(selected.length, 2);
+    assert.equal(selected.filter(rule => rule.has.some(h => h.key === 'rsc')).length, 1);
+    for (const rule of selected) {
+      assert.deepEqual(rule.methods, ['GET']);
+      assert.equal(new RegExp(rule.src).exec(path)[1], path.slice(1));
+      assert.ok(rule.missing.some(h => h.key === 'cookie'));
+      assert.ok(rule.has.some(h => h.key === 'x-vg-catalogue-trial' && h.value === '^'+release.deployment+'$'));
+    }
+  }
+  for (const path of ['/game/portal', '/game/portal-20', '/developers/other', '/game/wooden-crow', '/api/auth/me'])
+    assert.deepEqual(matches(path), []);
 });
