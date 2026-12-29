@@ -350,13 +350,16 @@ export async function loadExplore(type: RawgListType, page = 1, pageSize = 20, y
           : 'Genre rankings are temporarily unavailable. Showing catalogue matches in Browse order.' };
     }
     if (compact) {
-      const visible=compact.rows.map(row=>projectExploreRow(row,now));
+      // A cached SQL page can predate the edition correction. Leave an
+      // honest gap until its replacement arrives, without shifting page offsets.
+      const visible=compact.rows.filter(row=>!hasDisputedSteamEdition(row.slug,row.steam_app_id,row.id))
+        .map(row=>projectExploreRow(row,now));
       return {count:compact.count,page,pageSize,hasNext:page*pageSize<compact.count,items:visible,source:'catalogue',
         fetchedAt:compact.fetchedAt,degraded:false,definition:definitions[type]};
     }
     const pool = await measure('legacy_pool', () => readCataloguePool(type, type === 'popular-in-year' ? year : 0, type === 'genre' ? genre : '', today));
     fetchedAt = pool.fetchedAt;
-    items = pool.rows.map(row => ({
+    items = pool.rows.filter(row=>!hasDisputedSteamEdition(row.slug,row.steam_app_id,row.id)).map(row => ({
       catalogueId:row.id,rawgId: row.rawg_id || 0, slug: row.slug, name: row.title, ...selectCatalogueArtwork(row),tags:row.tags || [],
       released: row.release_date, tba: !row.release_date || type === 'best-of-year' && hasEarlyAccessSignal(row) && Boolean(row.release_date && row.release_date <= today), earlyAccess: hasEarlyAccessSignal(row),
       ...(type === 'best-of-year' ? { releaseTiming: resolveReleaseTiming(row.release_date, { upcoming: true,
