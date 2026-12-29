@@ -48,6 +48,7 @@ jobs:
       APP_ACTOR: ${{ vars.CATALOGUE_EXTERNAL_CRON_ACTOR_ID }}
       SOURCE_SCHEDULE: ${{ vars.CATALOGUE_SOURCE_SCHEDULE }}
       SERVICE_POLICY: ${{ vars.CATALOGUE_CONTINUOUS_DELIVERY }}
+      RETAINED_ORIGIN: ${{ vars.CATALOGUE_RETAINED_ORIGIN }}
       REHEARSAL_SERIES: ${{ vars.CATALOGUE_PRIVATE_TRIAL }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -189,6 +190,15 @@ jobs:
           if-no-files-found: error
           retention-days: ${{ steps.checkpoint.outputs.retention }}
           compression-level: 0
+      - name: Verify the separate two-page origin upload with zero traffic
+        if: env.SERVICE_RUN == 'true' && env.RETAINED_ORIGIN == 'stage-v1' && steps.service.outputs.captured != ''
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          RUN_PRIVATE: ${{ steps.trial.outputs.run }}
+          PROJECT_CONFIG: ${{ secrets.CATALOGUE_PUBLISHER_CONFIG }}
+          WORKER_TOKEN: ${{ secrets.CATALOGUE_PUBLISHER_WORKER_WRITE_TOKEN }}
+        run: node ops/catalogue/runner/private-version.mjs stage-retained
       - name: Check private rollback after cancellation or failed activation
         if: always() && (env.SERVICE_RUN != 'true' || failure() || cancelled()) && (inputs.rehearse || steps.trial.outputs.run == 'true') && hashFiles('private-upload.json') != ''
         timeout-minutes: 2

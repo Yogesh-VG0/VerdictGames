@@ -1,4 +1,5 @@
 import { authorizeSlot } from './trial-policy.mjs';
+import { stageRetainedAssets } from '../../../scripts/lib/catalogue-retained.mjs';
 ﻿import { verifyUploadedModules } from './verify-upload.mjs';
 import { writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
@@ -7,8 +8,9 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import assert from 'node:assert/strict';
 
-const slot = 'verdictgames-catalogue-browser-qa';
-const closedVersion = '683e0161-ae45-4c1c-a01d-d1a633ac833b';
+const origin = process.argv[2] === 'stage-retained';
+const slot = origin ? 'verdictgames-free-opennext-poc' : 'verdictgames-catalogue-browser-qa';
+const closedVersion = origin ? '61242eff-12a8-4e43-a25a-84615a9ee2c1' : '683e0161-ae45-4c1c-a01d-d1a633ac833b';
 const env = process.env;
 const hash = data => createHash('sha256').update(data).digest('hex');
 const read = path => JSON.parse(readFileSync(path));
@@ -32,7 +34,7 @@ try {
     assert.equal(data.success, true);
     return data.result;
   }
-  const baseVersion = env.SERVICE_RUN === 'true' ? read('service-base.json').id : closedVersion;
+  const baseVersion = !origin && env.SERVICE_RUN === 'true' ? read('service-base.json').id : closedVersion;
   assert.match(baseVersion, /^[a-f0-9-]{36}$/);
   async function verifyClosed() {
     phase = 'deployment';
@@ -47,7 +49,7 @@ try {
     assert.deepEqual((await get('/schedules')).schedules, []);
   }
   await verifyClosed();
-  if (process.argv[2] === 'upload') {
+  if (process.argv[2] === 'upload' || origin) {
     phase = 'validate';
     const proof = read(join(root, 'proof.json'));
     const cfg = read(join(dir, 'wrangler.json'));
@@ -69,12 +71,38 @@ try {
     assert.equal(cfg.assets.binding, 'ASSETS');
     assert.ok(Object.values(cfg.vars).every(x => x === 'off'));
     assert.deepEqual(cfg.services, [{ binding: 'LEDGER', service: 'verdictgames-withdrawal-ledger-rehearsal' }]);
-    const tag = 'catalogue-' + env.GITHUB_RUN_ID;
+    if (origin) {
+      phase = 'retained proof';
+      assert.equal(env.SERVICE_RUN,'true');
+      assert.equal(env.RETAINED_ORIGIN,'stage-v1');
+      const service=read('verified-service.json');
+      assert.equal(service.run,env.GITHUB_RUN_ID);
+      assert.equal(service.commit,env.GITHUB_SHA);
+      assert.equal(service.id,read('private-rehearsal.json').candidate);
+      const serving=(await get('/deployments',base.replace(slot,'verdictgames-catalogue-browser-qa'))).deployments[0].versions;
+      assert.deepEqual(serving.map(v=>[v.version_id,v.percentage]),[[service.id,100]]);
+      assert.equal(service.generation,proof.generation);
+      assert.equal(service.current,receipt.client.current);
+      assert.equal(service.expires,proof.expires);
+      const privateUpload=read('private-upload.json');
+      for (const field of ['generation','wrapper','catalogue','expires'])
+        assert.equal(privateUpload[field],proof[field]);
+      assert.equal(privateUpload.run,env.GITHUB_RUN_ID);
+      assert.equal(privateUpload.commit,env.GITHUB_SHA);
+      const {packs,graphs}=read('retained-input.json');
+      const retained=stageRetainedAssets(join(root,'assets'),resolve('retained-assets'),packs,
+        graphs.map(({sha256,manifest})=>({sha256,manifest:Buffer.from(manifest,'base64')})),receipt);
+      cfg.assets.directory='../../retained-assets';
+      writeFileSync(join(dir,'retained.json'),JSON.stringify(cfg),{flag:'wx'});
+      proof.files=retained.files;
+    }
+    const tag = (origin ? 'retained-' : 'catalogue-') + env.GITHUB_RUN_ID;
     phase = 'upload';
     // Upload only. Never call deploy or modify triggers from this job.
     const wrangler = resolve('ops/catalogue/staging/node_modules/wrangler/bin/wrangler.js');
-    execFileSync(process.execPath, [wrangler, 'versions', 'upload', '--name', slot, '--no-bundle', '--tag', tag], {
-      cwd: dir, stdio: 'ignore', timeout: 480000,
+    execFileSync(process.execPath, [wrangler, 'versions', 'upload', '--name', slot, '--no-bundle', '--tag', tag,
+      ...(origin ? ['--config','retained.json'] : [])], {
+      cwd: dir, stdio: 'ignore', timeout: origin ? 120000 : 480000,
       env: { PATH: env.PATH, HOME: env.RUNNER_TEMP, CI: 'true', WRANGLER_SEND_METRICS: 'false',
         CLOUDFLARE_ACCOUNT_ID: accountId, CLOUDFLARE_API_TOKEN: token },
     });
@@ -93,7 +121,7 @@ try {
     const verified = verifyUploadedModules(remote, id, proof, receipt);
     await verifyClosed();
     const record = { ...verified, run: env.GITHUB_RUN_ID, commit: env.GITHUB_SHA, closedVersion };
-    writeFileSync('private-upload.json', JSON.stringify(record), { flag: 'wx', mode: 0o600 });
+    writeFileSync(origin ? 'retained-upload.json' : 'private-upload.json', JSON.stringify(record), { flag: 'wx', mode: 0o600 });
     console.log(JSON.stringify(record));
   } else {
     console.log('Private slot confirmed closed');

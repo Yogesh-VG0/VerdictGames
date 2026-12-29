@@ -97,7 +97,8 @@ export async function stageCapturedRenewal(out, plan, { transaction, render, bun
     if (Date.now() >= receipt.expires || paths.some(path => withdrawn(path)) || existsSync(out))
       throw Error('Release changed before handoff');
     renameSync(dir, out);
-    return { receipt, current, baseline: plan.baseline, baselineDigest: plan.baselineDigest, reused: plan.reused };
+    const retainedPacks = [index['/game/portal-2']?.sha, index['/developers/wooden-crow']?.sha];
+    return { receipt, current, retainedPacks, baseline: plan.baseline, baselineDigest: plan.baselineDigest, reused: plan.reused };
   } finally {
     rmSync(temp, { recursive: true, force: true });
   }
