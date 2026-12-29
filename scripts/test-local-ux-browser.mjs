@@ -247,7 +247,14 @@ try {
           const second = page.getByRole('combobox', { name: 'Search second game...' });
           await second.fill('Baldur');
           await page.getByRole('option').first().waitFor();
-          await second.press('ArrowDown'); await second.press('Enter');
+          await second.press('Escape');
+          await page.getByRole('option').first().waitFor({ state: 'hidden' });
+          assert.equal(await second.getAttribute('aria-expanded'), 'false');
+          await second.press('ArrowDown');
+          await page.getByRole('option').first().waitFor();
+          assert.equal(await second.inputValue(), 'Baldur');
+          assert.equal(await second.getAttribute('aria-activedescendant'), await page.getByRole('option').first().getAttribute('id'));
+          await second.press('Enter');
           await page.getByRole('region', { name: 'Verdict for Hades', exact: true }).waitFor();
           const compared = games.find(game => game.slug === 'ux-fixture-baldurs-gate-iii');
           await page.getByRole('region', { name: `Verdict for ${compared.title}`, exact: true }).waitFor();
