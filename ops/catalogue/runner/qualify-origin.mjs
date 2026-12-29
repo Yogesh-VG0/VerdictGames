@@ -1,3 +1,4 @@
+import {readCandidate} from './probe-failure.mjs';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {readFileSync,writeFileSync,existsSync,appendFileSync} from 'node:fs';
@@ -104,9 +105,12 @@ try {
       return deploy(id);
     },confirm,candidate,base,async readback(){
       await wait(12000);
-      execFileSync(process.execPath,['ops/catalogue/runner/remote-probe.mjs','retained-read'],{
+      await readCandidate({wait,confirm:async()=>{
+        assert.equal(await active(),candidate);
+        await confirm();
+      },read:()=>execFileSync(process.execPath,['ops/catalogue/runner/remote-probe.mjs','retained-read'],{
         stdio:'pipe',timeout:100000,killSignal:'SIGKILL',env:{PATH:env.PATH,HOME:env.RUNNER_TEMP,CI:'true',SERVICE_RUN:'true',
-          WRANGLER_SEND_METRICS:'false',CLOUDFLARE_ACCOUNT_ID:accountId,CLOUDFLARE_API_TOKEN:token}});
+          WRANGLER_SEND_METRICS:'false',CLOUDFLARE_ACCOUNT_ID:accountId,CLOUDFLARE_API_TOKEN:token}})});
       compareOriginReadback(input,read('retained-rows'));
     }});
     phase='receipt';
