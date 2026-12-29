@@ -65,22 +65,25 @@ test('coverage treats missing and stale excerpts separately from successful runs
       assert.match(query,/g.slug=split_part\(legacy.key, ':', 1\)/);
       assert.match(query,/g.steam_app_id=split_part\(legacy.key, ':', 2\)::integer/);
       assert.match(query,/id NOT IN \(SELECT id FROM excluded\) AS eligible/);
-      assert.match(query,/count\(\*\) FILTER \(WHERE g.eligible\) OVER \(PARTITION BY g.steam_app_id\)/);
-      assert.match(query,/LEFT JOIN public.game_sources m\s+ON m.source_name='steam' AND m.source_game_id=g.steam_app_id::text/);
-      assert.match(query,/row_number\(\) OVER \(PARTITION BY g.steam_app_id,g.id\)/);
-      assert.match(query,/WHERE g.ordinal=1/);
-      assert.match(query,/NOT g.eligible OR g.n<>1 OR g.owner IS DISTINCT FROM g.id/);
-      assert.doesNotMatch(query,/min\(game_id::text\)|claims AS MATERIALIZED/);
+      assert.match(query,/count\(\*\) FILTER \(WHERE eligible\) OVER \(PARTITION BY steam_app_id\)/);
+      assert.match(query,/WHERE NOT eligible OR n<>1/);
+      assert.doesNotMatch(query,/game_sources/);
       assert.match(query,/attempted_at>now\(\)/);
       assert.doesNotMatch(query,/BETWEEN|steam_reviews/);
       return [{total:5314,failed:6,unattended:14,rejected}];
+    }
+    if (reads===2) {
+      assert.match(query,/m.source_name='steam' AND m.source_game_id COLLATE "C"=g.steam_app_id::text/);
+      assert.match(query,/HAVING count\(\*\)<>1 OR NOT bool_and\(m.game_id IS NOT DISTINCT FROM g.id\)/);
+      assert.doesNotMatch(query,/BETWEEN|steam_reviews/);
+      return [{mismatched:[rejected[0]]}];
     }
     seen.push([lower,upper]);
     assert.deepEqual([reviewLower,reviewUpper],[lower,upper]);
     assert.match(query,/inventory AS MATERIALIZED/);
     assert.match(query,/WHERE id BETWEEN \?::uuid AND \?::uuid AND steam_app_id>0/);
     assert.match(query,/JOIN inventory g ON g.id=c.game_id/);
-    assert.equal(excluded,rejected);
+    assert.deepEqual(excluded,rejected);
     assert.match(query,/game_id BETWEEN \?::uuid AND \?::uuid/);
     assert.match(query,/g.id NOT IN \(SELECT unnest\(\?::uuid\[\]\)\)/);
     assert.match(query,/c.complete AND c.lo=g.steam_app_id AND c.hi=g.steam_app_id AND c.newest<=now\(\)/);
@@ -91,7 +94,7 @@ test('coverage treats missing and stale excerpts separately from successful runs
       : {cached:1450,fresh45:14,week:6,oldest_hours:81};
     return [{...counts,fresh72:2}];
   });
-  assert.equal(reads,5);
+  assert.equal(reads,6);
   assert.equal(result.total,5314);
   assert.equal('rejected' in result,false);
   assert.deepEqual(seen,[
@@ -128,17 +131,19 @@ test('a cancelled second half invalidates the complete observation', async () =>
   const tx = {begin: (_,fn) => fn(async strings => {
     if (strings[0].includes("set_config")) return [];
     if (++calls === 1) return [{total:1,failed:0,unattended:1,rejected:[]}];
-    if (calls === 3) throw Object.assign(new Error('cancelled'), {code:'57014'});
+    if (calls === 2) return [{mismatched:[]}];
+    if (calls === 4) throw Object.assign(new Error('cancelled'), {code:'57014'});
     return [{total:1,cached:0,unverified:1,fresh72:0,fresh45:0,week:0,failed:0,unattended:1,oldest_hours:null}];
   })};
   assert.equal(await inspectReviewSnapshot(tx), null);
-  assert.equal(calls, 3);
+  assert.equal(calls, 4);
 });
 
 test('a cache count exceeding verified owners cannot be reported as coverage',async()=>{
   let calls=0;
   await assert.rejects(reviewCoverage(async()=>++calls===1
     ? [{total:2,failed:0,unattended:0,rejected:['one']}]
+    : calls===2 ? [{mismatched:[]}]
     : [{cached:1,fresh72:0,fresh45:0,week:0,oldest_hours:1200}]),/Inconsistent Steam/);
 });
 

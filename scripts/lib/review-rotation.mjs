@@ -34,7 +34,7 @@ export async function reviewCoverage(tx) {
   // Compute global ownership, attempts and the denominator just once in
   // the caller's repeatable-read transaction. Only rejected IDs travel
   // between statements. Never return them in a health receipt.
-  const [{total,rejected,failed,unattended}] = await tx`
+  const [{total,rejected:shared,failed,unattended}] = await tx`
     WITH excluded AS MATERIALIZED (
       SELECT g.id FROM unnest(${legacySharedSteamKeys}::text[]) AS legacy(key)
       JOIN public.games g ON g.slug=split_part(legacy.key, ':', 1)
@@ -45,22 +45,28 @@ export async function reviewCoverage(tx) {
       FROM public.games g LEFT JOIN public.steam_review_refresh_state s ON s.game_id=g.id
       WHERE g.steam_app_id>0
     ), owners AS (
-      -- Count eligible rows after joining claims. Multiple owners OR multiple
-      -- claims disqualify an app. Keep one row per game for the denominator,
-      -- even when a fixture or damaged source has duplicate claims.
-      SELECT g.id,g.eligible,g.failures,g.attempted_at,m.game_id AS owner,
-        count(*) FILTER (WHERE g.eligible) OVER (PARTITION BY g.steam_app_id) AS n,
-        row_number() OVER (PARTITION BY g.steam_app_id,g.id) AS ordinal
-      FROM inventory g LEFT JOIN public.game_sources m
-        ON m.source_name='steam' AND m.source_game_id=g.steam_app_id::text
+      SELECT *, count(*) FILTER (WHERE eligible) OVER (PARTITION BY steam_app_id) AS n
+      FROM inventory
     )
     SELECT count(*)::int AS total,
-      coalesce(array_agg(g.id) FILTER (WHERE NOT g.eligible OR g.n<>1 OR g.owner IS DISTINCT FROM g.id),'{}'::uuid[]) AS rejected,
+      coalesce(array_agg(id) FILTER (WHERE NOT eligible OR n<>1),'{}'::uuid[]) AS rejected,
       count(*) FILTER (WHERE failures>0)::int AS failed,
       count(*) FILTER (WHERE attempted_at IS NULL OR attempted_at>now() OR attempted_at<now()-interval '45 days')::int AS unattended
-      FROM owners g
-      WHERE g.ordinal=1`;
-  if (!Array.isArray(rejected) || rejected.length>total) throw Error('Invalid Steam ownership observation');
+      FROM owners`;
+  if (!Array.isArray(shared) || shared.length>total) throw Error('Invalid Steam owner count');
+  // Check exact source keys separately so the global owner window never
+  // sorts a claims join. Neither check may be restricted to cached games.
+  const [{mismatched}] = await tx`
+    SELECT coalesce(array_agg(id),'{}'::uuid[]) AS mismatched FROM (
+      SELECT g.id FROM public.games g LEFT JOIN public.game_sources m
+        ON m.source_name='steam' AND m.source_game_id COLLATE "C"=g.steam_app_id::text
+      WHERE g.steam_app_id>0
+      GROUP BY g.id
+      HAVING count(*)<>1 OR NOT bool_and(m.game_id IS NOT DISTINCT FROM g.id)
+    ) invalid`;
+  if (!Array.isArray(mismatched)) throw Error('Invalid Steam source observation');
+  const rejected = [...new Set([...shared, ...mismatched])];
+  if (rejected.length>total) throw Error('Invalid Steam ownership observation');
   const keys = ['cached','fresh72','fresh45','week'];
   const row = { total, unverified:rejected.length, failed, unattended,
     ...Object.fromEntries(keys.map(key => [key, 0])), oldest_hours: null };
