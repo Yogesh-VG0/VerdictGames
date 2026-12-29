@@ -46,10 +46,27 @@ test('hosted readback requires every current and rollback asset plus all transit
         status: mode === failure ? 200 : mode === 'current' ? 204 : mode === 'offline' ? 503 : 409 };
     },
   };
-  assert.equal((await qualifyBrowser(remote, receipt, root)).bytes, bytes);
+  const steps=[];
+  assert.equal((await qualifyBrowser(remote, receipt, root, step=>steps.push(step))).bytes, bytes);
+  assert.ok(steps.indexOf('history-result-offline') < steps.indexOf('assets-0'));
+  assert.equal(steps.at(-1),'asset-bytes');
+  failure='session';
+  const failed=[];
+  await assert.rejects(qualifyBrowser(remote,receipt,root,step=>failed.push(step)));
+  assert.equal(failed.at(-1),'history-result-session');
+  assert.ok(!failed.includes('assets-0'));
   for (failure of ['missing','corrupt','partial','swapped','type','session','offline','prior','current'])
     await assert.rejects(qualifyBrowser(remote, receipt, root), undefined, failure);
   for (const batch of [-1,1.5,2,'other']) await assert.rejects(remote.browser(batch));
   await assert.rejects(readHistoryCheck(worker, env, {}, expected, '/other', () => 1), /Unknown transition/);
   await assert.rejects(readBrowserBatch(worker, env, {}, expected, files, 0, () => 200), /Unavailable/);
+});
+
+import {probeFailure} from './probe-failure.mjs';
+test('a rollback cannot replace or expose the private readback failure',()=>{
+  const stdout='probe-step game\nprobe-step history-result-session\nprobe-step confidential\n';
+  assert.equal(probeFailure({stdout,stderr:'ERR_ASSERTION private value'}),'history-result-session mismatch');
+  assert.equal(probeFailure({stdout:'probe-step assets-30\n',code:'ETIMEDOUT'}),'assets-30 timeout');
+  assert.equal(probeFailure({stdout:'secret',stderr:'code: 12345'}),'startup failed');
+  assert.equal(probeFailure({stdout:'probe-step developers\n',stderr:'does not implement'}),'developers binding-unavailable');
 });

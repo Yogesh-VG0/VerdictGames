@@ -19,10 +19,15 @@ writeFileSync(configPath, JSON.stringify({ name: slot, compatibility_date: '2026
     ...(remote ? { entrypoint: 'CatalogueReceipt' } : {}) },
     ...(service && remote ? [{ binding: 'SERVICE', service: slot, remote: true, entrypoint: 'CatalogueService' }] : [])] }));
 const { getPlatformProxy } = createRequire(new URL('../staging/package.json', import.meta.url))('wrangler');
+// Only controlled labels leave the child. Raw Wrangler diagnostics, response
+// bodies and provider tokens must never appear in the public Actions log.
+const mark = step => process.stdout.write('probe-step '+step+'\n');
 let platform;
+mark('connect');
 try {
   platform = await getPlatformProxy({ configPath, remoteBindings: true, persist: false });
   if (!remote) {
+    mark('isolation');
     const res = await platform.env.RECEIPT.fetch('https://private.invalid/', { redirect: 'manual' });
     assert.equal(res.status, 404);
     assert.equal(res.headers.get('cache-control'), 'private, no-store');
@@ -30,15 +35,18 @@ try {
   } else {
     const rows = [];
     for (const family of ['game','developers']) {
+      mark(family);
       const { generation, path, length, expires } = await platform.env.RECEIPT.inspect(family);
       rows.push({ generation, path, length, expires });
     }
     const receipt = JSON.parse(readFileSync('delivery/receipt.json'));
-    const browser = await qualifyBrowser(platform.env.RECEIPT, receipt);
+    mark('inventory');
+    const browser = await qualifyBrowser(platform.env.RECEIPT, receipt, undefined, mark);
     let binding;
     if (service) {
       const pages = [];
       for (const current of [false, true]) {
+        mark(current ? 'binding-current' : 'binding-missing');
         const nonce = crypto.randomUUID();
         const r = await platform.env.SERVICE.fetch('https://www.verdict.games/game/portal-2', {
           method:'HEAD', redirect:'manual', headers: {
@@ -52,6 +60,7 @@ try {
         assert.equal(r.headers.get('x-verdict-pilot-generation'), current ? receipt.generation : null);
       }
       for (const row of rows) {
+        mark(row.path.startsWith('/game/') ? 'binding-game' : 'binding-developers');
         const url = 'https://www.verdict.games' + row.path;
         const response = await platform.env.SERVICE.fetch(url, {
           redirect:'manual', headers:{ 'x-verdict-service-generation':receipt.generation,
@@ -72,6 +81,7 @@ try {
           'x-nextjs-deployment-id':receipt.deployment,
         }});
       }
+      mark('hydration');
       const directory = 'delivery/client/public/vg-catalogue/_next/static';
       const bytes = execFileSync(process.execPath, ['ops/catalogue/runner/browser-runner.mjs'], {
         env:{PATH:process.env.PATH, HOME:process.env.HOME, CI:'true'},
@@ -82,6 +92,7 @@ try {
       verifyHydration(browser.hydration,receipt.generation);
       binding = receipt.generation;
     }
+    mark('receipt');
     writeFileSync('private-rows.json', JSON.stringify({ rows, browser, binding }), { flag: 'wx' });
   }
 } finally {
