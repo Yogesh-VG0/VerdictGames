@@ -143,17 +143,19 @@ export function trialIngress(req, worker, env, ctx, release) {
   const { CATALOGUE_TRIAL_ACCESS: grant, ...bindings } = env;
   // Existing grants can never admit an unmarked browser. A future
   // promotion must explicitly bind the verified retained generation.
-  const ordinary = typeof grant === 'string' && grant.startsWith('retained-v1:');
-  const access = ordinary ? grant.slice('retained-v1:'.length) : grant;
+  const prefix = typeof grant==='string' && /^(retained-v1:|catalogue-v1:)/.exec(grant)?.[1];
+  const ordinary = Boolean(prefix);
+  const access = ordinary ? grant.slice(prefix.length) : grant;
   if (typeof access !== 'string' || !/^[a-f0-9]{64}:[a-f0-9]{64}$/.test(access) ||
       access.slice(0,64) !== release.generation || env.ACTIVE_GENERATION !== release.generation ||
       env.FLIGHT_GENERATION !== release.generation || env.PUBLIC_GENERATION !== release.generation ||
       env.CLIENT_SHA256 !== release.client || !env.LEDGER || !env.VERDICT_VISIBILITY_ACCESS)
     return closed(404);
   const path = new URL(req.url).pathname;
-  if (path !== '/game/portal-2' && path !== '/developers/wooden-crow' &&
+  const inventory = prefix==='catalogue-v1:';
+  if (!inventory && path !== '/game/portal-2' && path !== '/developers/wooden-crow' &&
       !path.startsWith('/vg-catalogue/_next/static/')) return closed(404);
-  return catalogueHandler(worker, bindings, ctx, access.slice(65), release, ordinary)(req);
+  return catalogueHandler(worker, {...bindings,allowInventoryGap:inventory}, ctx, access.slice(65), release, ordinary)(req);
 }
 
 // Exercise the full origin adapter inside the existing private receipt RPC.
