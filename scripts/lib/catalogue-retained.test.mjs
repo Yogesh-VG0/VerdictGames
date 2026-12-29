@@ -31,6 +31,15 @@ test('retain only two verified packs and their current and previous browser grap
   assert.throws(()=>stage());
   assert.equal(existsSync(out),false);
   writeFileSync(join(root,prefix,'a.js'),'a');
+  const all=(inventory,files=3)=>stageRetainedAssets(root,join(dir,'full'),packs.slice(0,2),
+    graphs,{...receipt,worker:{files}},inventory);
+  assert.throws(()=>all(packs.slice(0,2)));
+  assert.throws(()=>all([packs[0],packs[1],packs[1]]));
+  assert.throws(()=>all([packs[0],packs[2]],2));
+  writeFileSync(join(root,packs[2]+'.bin'),'tampered');
+  assert.throws(()=>all(packs));
+  writeFileSync(join(root,packs[2]+'.bin'),'unrelated');
+  assert.deepEqual(all(packs),{files:5,clientBytes:2});
   assert.deepEqual(stage(),{files:4,clientBytes:2});
   assert.equal(existsSync(join(out,packs[2]+'.bin')),false);
   assert.deepEqual(readdirSync(join(out,prefix)).sort(),['a.js','b.js']);

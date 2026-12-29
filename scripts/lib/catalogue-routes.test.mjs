@@ -77,13 +77,25 @@ test('packed Worker checks the live revision after asset I/O and never falls bac
   const { createCatalogueWorker } = await import('./catalogue-worker.mjs');
   const { catalogueRevision, epoch, visibilityExclusions } = await import('../../src/lib/catalogue-revision.mjs');
   const source = release(catalogueRevision, Date.now() - 1000);
+  const deployment = 'vgcat-' + 'a'.repeat(32);
+  const html = Buffer.from(String.raw`<html data-dpl-id="${deployment}">
+    <link rel="canonical" href="https://www.verdict.games/compare"/>
+    <a href="/game/example"></a><button aria-label="Remove first game"></button>
+    <script>{\"g1\":\"example\",\"g2\":\"\",</script></html>`);
+  const original=source.index['/game/example'];
+  const key='/'+original.sha+'.bin';
+  const {pack,entry}=appendCataloguePicker('/game/example',original,source.assets.get(key),html,deployment);
+  source.assets.delete(key);
+  source.assets.set('/'+entry.sha+'.bin',pack);
+  source.index['/game/example']=entry;
+  source.deployment=deployment;
+  source.generation=hash(JSON.stringify([source.revision,source.capturedAt,source.index]));
   const { generation } = source;
   const security = {
     'Content-Security-Policy': "default-src 'self'", 'X-Frame-Options': 'DENY',
     'X-Content-Type-Options': 'nosniff', 'Strict-Transport-Security': 'max-age=300',
     'Referrer-Policy': 'no-referrer', 'Permissions-Policy': 'camera=()',
   };
-  const deployment = 'vgcat-' + 'a'.repeat(32);
   const config = { ...source, ...compileCatalogueRoutes(source), security, deployment };
   const events = [];
   const worker = createCatalogueWorker(config, () => {
@@ -160,6 +172,27 @@ test('packed Worker checks the live revision after asset I/O and never falls bac
       {headers:{'x-vg-origin':access,...headers}}),{cf:{clientAcceptEncoding:'gzip'}}),
       adapter,{...env,CLIENT_SHA256:client,CATALOGUE_TRIAL_ACCESS:scope+':'+generation+':'+access},{},{...probe,client});
     const removed=prefix+'/previously-listed';
+    if (prefix==='/game') {
+      const url='/compare?g1=example';
+      assert.equal((await ordinary('retained-v1',url)).status,404);
+      assert.equal((await ordinary('catalogue-v1',url,{cookie:'session'})).status,404);
+      for(const extra of ['&g2=another','&g1=example','&sort=new']){
+        const dynamic=await ordinary('catalogue-v1',url+extra);
+        assert.equal(dynamic.status,307);
+        assert.equal(dynamic.headers.get('location'),'https://www.verdict.games'+url+extra+'&__vg_dynamic=1');
+      }
+      assert.deepEqual(events.splice(0),[]);
+      const picker=await ordinary('catalogue-v1',url);
+      assert.equal(picker.status,200);
+      assert.deepEqual(gunzipSync(await picker.arrayBuffer()),html);
+      assert.deepEqual(events.splice(0),['asset','ledger']);
+      deny=true;
+      const refused=await ordinary('catalogue-v1',url);
+      assert.equal(refused.status,503);
+      assert.ok(!refused.headers.has('location'));
+      assert.deepEqual(events.splice(0),['asset','ledger']);
+      deny=false;
+    }
     assert.equal((await ordinary('retained-v1',removed)).status,404);
     assert.equal((await ordinary('catalogue-v1',removed,{cookie:'session'})).status,404);
     assert.deepEqual(events.splice(0),[]);

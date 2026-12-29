@@ -33,7 +33,11 @@ export function verifiedOriginInput(env,input,now=Date.now()) {
   assert.equal(delivery.active,false);
   assert.equal(delivery.client.current,origin.current);
   assert.equal(delivery.client.previous,origin.previous);
-  assert.equal(delivery.client.files+2,origin.files);
+  assert.ok(!env.RETAINED_PACKS || env.RETAINED_PACKS==='inventory-v1');
+  if(env.RETAINED_PACKS==='inventory-v1'){
+    assert.equal(delivery.client.files+delivery.worker.files,origin.files);
+    assert.equal(origin.files,primary.files);
+  } else assert.equal(delivery.client.files+2,origin.files);
   assert.equal(delivery.generation,origin.generation);
   assert.equal(delivery.expires,origin.expires);
   assert.equal(delivery.capturedAt,origin.capturedAt);

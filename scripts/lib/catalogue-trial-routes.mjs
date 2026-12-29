@@ -37,12 +37,16 @@ export function retainedPublicRoutes(available = 100) {
 
 // Only after a whole-inventory grant. Keep the exact CDN candidate
 // inventory independent of the active Worker identity and admission gate.
-export function cataloguePublicRoutes(paths, available = 100) {
+export function cataloguePublicRoutes(paths, available = 100, pickers = []) {
   if (!retainedPaths.every(path=>paths.includes(path))) throw Error('Missing verified document pair');
-  return buildRoutes(paths, undefined, available, false, undefined, true);
+  const members = new Set(paths);
+  if (!Array.isArray(pickers) || pickers.some(slug=>typeof slug!=='string' ||
+      !/^[a-z0-9-]{1,100}$/.test(slug) || !members.has('/game/'+slug)))
+    throw Error('Invalid Compare inventory');
+  return buildRoutes(paths, undefined, available, false, undefined, true, pickers);
 }
 
-function buildRoutes(paths, deployment, available, retained, previous, ordinary = false) {
+function buildRoutes(paths, deployment, available, retained, previous, ordinary = false, pickers = []) {
   if ((!ordinary && !/^vgcat-[a-f0-9]{32}$/.test(deployment)) || !Number.isSafeInteger(available) ||
       available < 1 || available > 100) throw Error('Invalid route configuration');
   const common = ['x-vg-origin','x-verdict-history','cookie','authorization','range',
@@ -70,6 +74,15 @@ function buildRoutes(paths, deployment, available, retained, previous, ordinary 
       args:'$VERDICT_CATALOGUE_ORIGIN_KEY',env:['VERDICT_CATALOGUE_ORIGIN_KEY']}],
   });
   const rules = cataloguePathPatterns(paths).map(src=>create(src));
+  if (pickers.length) {
+    for (const pattern of cataloguePathPatterns(pickers.map(slug=>'/game/'+slug))) {
+      const rule=create('^/(compare)$');
+      rule.has.push({type:'query',key:'g1',value:pattern.replace('^/(game/', '^(')});
+      // All 16 exclusions are in use. The origin returns multi-selection
+      // URLs to the application with a one-way marker, before any pack read.
+      rules.push(rule);
+    }
+  }
   const flight = retained ? '^/(game/portal-2|developers/wooden-crow)$' :
     '^/((?:game|developers)/[a-z0-9_-]{1,150})$';
   rules.push(create(flight,true),

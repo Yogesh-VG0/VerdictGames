@@ -6,11 +6,19 @@ import { clientEntries } from './catalogue-static.mjs';
 
 // Prepare independent origin assets locally. Never point ordinary traffic at
 // the private service while its replacement is being tested or rolled back.
-export function stageRetainedAssets(root, destination, packs, graphs, receipt) {
+export function stageRetainedAssets(root, destination, packs, graphs, receipt, inventory) {
   root=resolve(root);
   assert.ok(!existsSync(destination) && receipt.active === false);
   assert.equal(packs.length,2);
   assert.equal(new Set(packs).size,2);
+  // Only include packs referenced by the verified document index. Never
+  // infer eligibility from a directory listing or copy runner scratch files.
+  if (inventory !== undefined) {
+    assert.ok(Array.isArray(inventory) && packs.every(sha=>inventory.includes(sha)));
+    assert.equal(inventory.length,receipt.worker.files);
+    assert.equal(new Set(inventory).size,inventory.length);
+    packs=inventory;
+  }
   assert.deepEqual(graphs.map(g=>g.sha256),[receipt.client.current,...(receipt.client.previous ? [receipt.client.previous] : [])]);
   const files=new Map();
   for (const sha of packs) {
@@ -24,7 +32,7 @@ export function stageRetainedAssets(root, destination, packs, graphs, receipt) {
       files.set(path,sha);
     }
   }
-  assert.equal(files.size,receipt.client.files+2);
+  assert.equal(files.size,receipt.client.files+packs.length);
   assert.ok(files.size<=20000 && lstatSync(root).isDirectory());
   const tmp=mkdtempSync(destination+'-');
   let clientBytes=0;
