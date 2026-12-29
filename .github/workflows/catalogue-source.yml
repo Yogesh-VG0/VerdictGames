@@ -142,6 +142,7 @@ jobs:
         env:
           RUN_PRIVATE: ${{ steps.trial.outputs.run }}
           RETAINED_PHASE: before-recheck
+          GH_TOKEN: ${{ github.token }}
           PROJECT_CONFIG: ${{ secrets.CATALOGUE_PUBLISHER_CONFIG }}
           WORKER_TOKEN: ${{ secrets.CATALOGUE_PUBLISHER_WORKER_WRITE_TOKEN }}
         run: node ops/catalogue/runner/private-version.mjs stage-retained
@@ -244,7 +245,7 @@ jobs:
         continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: origin-qualified-v1
+          name: origin-qualified-v1-${{ steps.origin_check.outputs.pointer }}
           path: origin-qualified.json
           if-no-files-found: error
           retention-days: 7

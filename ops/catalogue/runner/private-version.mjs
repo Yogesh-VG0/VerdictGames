@@ -1,5 +1,6 @@
 import { authorizeSlot } from './trial-policy.mjs';
 import { stageRetainedAssets } from '../../../scripts/lib/catalogue-retained.mjs';
+import { originBase } from './retained-origin.mjs';
 ﻿import { verifyUploadedModules } from './verify-upload.mjs';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
@@ -35,7 +36,20 @@ try {
     assert.equal(data.success, true);
     return data.result;
   }
-  const baseVersion = !origin && env.SERVICE_RUN === 'true' ? read('service-base.json').id : closedVersion;
+  let baseVersion = !origin && env.SERVICE_RUN === 'true' ? read('service-base.json').id : closedVersion;
+  if (origin && env.RETAINED_ORIGIN==='paired-v1') {
+    phase='origin rollback receipt';
+    assert.equal(env.RETAINED_PHASE,'before-recheck');
+    baseVersion=await originBase((await get('/deployments')).deployments[0].versions,
+      id=>get('/versions/'+id,base.replace('/workers/scripts/','/workers/workers/')),
+      async path=>{
+        const res=await fetch('https://api.github.com/repos/Yogesh-VG0/VerdictGames/actions/runs/'+path,{
+          redirect:'error',signal:AbortSignal.timeout(8000),headers:{Authorization:'Bearer '+env.GH_TOKEN}});
+        assert.ok(res.ok);
+        return res.json();
+      },read('private-upload.json'));
+    writeFileSync('origin-base.json',JSON.stringify({id:baseVersion,run:env.GITHUB_RUN_ID}),{flag:'wx'});
+  }
   assert.match(baseVersion, /^[a-f0-9-]{36}$/);
   async function verifyClosed() {
     phase = 'deployment';

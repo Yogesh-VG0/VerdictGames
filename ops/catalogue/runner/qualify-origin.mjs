@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
-import {readFileSync,writeFileSync,existsSync} from 'node:fs';
+import {readFileSync,writeFileSync,existsSync,appendFileSync} from 'node:fs';
 import {setTimeout as wait} from 'node:timers/promises';
 import {originTrialGrant,authorizeSlot} from './trial-policy.mjs';
 import {slot} from './rehearse.mjs';
 import {verifyUploadedModules} from './verify-upload.mjs';
-import {verifiedOriginInput,compareOriginReadback,qualifyOrigin,originSlot,originalVersion} from './retained-origin.mjs';
+import {verifiedOriginInput,compareOriginReadback,qualifyOrigin,originSlot} from './retained-origin.mjs';
 
 const env=process.env;
 const read=name=>JSON.parse(readFileSync(name+'.json'));
@@ -40,6 +40,10 @@ try {
   const deploy=id=>api(script+'/deployments','POST',{strategy:'percentage',versions:[{version_id:id,percentage:100}],
     annotations:{'workers/message':'Origin qualification '+env.GITHUB_RUN_ID}});
   const tag='origin-check-'+env.GITHUB_RUN_ID;
+  const previous=read('origin-base');
+  assert.equal(previous.run,env.GITHUB_RUN_ID);
+  const base=previous.id;
+  assert.match(base,/^[a-f0-9-]{36}$/);
   if(process.argv[2]==='recover') {
     if(existsSync('origin-candidate.json')) {
       const {candidate,run}=read('origin-candidate');
@@ -48,8 +52,8 @@ try {
       if(await active()===candidate) {
         assert.equal((await api(versions+candidate)).annotations['workers/tag'],tag);
         assert.equal(await active(),candidate);
-        await deploy(originalVersion);
-        assert.equal(await active(),originalVersion);
+        await deploy(base);
+        assert.equal(await active(),base);
       }
     }
   } else {
@@ -70,7 +74,7 @@ try {
     const latest=await api(versions+'latest');
     assert.equal(latest.id,origin.id);
     assert.equal(latest.annotations['workers/tag'],'retained-'+env.GITHUB_RUN_ID);
-    assert.equal(await active(),originalVersion);
+    assert.equal(await active(),base);
     phase='prepare';
     const grant=originTrialGrant(env,origin.generation);
     assert.ok(grant.CATALOGUE_TRIAL_ACCESS);
@@ -91,7 +95,7 @@ try {
     verifyUploadedModules(version,candidate,origin,delivery);
     save('origin-candidate',{candidate,run:env.GITHUB_RUN_ID});
     phase='verification';
-    await qualifyOrigin({active,deploy,confirm,candidate,base:originalVersion,async readback(){
+    await qualifyOrigin({active,deploy,confirm,candidate,base,async readback(){
       await wait(12000);
       execFileSync(process.execPath,['ops/catalogue/runner/remote-probe.mjs','retained-read'],{
         stdio:'pipe',timeout:100000,killSignal:'SIGKILL',env:{PATH:env.PATH,HOME:env.RUNNER_TEMP,CI:'true',SERVICE_RUN:'true',
@@ -99,8 +103,9 @@ try {
       compareOriginReadback(input,read('retained-rows'));
     }});
     phase='receipt';
-    save('origin-qualified',{...service,id:candidate,base:originalVersion,privateVersion:service.id,
+    save('origin-qualified',{...service,id:candidate,base,privateVersion:service.id,
       verifiedAt:Date.now(),public:false,files:origin.files});
+    appendFileSync(env.GITHUB_OUTPUT,'pointer='+candidate+'-'+origin.current+'-'+origin.expires+'\n');
     console.log('Verified two documents and their browser graph in the isolated origin');
   }
 } catch {

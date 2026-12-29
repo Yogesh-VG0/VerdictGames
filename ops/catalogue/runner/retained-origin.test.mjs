@@ -49,3 +49,25 @@ test('origin restores ambiguous updates or failed checks and never overwrites co
     assert.deepEqual(writes,scenario==='stale'?[]:['success','drift'].includes(scenario)?[candidate]:[candidate,originalVersion]);
   }
 });
+test('only an acknowledged version with matching live graph can be the next rollback target',async()=>{
+  const {originBase}=await import('./retained-origin.mjs');
+  const id='6'.repeat(36),now=Date.parse('2026-12-29T08:00:00Z');
+  const proof={...primary,expires:now+21500000};
+  const versions=[{version_id:id,percentage:100}];
+  const active={id,annotations:{'workers/tag':'origin-check-36'},env:{LEDGER:{service:'verdictgames-withdrawal-ledger-rehearsal'},
+    ASSETS:{type:'assets'},CATALOGUE_TRIAL_ACCESS:{type:'secret_text'}}};
+  const run={id:36,head_repository:{full_name:env.GITHUB_REPOSITORY},head_branch:'main',path:'.github/workflows/catalogue-source.yml',
+    workflow_id:472136651,status:'completed',conclusion:'success',run_attempt:1};
+  const item={name:'origin-qualified-v1-'+id+'-'+primary.current+'-'+(now+90000),workflow_run:{id:36},
+    expired:false,size_in_bytes:512,expires_at:'2026-12-30T00:00:00Z'};
+  const read=(diff={},change={},next=proof)=>originBase(versions,async()=>active,async key=>key==='36'?{...run,...diff}:
+    {artifacts:[{...item,...change}],total_count:1},next,now);
+  assert.equal(await read(),id);
+  for(const diff of [{head_branch:'preview'},{id:35},{conclusion:'failure'},{run_attempt:2},{workflow_id:1}])
+    await assert.rejects(read(diff));
+  for(const change of [{expired:true},{name:item.name.replace(id,'7'.repeat(36))},{workflow_run:{id:37}}])
+    await assert.rejects(read({},change));
+  await assert.rejects(read({},{},{...proof,current:'x'}));
+  assert.equal(await read({},{},{...proof,current:'x',previous:proof.current}),id);
+  assert.equal(await read({},{name:item.name.slice(0,-13)+(now-1)},{...proof,current:'x'}),id);
+});

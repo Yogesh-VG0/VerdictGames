@@ -55,7 +55,8 @@ export function compareOriginReadback(input,readback) {
 }
 
 export async function qualifyOrigin({active,deploy,readback,confirm,base,candidate}) {
-  assert.equal(base,originalVersion);
+  assert.match(base,/^[a-f0-9-]{36}$/);
+  assert.notEqual(candidate,originalVersion);
   assert.match(candidate,/^[a-f0-9-]{36}$/);
   assert.notEqual(base,candidate);
   assert.equal(await active(),base);
@@ -76,4 +77,45 @@ export async function qualifyOrigin({active,deploy,readback,confirm,base,candida
       assert.equal(await active(),base);
     }
   }
+}
+
+// Bind the independent rollback version to a receipt from a completed main
+// workflow. The prior private service can be newer after a missed origin run.
+export async function originBase(versions,version,lookup,proof,now=Date.now()) {
+  assert.equal(versions.length,1);
+  const [{version_id:id,percentage}]=versions;
+  assert.equal(percentage,100);
+  assert.match(id,/^[a-f0-9-]{36}$/);
+  if(id===originalVersion)return id;
+  const active=await version(id);
+  assert.equal(active.id,id);
+  const tag=active.annotations?.['workers/tag'];
+  const previous=/^origin-check-([1-9][0-9]*)$/.exec(tag)?.[1];
+  assert.ok(previous && previous!==proof.run);
+  assert.equal(active.env?.LEDGER?.service,'verdictgames-withdrawal-ledger-rehearsal');
+  assert.equal(active.env?.ASSETS?.type,'assets');
+  assert.equal(active.env?.CATALOGUE_TRIAL_ACCESS?.type,'secret_text');
+  const run=await lookup(previous);
+  assert.equal(run.head_repository?.full_name,'Yogesh-VG0/VerdictGames');
+  assert.equal(run.head_branch,'main');
+  assert.equal(run.path,'.github/workflows/catalogue-source.yml');
+  assert.equal(run.workflow_id,472136651);
+  assert.equal(run.status,'completed');
+  assert.equal(run.conclusion,'success');
+  assert.equal(run.run_attempt,1);
+  assert.equal(String(run.id),previous);
+  const page=await lookup(previous+'/artifacts?per_page=30');
+  assert.equal(page.artifacts.length,page.total_count);
+  const entries=page.artifacts.filter(x=>x.name.startsWith('origin-qualified-v1-'));
+  assert.equal(entries.length,1);
+  const [entry]=entries;
+  assert.equal(entry.workflow_run.id,run.id);
+  assert.equal(entry.expired,false);
+  assert.ok(entry.size_in_bytes>0 && Date.parse(entry.expires_at)>now);
+  const m=/^origin-qualified-v1-([a-f0-9-]{36})-([a-f0-9]{64})-([0-9]{13})$/.exec(entry.name);
+  assert.ok(m && m[1]===id);
+  const expires=Number(m[3]);
+  assert.ok(expires<proof.expires && expires<=now+21600000);
+  assert.ok(expires<=now || [proof.current,proof.previous].includes(m[2]));
+  return id;
 }
