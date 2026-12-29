@@ -1,3 +1,4 @@
+import { writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { observeVercel } from './observe-vercel.mjs';
 
@@ -24,6 +25,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const sample = await measuredObservation({chunk:process.env.VERDICT_VERCEL_HOME_CHUNK,
       policy:process.env.CATALOGUE_PAIR_POLICY_ENABLED, expectedBuild:process.env.EXPECTED_APPLICATION_BUILD});
     console.log('Verified Vercel observation '+JSON.stringify(sample));
+    if (process.env.RECORD_TIMING === '1')
+      writeFileSync('timing-current.json',JSON.stringify(sample),{flag:'wx'});
     const slow = Object.entries(sample.headersMs).filter(([,ms])=>ms>1500);
     if (slow.length) console.log('::warning title=Slow public response::'+
       slow.map(([name,ms])=>name+' '+ms+' ms to headers').join(', '));
