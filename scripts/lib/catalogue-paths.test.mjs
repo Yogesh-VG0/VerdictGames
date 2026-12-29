@@ -21,7 +21,7 @@ test('reject invalid inventories and expression metacharacters', () => {
     assert.throws(() => cataloguePathPatterns(invalid));
   }
 });
-import { catalogueTrialRoutes, retainedTrialRoutes } from './catalogue-trial-routes.mjs';
+import { retainedTrialPlan, catalogueTrialRoutes, retainedTrialRoutes } from './catalogue-trial-routes.mjs';
 import { catalogueOrigin, catalogueIngress, privateFields, trialIngress } from './catalogue-ingress.mjs';
 
 const key = 'c'.repeat(64);
@@ -33,6 +33,22 @@ function request(path='/game/a', extra={}, encoding='gzip') {
   }});
   return Object.assign(req,{cf:{clientAcceptEncoding:encoding}});
 }
+
+test('retained renewals enforce inventory and pilot limits independently of future rollout capacity',()=>{
+  const pair=['/game/portal-2','/developers/wooden-crow'];
+  const paths=pair.concat(Array.from({length:4000},(_,i)=>'/game/'+String(i).padStart(100,'a')));
+  const id=release.deployment;
+  const plan=retainedTrialPlan(paths,id);
+  assert.equal(plan.fullTrialFits,false);
+  assert.ok(plan.privateRouteCount>100);
+  assert.equal(plan.retainedTrialCount,4);
+  assert.throws(()=>catalogueTrialRoutes(paths,id),/capacity/);
+  assert.throws(()=>retainedTrialRoutes(id,3),/capacity/);
+  assert.throws(()=>retainedTrialPlan(paths.slice(1),id),/Missing/);
+  assert.throws(()=>retainedTrialPlan([...pair,'/api/private'],id),/path/);
+  assert.throws(()=>retainedTrialPlan([...pair,...pair],id),/inventory/);
+  assert.equal(retainedTrialPlan(pair,id).privateRouteCount,catalogueTrialRoutes(pair,id).length);
+});
 
 test('only opt-in GET requests can reach the private trial, within provider limits',()=>{
   const paths=['/game/a','/developers/b'];
