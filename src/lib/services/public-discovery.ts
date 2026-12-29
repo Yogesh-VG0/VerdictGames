@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { completeDiscoverySources } from './complete-discovery-sources';
 export { completeDiscoverySources } from './complete-discovery-sources';
 import { discoveryWindows } from './catalogue-window';
@@ -135,34 +136,112 @@ async function savedFallback(denied:string[], windows:ReturnType<typeof discover
   return readSavedOnly(() => legacy(denied,windows.previous));
 }
 
-// Retain only the existing decoded object. A successful current-window read
+type Index = ReturnType<typeof buildDiscoveryIndex> & ReturnType<typeof browseFacets> & { studios?: StudioEntry[] };
+type YearOptions = {all:number[]; released:number[]; upcoming:number[]};
+type Snapshot = {packed:string; reuse?: {key:string; started:number}};
+
+// Retain only one snapshot. A successful current-window read
 // may skip remote cache I/O for one Search freshness interval. The deadline
 // never slides and saved-only or previous-window reads never seed reuse.
-let current: {
-  reuse?: {key:string; started:number};
-  packed:string;
-  index: ReturnType<typeof buildDiscoveryIndex> & ReturnType<typeof browseFacets> & { studios?: StudioEntry[] };
-} | undefined;
+let current: (Snapshot & { index?: Index; options?: YearOptions }) | undefined;
 const shareBuild = sharePending<string>();
-async function readIndex() {
+async function readSnapshot(): Promise<Snapshot> {
   const denied = checkedExclusions(process.env.VERDICT_DISCOVERY_EXCLUSIONS ?? '');
   const started = Date.now();
   const windows = discoveryWindows(started);
   const key = JSON.stringify([denied,windows.current.id,evidenceRevision]);
   if (current?.reuse?.key === key && started >= current.reuse.started &&
-      started - current.reuse.started < 300_000) return current.index;
+      started - current.reuse.started < 300_000) return current;
   const build = shareBuild(key, () => snapshot(denied,windows.current));
   const result = await readCurrentOrSaved(
     build.then(packed => ({packed, fresh:true})),
     async () => ({packed:await savedFallback(denied,windows), fresh:false}),
     finishAfterResponse);
-  const index = decodeIndex(result.packed);
-  if (result.fresh && current && index?.rows?.length && index.years &&
-      Array.isArray(index.browse) && Array.isArray(index.upcoming) &&
-      Array.isArray(index.witnesses) && /^[0-9a-f]{64}$/.test(index.revision)) {
-    current.reuse = {key,started};
-  }
+  return {packed:result.packed, reuse:result.fresh ? {key,started} : undefined};
+}
+
+function complete(index:Index) {
+  return index?.rows?.length && index.years && Array.isArray(index.browse) && Array.isArray(index.upcoming) &&
+    Array.isArray(index.witnesses) && /^[0-9a-f]{64}$/.test(index.revision);
+}
+
+function fullIndex({packed,reuse}:Snapshot) {
+  const index = decodeIndex(packed);
+  if (reuse && current && complete(index)) current.reuse = reuse;
   return index;
+}
+
+async function readIndex() {
+  return fullIndex(await readSnapshot());
+}
+
+function yearOptions({years}:Index):YearOptions {
+  return {all:years['all:All'] ?? [], released:years['released:All'] ?? [], upcoming:years['upcoming:All'] ?? []};
+}
+
+type YearDirectory = {hash:string; options:YearOptions};
+const shareYears = sharePending<YearOptions>();
+function validOptions(options:YearOptions) {
+  return (['all','released','upcoming'] as const).every(key => {
+    const years = options?.[key];
+    return Array.isArray(years) && years.every((year,i) => Number.isInteger(year) &&
+      year >= 0 && year <= 9999 && (!i || years[i-1] > year));
+  });
+}
+function verifiedOptions(index:Index) {
+  if (!complete(index)) throw Error('Incomplete year directory');
+  const options = yearOptions(index);
+  if (!validOptions(options)) throw Error('Invalid year directory');
+  return options;
+}
+
+async function readYears(packed:string, hash:string) {
+  let built: Promise<YearDirectory> | undefined;
+  const verify = async () => {
+    return {hash,options:verifiedOptions(decodeIndex(packed))};
+  };
+  const build = (() => built ??= verify()).bind(null);
+  try {
+    const hit = await unstable_cache(build, ['discovery-years-v1',hash],
+      {revalidate:21600,tags:['discovery-index','public-explore']})();
+    if (hit?.hash === hash && validOptions(hit.options)) {
+      const {all,released,upcoming} = hit.options;
+      return {all,released,upcoming};
+    }
+  } catch (error) {
+    const { unstable_rethrow } = await import('next/navigation');
+    unstable_rethrow(error);
+  }
+  // A malformed directory or a cache outage can still use the source.
+  // A failed decoder is never retried or silently treated as empty.
+  return (await build()).options;
+}
+
+export async function catalogueYearOptions():Promise<YearOptions> {
+  const source = await readSnapshot();
+  const {packed,reuse} = source;
+  // Let full consumers awaiting this same snapshot publish their decoded
+  // object first. A full Browse request then needs no year cache lookup.
+  if (current?.packed !== packed) await Promise.resolve();
+  if (!packed.startsWith('b1.')) return yearOptions(fullIndex(source));
+  if (!reuse) return verifiedOptions(decodeIndex(packed));
+  if (current?.packed === packed && current.index) {
+    const options = verifiedOptions(current.index);
+    current.reuse = reuse;
+    return options;
+  }
+  if (current?.packed === packed && current.options) {
+    current.reuse = reuse;
+    return current.options;
+  }
+  // Hash the complete frame, never its unverified digest field. Only a full
+  // decoder pass can populate this entry. The source read has already exited
+  // unstable_cache, and the derived callback does no I/O or database work.
+  const hash = createHash('sha256').update(packed).digest('hex');
+  const options = await shareYears(hash, () => readYears(packed,hash));
+  if (current?.packed === packed) current.reuse = reuse;
+  else current = {packed,options,reuse};
+  return options;
 }
 
 // Never join a full index build or start one after a ranking timeout. The
@@ -179,11 +258,10 @@ export async function savedBrowseIndex() {
 }
 
 function decodeIndex(packed: string) {
-  if (current?.packed !== packed) {
-    const index = unpackSnapshot(packed);
-    current = {packed,index};
-  }
-  return current.index;
+  if (current?.packed === packed && current.index) return current.index;
+  const index:Index = unpackSnapshot(packed);
+  current = {packed,index};
+  return index;
 }
 
 export async function publicStudioDirectory() {
