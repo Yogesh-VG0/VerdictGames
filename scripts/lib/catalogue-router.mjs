@@ -57,7 +57,7 @@ function freshLoad(response, requestHeaders) {
 
 // Cloudflare may rewrite Accept-Encoding before dispatch. Only the original
 // client value can authorize sending a compressed representation.
-function acceptsPackedBytes(value) {
+export function acceptsPackedBytes(value) {
   if (typeof value !== 'string' || value.length > 512) return false;
   const gzip = value
     .split(',')

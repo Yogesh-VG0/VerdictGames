@@ -45,7 +45,7 @@ export function singleSlotDelivery(directory, tree, graphs, bundle, isolated = f
     const source = readFileSync(join(directory, 'catalogue/index.mjs'));
     if (hash(source) !== receipt.worker.digest) throw Error('Worker drift');
     const probe = { generation: receipt.generation, client: receipt.client.current,
-      deployment: receipt.deployment, expires: receipt.expires };
+      deployment: receipt.deployment, capturedAt: receipt.capturedAt, expires: receipt.expires };
     const result = bundle({
       stdin: {
         resolveDir: import.meta.dirname,
@@ -55,13 +55,12 @@ export function singleSlotDelivery(directory, tree, graphs, bundle, isolated = f
           'const files=' + JSON.stringify(files) + ', probe=' + JSON.stringify(probe) + ';' +
           'const worker = withBrowserAssets(catalogue,files);' +
           (isolated ? "export default {fetch(){return new Response(null,{status:404,headers:{'cache-control':'private, no-store'}})}};" : 'export default worker;') +
-          (service ? "export class CatalogueService extends WorkerEntrypoint {fetch(req) {" +
-            "if(req.headers.get('x-verdict-service-generation')!==probe.generation || Date.now()>=probe.expires)" +
-            "return new Response(null,{status:503,headers:{'cache-control':'private, no-store'}});" +
-            "if(req.headers.get('x-verdict-service-format')==='gzip')req=new Request(req,{cf:{clientAcceptEncoding:'gzip'}});" +
-            "return worker.fetch(req,{...this.env,PRIVATE_READBACK:true},this.ctx)}};" : '') +
+          (service ? "import { pinnedService, privateIngress } from './catalogue-ingress.mjs';" +
+            "export class CatalogueService extends WorkerEntrypoint {fetch(req) {" +
+            "return pinnedService(worker,this.env,this.ctx,probe).fetch(req)}};" : '') +
           'export class CatalogueReceipt extends WorkerEntrypoint { inspect(family) {' +
-          'return readPrivateDocument(worker,this.env,this.ctx,probe,family); }' +
+          'return readPrivateDocument(' + (service ? 'privateIngress(worker,this.env,this.ctx,probe)' : 'worker') +
+          ',this.env,this.ctx,probe,family); }' +
           (isolated ? 'browser(batch){return readBrowserBatch(worker,this.env,this.ctx,probe,files,batch)}' +
             'history(mode){return readHistoryCheck(worker,this.env,this.ctx,probe,mode)}' : '') + '}',
       },

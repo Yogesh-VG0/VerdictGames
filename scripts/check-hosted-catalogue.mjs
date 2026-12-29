@@ -71,7 +71,12 @@ try {
     const { singleSlotDelivery } = await import('./lib/catalogue-single-slot.mjs');
     const { catalogueDeliveryDigest } = await import('./lib/catalogue-schedule.mjs');
     const { inspectTrial } = await import('./lib/catalogue-preview.mjs');
-    const { graphs } = inspectTrial(staged.current, previous);
+    const { graphs, paths, deployment } = inspectTrial(staged.current, previous);
+    if (env.SERVICE_RUN === 'true') {
+      const { catalogueTrialRoutes } = await import('./lib/catalogue-trial-routes.mjs');
+      const rules = catalogueTrialRoutes(paths, deployment);
+      console.log(JSON.stringify({ privateRouteCount: rules.length, cataloguePaths: paths.length }));
+    }
     single = singleSlotDelivery('delivery', catalogueDeliveryDigest('delivery'), graphs, buildSync, env.REHEARSE === 'true', env.SERVICE_RUN === 'true');
     // Only an uploaded, independently read-back private version can become
     // the prior private client. Restore selects successful jobs exclusively.
