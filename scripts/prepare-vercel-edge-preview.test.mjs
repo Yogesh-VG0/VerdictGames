@@ -7,7 +7,10 @@ const base = JSON.parse(readFileSync(new URL('../vercel.json', import.meta.url),
 
 test('only the two exact public feed paths are routed and only for reads', () => {
   const { routes, ...defaultConfig } = edgePreviewConfig(base);
-  assert.deepEqual(defaultConfig, base);
+  assert.deepEqual({ ...defaultConfig, routes:base.routes }, base);
+  assert.deepEqual(base.routes,[{src:'^/__vg_catalogue_origin_declaration$',status:404,
+    env:['VERDICT_CATALOGUE_ORIGIN_KEY']}]);
+  assert.ok(!JSON.stringify(routes).includes('VERDICT_CATALOGUE_ORIGIN_KEY'));
   assert.deepEqual(routes.map(route => route.src), ['^/api/gx/deals$', '^/api/gx/news/feed$']);
   for (const route of routes) {
     assert.deepEqual(route.methods, ['GET', 'HEAD']);
@@ -33,7 +36,8 @@ test('the upstream request excludes credentials and responses cannot set cookies
 });
 
 test('refuses conflicting routing, automatic deployment or scheduled mutations', () => {
-  for (const change of [{ routes: [] }, { rewrites: [] }, { proxy: {} },
+  for (const change of [{ routes: [] }, {routes:[{...base.routes[0],dest:'https://other.invalid'}]},
+    {routes:[{...base.routes[0],env:['OTHER']}]}, { rewrites: [] }, { proxy: {} },
     { git: { deploymentEnabled: true } }, { crons: [{ path: '/api/cron', schedule: '0 0 * * *' }] }]) {
     assert.throws(() => edgePreviewConfig({ ...base, ...change }), /Review the default/);
   }
