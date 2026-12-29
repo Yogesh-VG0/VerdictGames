@@ -1,6 +1,6 @@
 import { withdrawnCatalogueFallback } from '@/lib/catalogue-withdrawal-fallback';
 import { studioAverage } from '@/lib/utils/display-score';
-import { studioDisplayName } from '@/lib/utils/studio-display.mjs';
+import { canonicalStudioSlug, studioDisplayName } from '@/lib/utils/studio-display.mjs';
 import { cache } from 'react';
 import { compactPublicCache } from './compact-public-cache';
 import type { DeveloperHub } from '@/lib/api';
@@ -15,7 +15,7 @@ import { coalesceCatalogueRead } from '@/lib/db/cached-catalogue';
 import { createRelatedReadCoalescer } from './related-read';
 import { evidenceRevision } from './evidence-revision';
 import { developerDirectoryKey, developerDirectoryMaxAge, isDeveloperDirectory } from './developer-directory-snapshot.mjs';
-import { developerHubCredits, reviewedGameMetadata, reviewedHubMemberships, valheimDeveloper } from '@/lib/utils/reviewed-game-metadata.mjs';
+import { aWayOutDeveloper, developerHubCredits, reviewedGameMetadata, reviewedHubMemberships, valheimDeveloper } from '@/lib/utils/reviewed-game-metadata.mjs';
 
 export const DEVELOPER_PAGE_REVALIDATE_SECONDS = 86400;
 const DEVELOPER_API_REVALIDATE_SECONDS = 3600;
@@ -99,20 +99,27 @@ const fetchDeveloperHub = async (slug: string, names: string[]): Promise<Develop
   // A corrected studio may not exist in the raw directory yet. Look up
   // only the reviewed IDs, never all games published by the previous name.
   const ids = reviewedHubMemberships.filter(entry => slugify(entry[4]) === slug).map(entry => entry[0]);
+  if (slug === aWayOutDeveloper.slug && !rows.some(row => row.id === aWayOutDeveloper.id)) {
+    ids.push(aWayOutDeveloper.id);
+  }
   if (ids.length) {
     const { data, error } = await getPublicSupabase().from('games').select(developerCardColumns)
       .in('id', ids).abortSignal(AbortSignal.timeout(PUBLIC_DATABASE_READ_TIMEOUT_MS));
     if (error) throw error;
     for (const row of (data ?? []) as unknown as GameRow[]) {
       if (ids.includes(row.id) && !rows.some(existing => existing.id === row.id) &&
-          developerHubCredits(row).some(name => slugify(name) === slug)) rows.push(row);
+          developerHubCredits(row).some(name => canonicalStudioSlug(slugify(name)) === slug)) rows.push(row);
     }
   }
   const games = rows.filter(row => {
     if (!row.cover_image || !isPublicSafeGame(row) || withdrawnCatalogueFallback('/game/' + row.slug)) return false;
+    if (slug === valheimDeveloper.legacySlug) {
+      if (row.developer === valheimDeveloper.oldName && row.id !== valheimDeveloper.id) return false;
+      if (row.id === valheimDeveloper.id && (row.slug !== 'valheim' || row.steam_app_id !== 892970)) return false;
+    }
     const credit = reviewedGameMetadata(row).developer;
-    if (credit) return slugify(credit) === slug || (row.id === valheimDeveloper.id && slug === valheimDeveloper.legacySlug);
-    return slug !== valheimDeveloper.slug || row.developer !== valheimDeveloper.oldName;
+    if (credit) return canonicalStudioSlug(slugify(credit)) === slug;
+    return true;
   }).map(row => {
     const game = mapGameRow(row);
     const { id, slug, title, coverImage, platforms, genres, releaseDate, releaseDateTba,
@@ -121,8 +128,7 @@ const fetchDeveloperHub = async (slug: string, names: string[]): Promise<Develop
       score, verdictLabel, verdictSummary, confidence, scoreSource, isProvisional, releaseStatus };
   }).sort((a, b) => b.releaseDate.localeCompare(a.releaseDate));
   if (!games.length) return null;
-  const name = slug === valheimDeveloper.legacySlug && games.length === 1 && games[0].id === valheimDeveloper.id
-    ? valheimDeveloper.name : studioDisplayName(names[0]);
+  const name = studioDisplayName(names[0]);
   return { name, slug, gameCount: games.length,
     averageScore: studioAverage(games), games };
 };
@@ -135,6 +141,9 @@ const coalesceDeveloperHub = createRelatedReadCoalescer<DeveloperHub | null>();
 
 export const loadDeveloperHub = cache(async (slug: string, documentRead = false): Promise<DeveloperHub | null> => {
   if (!/^[a-z0-9_-]{1,150}$/.test(slug) || withdrawnCatalogueFallback('/developers/' + slug)) return null;
+  const canonical = canonicalStudioSlug(slug);
+  if (canonical !== slug && withdrawnCatalogueFallback('/developers/' + canonical)) return null;
+  slug = canonical;
   let names: string[] | undefined;
   if (process.env.DEVELOPER_DIRECTORY_SNAPSHOT_ENABLED === 'true') {
     const directory = await loadDeveloperDirectorySnapshot();
@@ -159,7 +168,10 @@ export const loadDeveloperHub = cache(async (slug: string, documentRead = false)
       }
     }
   }
-  if (slug === valheimDeveloper.slug) names = [...new Set([valheimDeveloper.name, ...names ?? [], valheimDeveloper.oldName])];
+  // Keep game links stable across both sides of a reviewed credit update.
+  // Query only these exact studio names, never all games by a former publisher.
+  if (slug === valheimDeveloper.legacySlug) names = [valheimDeveloper.name, valheimDeveloper.oldName];
+  if (slug === aWayOutDeveloper.slug) names = [aWayOutDeveloper.name, aWayOutDeveloper.catalogueName];
   const reviewed = reviewedHubMemberships.find(entry => slugify(entry[4]) === slug);
   if (reviewed) names = [...new Set([reviewed[4], ...names ?? []])];
   if (!names && process.env.DEVELOPER_DIRECTORY_SNAPSHOT_ENABLED !== 'true') {

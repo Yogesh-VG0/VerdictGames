@@ -6,6 +6,7 @@
 // https://5pb.jp/event/cm108/
 // https://poppy.works/services/ and https://www.mobygames.com/game/96136/factotum-90/
 const aliases = new Map([
+  ['Hazelight', 'Hazelight Studios'],
   ['ArenaNet®', 'ArenaNet'],
   ['ArenaNet', 'ArenaNet'],
   ['POPPY WORKS.', 'Poppy Works'],
@@ -18,6 +19,13 @@ const aliases = new Map([
 export function studioDisplayName(credit) {
   const name = credit.trim();
   return aliases.get(name) ?? name;
+}
+
+/** @param {string} slug */
+export function canonicalStudioSlug(slug) {
+  if (slug === 'hazelight-studios') return 'hazelight';
+  if (slug === 'iron-gate-studio') return 'dvoid';
+  return slug;
 }
 
 /** @param {string} slug */
