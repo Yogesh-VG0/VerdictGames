@@ -32,6 +32,7 @@ jobs:
         id: receipts
         env:
           CATALOGUE_INDEPENDENT_HEALTH: 'true'
+          VERDICT_CALENDAR_EVENTS: ${{ vars.VERDICT_CALENDAR_EVENTS }}
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
           SCHEDULER_DB_MAX_CONNECTIONS: '1'
           SCHEDULER_DB_CONNECT_TIMEOUT_SECONDS: '5'

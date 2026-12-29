@@ -241,6 +241,19 @@ try {
       else if (!held && coverage.week===0) stale.push('full enrichment stalled for seven days');
     }
   }
+  if (process.env.CATALOGUE_INDEPENDENT_HEALTH === 'true' && process.env.VERDICT_CALENDAR_EVENTS === 'igdb-v1') {
+    try {
+      const {readCalendarHealth} = await import('./lib/calendar-snapshot.mjs');
+      const calendar = await readCalendarHealth(sql);
+      console.log('Calendar observation '+JSON.stringify(calendar));
+      summary.push('', 'Calendar feed age in minutes '+calendar.ageMinutes+', active events '+calendar.active+
+        ', observed in latest snapshot '+calendar.observed+', capped '+calendar.capped+'.');
+      if (calendar.ageMinutes >= 1440 || !calendar.active)
+        console.warn('::warning::Calendar feed is aging or has no eligible events');
+    } catch {
+      stale.push('Calendar feed missing, invalid, expired or unreadable');
+    }
+  }
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary.join('\n') + '\n');
   if (stale.length) {
     console.error(`::error title=Catalogue maintenance freshness review::Overdue workers: ${stale.join(', ')}`);

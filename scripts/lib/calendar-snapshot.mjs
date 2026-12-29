@@ -105,3 +105,26 @@ export async function publishCalendarSnapshot(sql, games, observed, slot, env = 
     return { rows: events.length, capped: payload.capped };
   });
 }
+
+// A successful upcoming job may defer the optional event snapshot. Read the
+// stored feed independently, under the same freshness window as the web reader.
+export function calendarHealth(row, now) {
+  const fetched = Date.parse(row?.fetched_at ?? '');
+  const snapshot = row?.payload;
+  if (!Number.isSafeInteger(now) || !(fetched <= now && now - fetched <= 36 * 3600000) ||
+      typeof snapshot?.capped !== 'boolean') throw Error('Missing or expired Calendar feed');
+  const active = activeCalendarRows(snapshot,now);
+  if (snapshot.events.some(event=>event.seen>fetched)) throw Error('Future Calendar observation');
+  return {ageMinutes:Math.floor((now-fetched)/60000), active:active.length,
+    observed:active.filter(event=>event.seen===fetched).length, capped:snapshot.capped};
+}
+
+export async function readCalendarHealth(sql) {
+  const [row] = await sql.begin('read only',async tx=>{
+    await tx`SET LOCAL lock_timeout='100ms'`;
+    await tx`SET LOCAL statement_timeout='1200ms'`;
+    return tx`SELECT fetched_at::text, payload FROM public.gx_cache
+      WHERE feed_key=${calendarFeedKey} AND pg_column_size(payload) <= 262144`;
+  });
+  return calendarHealth(row,Date.now());
+}

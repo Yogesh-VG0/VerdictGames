@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {calendarCandidates, publishCalendarSnapshot} from './calendar-snapshot.mjs';
+import {calendarHealth, calendarCandidates, publishCalendarSnapshot} from './calendar-snapshot.mjs';
 import {activeCalendarRows} from '../../src/lib/external/calendar-snapshot.mjs';
 import {readIgdbStorefrontCohort} from './igdb-fallback.mjs';
 
@@ -113,4 +113,19 @@ test('spare Calendar sweep rotates three weeks and never spends the storefront b
   }
   assert.deepEqual(windows, new Set([0,7,14]));
   assert.equal(calls, 3);
+});
+
+test('monitor reads actual event freshness and distinguishes retained, empty and invalid feeds',()=>{
+  const events=calendarCandidates(null,[game],now);
+  const check=(events,age=0)=>calendarHealth({fetched_at:new Date(now).toISOString(),
+    payload:{version:1,events,capped:false}},now+age);
+  assert.deepEqual(check(events),{ageMinutes:0,active:2,observed:2,capped:false});
+  assert.equal(check([]).active,0);
+  assert.equal(check(events.map(row=>({...row,seen:now-60000}))).observed,0);
+  assert.equal(check(events,36*3600000).active,2);
+  assert.throws(()=>check(events,36*3600000+1));
+  assert.throws(()=>check(events,-1));
+  assert.throws(()=>check([{...events[0],seen:now+1}]));
+  assert.throws(()=>check([{...events[0],cover:'http://invalid'}]));
+  assert.throws(()=>calendarHealth(undefined,now));
 });
