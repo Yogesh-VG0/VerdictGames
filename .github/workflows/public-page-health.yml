@@ -28,6 +28,7 @@ jobs:
       - name: Verify Vercel delivery, regeneration age and anonymous denial
         if: vars.VERDICT_VERCEL_HOME_CHUNK != ''
         env:
+          RECORD_TIMING: '1'
           VERDICT_VERCEL_HOME_CHUNK: ${{ vars.VERDICT_VERCEL_HOME_CHUNK }}
           CATALOGUE_PAIR_POLICY_ENABLED: ${{ vars.CATALOGUE_PAIR_POLICY_ENABLED }}
           EXPECTED_APPLICATION_BUILD: ${{ inputs.expected_build }}
@@ -46,3 +47,19 @@ jobs:
       - name: Check both public TLS renewal deadlines
         if: ${{ !cancelled() }}
         run: node scripts/check-public-tls.mjs
+
+      - name: Summarize successful hourly probes over seven and thirty days
+        if: vars.VERDICT_VERCEL_HOME_CHUNK != '' && github.run_attempt == '1' && (github.event_name == 'schedule' || github.actor_id == vars.CATALOGUE_EXTERNAL_CRON_ACTOR_ID)
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/public-timing-history.mjs
+      - name: Retain rolling synthetic timing observations
+        if: success() && hashFiles('timing.json') != ''
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: verdict-hourly-timing-v1
+          path: timing.json
+          if-no-files-found: error
+          retention-days: 7

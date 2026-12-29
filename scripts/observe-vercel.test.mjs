@@ -58,3 +58,21 @@ test('latency uses the three existing reads without logging sensitive response m
   assert.ok(!JSON.stringify(sample).includes('hidden-trace'));
   await assert.rejects(measuredObservation({chunk},async()=>new Response('offline',{status:503})));
 });
+
+import {history} from './public-timing-history.mjs';
+
+test('timing windows exclude partial, duplicate, missing and expired hours',()=>{
+  const h = 3600000;
+  const sample = {at:1001*h,chunk,edge:'HIT',age:1,headersMs:{home:5,detail:6,anonymous:7}};
+  const row = (slot,n)=>[slot*h,chunk,'HIT',14,n,n+1,n+2];
+  const {rows,windows} = history(sample,[row(1000.5,999),row(1000,10),row(999,20),row(998,30),
+    row(833,40),row(832,50),row(281,60),row(280,70)]);
+  assert.equal(rows.length,7);
+  assert.deepEqual(windows[0],{hours:168,observed:4,missing:164,homeChunks:1,homeHits:4,
+    p75HeadersMs:{home:30,detail:31,anonymous:32}});
+  assert.equal(windows[1].observed,6);
+  assert.equal(windows[1].p75HeadersMs.home,50);
+  assert.equal(history(sample,[]).windows[0].p75HeadersMs.detail,null);
+  for(const invalid of [row(900,-1),[...row(901,1),'private'],[1,'invalid']])
+    assert.throws(()=>history(sample,[invalid]));
+});
