@@ -254,6 +254,8 @@ test('delivery build binds the route inventory, client and source and starts wit
     /deployment drift/);
   singleSlotDelivery(paired,tree,graphs,bundle,true,true);
   const wrapper=fs.readFileSync(join(paired+'-single','worker/index.mjs'),'utf8');
+  assert.ok(wrapper.includes('return trialIngress(req,worker,env,ctx,probe)'));
+  assert.ok(!wrapper.includes('CATALOGUE_TRIAL_ACCESS'));
   const probe=JSON.parse(wrapper.split(', probe=')[1].split(';')[0]);
   assert.deepEqual(probe.assets,{
     [deployment]:{'/vg-catalogue/_next/static/chunks/a.js':true},

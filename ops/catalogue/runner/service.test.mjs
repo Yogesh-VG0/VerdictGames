@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { closed, rehearse } from './rehearse.mjs';
 import { committedService, planService, recoverBase, recoverCandidate, rollbackTarget } from './service.mjs';
-import { authorizeSlot } from './trial-policy.mjs';
+import { authorizeSlot, originTrialGrant } from './trial-policy.mjs';
 
 const browserProof = generation => ({generation,hydration:{generation, results:[
   {path:'/game/portal-2',width:1366,control:'login',files:23},
@@ -151,4 +151,15 @@ test('requalification after checkpoint loss only retires an expired or failed ow
     assert.equal(await recoverBase(options),closed);
     assert.deepEqual(writes,[closed]);
   }
+});
+
+test('HTTP canary is opt-in only on scheduled retained services with an independent credential', () => {
+  const origin = {...env, ORIGIN_TRIAL:'two-pages-v1', ORIGIN_TRIAL_KEY:'d'.repeat(64), LEDGER_READ:'e'.repeat(64)};
+  assert.deepEqual(originTrialGrant(env,projection),{});
+  for (const change of [{SERVICE_RUN:''},{GITHUB_EVENT_NAME:'workflow_dispatch'},{ORIGIN_TRIAL:''},
+    {ORIGIN_TRIAL_KEY:origin.LEDGER_READ},{ORIGIN_TRIAL_KEY:''},{ORIGIN_TRIAL_KEY:projection}])
+    assert.throws(()=>originTrialGrant({...origin,...change},projection));
+  assert.deepEqual(originTrialGrant(origin,projection),{
+    CATALOGUE_TRIAL_ACCESS:{type:'secret_text',text:projection+':'+origin.ORIGIN_TRIAL_KEY},
+  });
 });

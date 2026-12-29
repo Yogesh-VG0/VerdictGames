@@ -16,8 +16,13 @@ const stripRequestHeaders = [
 // Generate the configuration for an isolated preview archive. The project's
 // default vercel.json stays independent of the Cloudflare production hostname.
 export function edgePreviewConfig(base, { discovery = false } = {}) {
+  // Production grants the project router a single environment name on a
+  // local 404. Drop this unused declaration entirely in isolated previews.
+  const { routes, ...preview } = base;
+  const declaration = [{ src:'^/__vg_catalogue_origin_declaration$', status:404,
+    env:['VERDICT_CATALOGUE_ORIGIN_KEY'] }];
   if (base.framework !== 'nextjs' || base.git?.deploymentEnabled !== false ||
-      base.crons?.length !== 0 || base.routes || base.rewrites || base.proxy) {
+      base.crons?.length !== 0 || JSON.stringify(routes) !== JSON.stringify(declaration) || base.rewrites || base.proxy) {
     throw new Error('Review the default Vercel routing before generating the preview');
   }
   const transforms = [
@@ -39,7 +44,7 @@ export function edgePreviewConfig(base, { discovery = false } = {}) {
     has: [previewHost, { type: 'header', key: 'x-verdict-public', value: 'discovery' }],
     missing: discoveryExclusions.map(key => ({ type: 'header', key })),
   })) : [];
-  return { ...base, routes: [...feeds, ...catalogue] };
+  return { ...preview, routes: [...feeds, ...catalogue] };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

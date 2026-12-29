@@ -1,7 +1,7 @@
 import { probeFailure } from './probe-failure.mjs';
 import { verifyHydration } from './browser-gate.mjs';
 import { verifyFreshness } from './freshness.mjs';
-import { autoSource, authorizeSlot } from './trial-policy.mjs';
+import { autoSource, authorizeSlot, originTrialGrant } from './trial-policy.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { recoverBase, recoverCandidate, rollbackTarget } from './service.mjs';
@@ -116,10 +116,12 @@ try {
     const key = env.LEDGER_READ?.trim();
     assert.ok(/^[0-9a-f]{64}$/.test(key));
     const secret = text => ({ type: 'secret_text', text });
+    const grant = originTrialGrant(env, proof.generation);
     phase = 'prepare';
     const prepared = await api(versions + 'latest', 'PATCH', {
       annotations: { 'workers/tag': tag, 'workers/message': 'Private activation check' },
-      env: { VERDICT_VISIBILITY_ACCESS: secret(key), CLIENT_SHA256: secret(proof.current),
+      env: { ...(retain && { CATALOGUE_TRIAL_ACCESS: grant.CATALOGUE_TRIAL_ACCESS ?? secret('off') }),
+        VERDICT_VISIBILITY_ACCESS: secret(key), CLIENT_SHA256: secret(proof.current),
         ACTIVE_GENERATION: secret(proof.generation), PUBLIC_GENERATION: secret(proof.generation),
         FLIGHT_GENERATION: secret(proof.generation) },
     });
@@ -129,6 +131,8 @@ try {
     const exact = await version(candidate + '?include=modules');
     assert.equal(exact.annotations['workers/tag'], tag);
     verify(exact);
+    if (retain)
+      assert.equal(exact.env.CATALOGUE_TRIAL_ACCESS?.type, 'secret_text');
     verifyUploadedModules(exact, candidate, proof, receipt);
     if (retain) writeFileSync('service-candidate.json',
       JSON.stringify({ candidate, projection:freshness.projection }), {flag:'wx'});

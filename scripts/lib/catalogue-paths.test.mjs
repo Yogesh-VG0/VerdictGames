@@ -22,7 +22,7 @@ test('reject invalid inventories and expression metacharacters', () => {
   }
 });
 import { catalogueTrialRoutes } from './catalogue-trial-routes.mjs';
-import { catalogueOrigin, catalogueIngress, privateFields } from './catalogue-ingress.mjs';
+import { catalogueOrigin, catalogueIngress, privateFields, trialIngress } from './catalogue-ingress.mjs';
 
 const key = 'c'.repeat(64);
 const capturedAt = Date.now() - 1000;
@@ -143,4 +143,31 @@ test('previous deployment can fetch only its verified browser graph within the c
   const expired=catalogueOrigin(service,key,{...release,assets,expires,capturedAt:expires-21600000});
   assert.equal((await expired(request(old+'?dpl='+prior))).status,503);
   assert.deepEqual(calls,[old,next,font].map(p=>'https://www.verdict.games'+p));
+});
+
+test('same-slot HTTP trial needs a generation-specific grant and exact canary path', async () => {
+  const trial = { ...release, client:'f'.repeat(64) };
+  const env = { CATALOGUE_TRIAL_ACCESS:release.generation+':'+key,
+    ACTIVE_GENERATION:release.generation, FLIGHT_GENERATION:release.generation,
+    PUBLIC_GENERATION:release.generation, CLIENT_SHA256:trial.client,
+    LEDGER:{}, VERDICT_VISIBILITY_ACCESS:'fixture' };
+  const calls=[];
+  const worker={fetch(req,bindings){
+    calls.push([req.url,req.headers.has('x-vg-origin'),'CATALOGUE_TRIAL_ACCESS' in bindings]);
+    return new Response('fixture',{headers:{'cache-control':'private, no-store',
+      'content-encoding':'gzip','content-type':'text/html','content-security-policy':"default-src 'self'",
+      'x-nextjs-deployment-id':release.deployment,'server-timing':'verdict-pilot;desc="'+release.generation+'"'}});
+  }};
+  const run=(req,changes={})=>trialIngress(req,worker,{...env,...changes},{},trial);
+  const path='/game/portal-2';
+  for (const field of Object.keys(env)) assert.equal((await run(request(path),{[field]:undefined})).status,404);
+  for (const access of [key, 'a'.repeat(64)+':'+key, release.generation+':'+key+'0'])
+    assert.equal((await run(request(path),{CATALOGUE_TRIAL_ACCESS:access})).status,404);
+  for (const req of [request('/game/other'),request('/api/auth/me'),request(path,{cookie:'session'}),
+    request(path,{'x-vg-origin':'0'.repeat(64)}),request('/vg-catalogue/_next/static/chunks/unknown.js')])
+    assert.equal((await run(req)).status,404);
+  assert.deepEqual(calls,[]);
+  for (const url of [path,'/developers/wooden-crow']) assert.equal((await run(request(url))).status,200);
+  assert.deepEqual(calls,[['https://www.verdict.games'+path,false,false],
+    ['https://www.verdict.games/developers/wooden-crow',false,false]]);
 });

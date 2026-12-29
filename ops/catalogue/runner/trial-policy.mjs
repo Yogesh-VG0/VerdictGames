@@ -37,3 +37,17 @@ export function nextTrial(prior, now, recentFailures) {
   }
   return prior.length < 2 && now - last >= 120 * 60000 && recentFailures < 2;
 }
+
+// Independent from the visibility credential. A grant can reach only the
+// retained service, never the source-only job or an owner rehearsal.
+export function originTrialGrant(env, generation) {
+  if (!env.ORIGIN_TRIAL && !env.ORIGIN_TRIAL_KEY) return {};
+  authorizeSlot(env);
+  assert.equal(env.SERVICE_RUN, 'true');
+  assert.equal(env.ORIGIN_TRIAL, 'two-pages-v1');
+  assert.match(generation, /^[a-f0-9]{64}$/);
+  const key = env.ORIGIN_TRIAL_KEY;
+  if (!/^[a-f0-9]{64}$/.test(key ?? '') || key === env.LEDGER_READ?.trim() || key === generation)
+    throw Error('Invalid trial credential');
+  return { CATALOGUE_TRIAL_ACCESS: {type:'secret_text', text:generation+':'+key} };
+}
