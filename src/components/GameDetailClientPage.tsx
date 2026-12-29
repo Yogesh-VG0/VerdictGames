@@ -584,7 +584,8 @@ export default function GameDetailClientPage({
 
   const isPreviewGame = game.isPreview === true;
   const hasRequirements = !!game.performanceNotes || (steamApp !== null && game.platforms.includes("PC"));
-  const hasStores = !!(game.steamUrl || game.playStoreUrl || game.appStoreUrl || game.websiteUrl || (game.steamAppId && !isPreviewGame && !game.isFree));
+  const priceApp = !isPreviewGame && !game.isFree && !game.steamOfferRemoved ? game.steamAppId : undefined;
+  const hasStores = !!(game.steamUrl || game.playStoreUrl || game.appStoreUrl || game.websiteUrl || game.steamOfferRemoved || priceApp);
   const previewRating = isPreviewGame && !game.isProvisional && game.previewSource === 'rawg'
     ? rawgRatingEvidence(game.rawgRating, game.reviewCount) : null;
   const isProvisional = game.isProvisional || game.releaseStatus === "upcoming" || game.verdictLabel === "COMING SOON";
@@ -1273,6 +1274,18 @@ export default function GameDetailClientPage({
                     <h3 className="text-sm font-bold text-foreground uppercase tracking-wider section-title-line">
                       Where to Play
                     </h3>
+                    {game.steamOfferRemoved && (
+                      <p className="text-sm leading-relaxed text-secondary">
+                        The original Steam listing is no longer available.
+                        {game.slug === 'knockout-city' && game.steamAppId === 1301210 && (
+                          <> The developer offers a separate{' '}
+                            <a href="https://www.knockoutcity.com/private-server-edition" target="_blank"
+                              rel="noopener noreferrer" className="text-accent underline underline-offset-4">
+                              Private Server Edition
+                            </a>.</>
+                        )}
+                      </p>
+                    )}
                     <div className="space-y-2.5">
                       {game.steamUrl && (
                         <a
@@ -1323,7 +1336,7 @@ export default function GameDetailClientPage({
                         </a>
                       )}
                     </div>
-                    {game.steamAppId && !game.isFree && !game.isPreview && <PCPriceCheck slug={game.slug} app={game.steamAppId} />}
+                    {priceApp && <PCPriceCheck slug={game.slug} app={priceApp} />}
                   </section>
                 )}
               </FadeInSection>
