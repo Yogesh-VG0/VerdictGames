@@ -1,3 +1,4 @@
+import { isLegacySharedSteamListing, disputedSteamEdition } from '../utils/steam-identity.mjs';
 import { GAME_DETAIL_COLUMNS } from './document-contract';
 import { compactPublicCache } from './compact-public-cache';
 import { editionMarker } from '@/lib/utils/provider-title.mjs';
@@ -130,7 +131,8 @@ function mapRawgPreviewGame(args: {
   const stores = Array.isArray(detail.stores) ? detail.stores.filter(store => typeof store?.store?.name === "string"
     && (!store.url || typeof store.url === "string")) : [];
   // An itch.io or demo entry can link the commercial app. Keep them apart.
-  const steamAppId = editionMarker(detail.name) ? undefined : extractSteamAppId(stores, storeLinks) ?? undefined;
+  const linkedApp = editionMarker(detail.name) ? undefined : extractSteamAppId(stores, storeLinks) ?? undefined;
+  const steamAppId = detail.id === disputedSteamEdition.rawg && linkedApp === disputedSteamEdition.app ? undefined : linkedApp;
   const storefront = getReviewedStoreLaunch(detail.id, detail.released, steamAppId);
   const releaseDate = storefront?.date ?? detail.released ?? "";
   const isEarlyAccess = detail.id === 1008106 && steamAppId === 1154030 && evidence?.precision === 'day' && evidence.value > today;
@@ -317,7 +319,8 @@ async function projectGameRecord(row: GameRow, includePublishedFields: boolean, 
   const needsReleaseEvidence = !hasKnownFullRelease(row) && (hasUnreleasedStatus(row) || row.release_status === 'early_access'
     || Boolean(reviewedTiming && hasEarlyAccessSignal(row))
     || Boolean(row.release_date && row.release_date > today));
-  const steam = !publication && process.env.VERCEL_ENV
+  const allowSteam = !publication && row.steam_app_id && !isLegacySharedSteamListing(row.slug, row.steam_app_id);
+  const steam = allowSteam && process.env.VERCEL_ENV
     ? purchaserSummary(row) : undefined;
   const refreshableFields = canRefreshPublishedGameFields(row);
   const optionalMobile = normalizePlatforms(row.platforms).some(platform => platform === "Android" || platform === "iOS");
@@ -328,7 +331,7 @@ async function projectGameRecord(row: GameRow, includePublishedFields: boolean, 
     publication ? readPublishedGameFields(row, publication) : readPublishedGameFields(row).catch(() => row),
     optionalMobile ? loadMobileListings(row.id) : [],
     needsReleaseEvidence ? readReleaseTimings([identity]).catch(() => undefined) : undefined,
-    !publication && row.steam_app_id ? readLatestPlayerActivity({
+    allowSteam && row.steam_app_id ? readLatestPlayerActivity({
       id: row.id, slug: row.slug, steamAppId: row.steam_app_id,
       playersUpdatedAt: row.players_updated_at ?? undefined,
     }).then(value => ({ value, elapsed: performance.now() - started })) : undefined,

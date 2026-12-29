@@ -1,6 +1,26 @@
 // These historical catalogue rows remain addressable. Fence obsolete and
 // shared Steam App IDs so they cannot supply the wrong game's evidence.
+// https://tobyfox.itch.io/deltarune distributes the Chapters 1 and 2 demo.
+// Steam 1671210 is the commercial game. Its demo is a separate app, 1690940.
+// Withhold mixed evidence without assigning either listing to another record.
+export const disputedSteamEdition = Object.freeze({
+  id: 'eb9802ad-b53e-4a0b-8cff-c811ab200fe5', slug: 'deltarune-itch', rawg: 667350, app: 1671210,
+});
+
+/**
+ * @param {string | undefined} slug
+ * @param {number | null | undefined} app
+ * @param {string} [id]
+ */
+export function hasDisputedSteamEdition(slug, app, id) {
+  // Recently Added and Relevance use compact projections without a slug.
+  // Match the historical row ID only in those projections.
+  return app === disputedSteamEdition.app &&
+    (slug === disputedSteamEdition.slug || (slug === undefined && id === disputedSteamEdition.id));
+}
+
 const sharedSteamListings = new Map([
+  [disputedSteamEdition.slug,disputedSteamEdition.app],
   ['counter-strike-global-offensive', 730], ['muse', 2416450],
   ['fantasian', 2844850], ['final-fantasy-vii', 1462040],
   ['forza-motorsport-2005', 2440510], ['grid-2008', 703860],
@@ -45,6 +65,7 @@ const wrongSteamBlends = new Set([
 ]);
 
 export function hasLegacyWrongSteamBlend(row) {
+  if (hasDisputedSteamEdition(row.slug, row.steam_app_id)) return true;
   return row.score_source === 'steam' && wrongSteamBlends.has(row.slug) &&
     isLegacySharedSteamListing(row.slug, row.steam_app_id);
 }

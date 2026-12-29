@@ -17,7 +17,7 @@ import {hasUnreleasedStatus,hasKnownFullRelease} from '../utils/release-status';
 import {getPlayerGrowthEvidence} from '../utils/trending';
 import { resolveReleaseTiming } from '../utils/release-timing';
 import { steamReviewSummaryForApp } from '../external/steam-review-summary.mjs';
-import { hasLegacyWrongSteamBlend, isLegacySharedSteamListing } from '../utils/steam-identity.mjs';
+import { disputedSteamEdition, hasDisputedSteamEdition, hasLegacyWrongSteamBlend, isLegacySharedSteamListing } from '../utils/steam-identity.mjs';
 import { getReviewedReleaseTiming, reviewedOriginalEarlyAccessDay } from '../utils/reviewed-release-timing';
 import { reviewedGameMetadata } from '../utils/reviewed-game-metadata.mjs';
 import { reviewedCataloguePortrait } from '../utils/artwork';
@@ -136,7 +136,8 @@ export function mapGameRowAt(input: GameRow, observedNow: number): Game {
     platforms: strings(reviewed.platforms ?? input.platforms), screenshots: strings(reviewed.screenshots ?? input.screenshots),
     pros: strings(input.pros), cons: strings(input.cons), release_status: reviewed.release_status ?? (typeof input.release_status === "string" ? input.release_status : null) };
   // A historical comparison link never proves a current sale or an edition match.
-  const legacyQuote = Boolean(row.price_deal_url?.includes('cheapshark.com/'));
+  const disputed = hasDisputedSteamEdition(input.slug, input.steam_app_id);
+  const legacyQuote = disputed || Boolean(row.price_deal_url?.includes('cheapshark.com/'));
   const alias = reviewedSpelling(input);
   const sharedLegacy = Boolean(alias) || isLegacySharedSteamListing(input.slug, input.steam_app_id);
   const unverifiedSteamBlend = Boolean(alias) || hasLegacyWrongSteamBlend(input);
@@ -229,7 +230,14 @@ export function mapGameRowAt(input: GameRow, observedNow: number): Game {
     : isJustReleased
       ? `${row.title} just launched — verdict pending as review data comes in.`
       : regenerateVerdictSummary(row.title, score);
-  const description = sanitizeDiscoveryDescription(row, today);
+  // The old itch copy refers to a download button on another page and
+  // advertises the commercial game as a future release.
+  const itchCopy = disputed && input.rawg_id === disputedSteamEdition.rawg && !input.is_featured_manual &&
+    input.description?.startsWith('Here to download the game? Download Chapter 1 & 2') &&
+    input.description.includes('Chapters 3-5 are now in development');
+  const description = itchCopy
+    ? 'The free itch.io edition includes Chapters 1 and 2 of DELTARUNE. The full game is sold separately.'
+    : sanitizeDiscoveryDescription(row, today);
 
   return {
     id: row.id,
@@ -266,45 +274,46 @@ export function mapGameRowAt(input: GameRow, observedNow: number): Game {
     // Editorial/user prose and actual release metadata are preserved.
     cons: row.cons.filter(con => con !== "Still in Early Access — content may be incomplete" && !GENERATED_TAG_CLAIMS.has(con)
       && !/^Mixed Steam reception \(\d+% positive\)$/.test(con.trim())),
-    monetization: row.monetization as MonetizationType,
+    monetization: disputed ? 'Unknown' : row.monetization as MonetizationType,
     performanceNotes: row.performance_notes ?? "",
-    monetizationNotes: row.monetization_notes ?? "",
+    monetizationNotes: disputed ? "" : row.monetization_notes ?? "",
     steamUrl: row.steam_url ?? undefined,
     playStoreUrl: row.play_store_url ?? undefined,
     steamAppId: row.steam_app_id ?? undefined,
     reviewCount,
     userScore: !row.steam_app_id || sharedLegacy ? undefined : normalizedScore(row.user_score) ?? undefined,
     featured: row.featured,
-    trending: row.trending,
+    trending: disputed ? false : row.trending,
 
     // Multi-source fields
     priceCurrent: legacyQuote || (row.price_current === 0 && row.is_free === false) ? undefined : row.price_current ?? undefined,
-    priceCurrency: row.price_currency ?? undefined,
+    priceCurrency: disputed ? undefined : row.price_currency ?? undefined,
     priceLowest: legacyQuote ? undefined : row.price_lowest ?? undefined,
     priceDealUrl: legacyQuote ? undefined : row.price_deal_url ?? undefined,
-    isFree: row.is_free ?? undefined,
+    isFree: disputed ? undefined : row.is_free ?? undefined,
     currentPlayers: sharedLegacy ? undefined : row.current_players ?? undefined,
     peakPlayers24h: sharedLegacy ? undefined : row.peak_players_24h ?? undefined,
     playersUpdatedAt: sharedLegacy ? undefined : row.players_updated_at ?? undefined,
     trailerUrl: row.trailer_url ?? undefined,
     trailerThumbnail: row.trailer_thumbnail ?? undefined,
-    igdbRating: normalizedScore(row.igdb_rating) || undefined,
+    igdbRating: disputed ? undefined : normalizedScore(row.igdb_rating) || undefined,
     igdbUrl: row.igdb_url ?? undefined,
     wikipediaUrl: row.wikipedia_url ?? undefined,
     wikipediaExcerpt: row.wikipedia_excerpt ?? undefined,
     metacriticUrl: row.metacritic_url ?? undefined,
-    websiteUrl: row.website_url ?? undefined,
+    websiteUrl: itchCopy && !row.website_url ? 'https://tobyfox.itch.io/deltarune' : row.website_url ?? undefined,
     redditUrl: row.reddit_url ?? undefined,
     steamRatingLabel: steamReviewCount ? row.steam_rating_label ?? undefined : undefined,
     steamReviewCount,
     steamReviewSummary: sharedLegacy ? undefined : steamReviewSummaryForApp(
       (row as GameRow & { steam_review_summary?: unknown }).steam_review_summary, row.steam_app_id, observedNow,
     ) ?? undefined,
-    rawgMetacritic: normalizedScore(row.rawg_metacritic) || undefined,
-    rawgRating: row.rawg_rating ?? undefined,
+    rawgMetacritic: disputed ? undefined : normalizedScore(row.rawg_metacritic) || undefined,
+    rawgRating: disputed ? undefined : row.rawg_rating ?? undefined,
     scoreSource: unverifiedSteamBlend ? undefined : row.score_source ?? undefined,
     lastEnrichedAt: row.last_enriched_at ?? undefined,
-    enrichmentSources: row.enrichment_sources ?? undefined,
+    enrichmentSources: disputed ? row.enrichment_sources?.filter(source => source !== 'steam' && source !== 'cheapshark')
+      : row.enrichment_sources ?? undefined,
 
     // HLTB
     hltbMain: row.hltb_main ?? undefined,
@@ -315,7 +324,7 @@ export function mapGameRowAt(input: GameRow, observedNow: number): Game {
     // Trending signals
     isFeaturedManual: (row as GameRow & { is_featured_manual?: boolean }).is_featured_manual ?? undefined,
     isTrendingManual: (row as GameRow & { is_trending_manual?: boolean }).is_trending_manual ?? undefined,
-    trendingReason: computeTrendingReason(row, verdictLabel, observedNow),
+    trendingReason: disputed ? undefined : computeTrendingReason(row, verdictLabel, observedNow),
 
     // Momentum
     momentum: sharedLegacy ? undefined : row.momentum ?? undefined,
@@ -327,7 +336,7 @@ export function mapGameRowAt(input: GameRow, observedNow: number): Game {
     // Verdict Scoring v2
     confidence: score > 0 ? rowConfidence : undefined,
     communityScore: unverifiedSteamBlend ? undefined : roundedEvidenceScore(row.community_score),
-    criticScore: roundedEvidenceScore(row.critic_score),
+    criticScore: disputed ? undefined : roundedEvidenceScore(row.critic_score),
     verdictScore: hasV2Score && score > 0 ? score : undefined,
   };
 }

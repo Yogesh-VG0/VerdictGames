@@ -12,7 +12,11 @@ describe('separate editions',()=>{
     const rawg = {id:667350,name:'Deltarune (itch)',tags:[],genres:[]};
     const steam = {steam_appid:1671210,type:'game',name:'DELTARUNE'};
     expect(admissionFailure(rawg,1671210,steam)).toContain('separate edition');
-    expect(admissionFailure({...rawg,name:'Deltarune'},1671210,steam)).toBeNull();
+    expect(admissionFailure({...rawg,name:'Deltarune'},1671210,steam)).toContain('separate edition');
+    expect(admissionFailure({id:1,name:'Fixture',genres:[],tags:[]},2,
+      {steam_appid:2,type:'game',name:'Fixture'})).toBeNull();
+    expect(admissionFailure(rawg,1690940,{steam_appid:1690940,type:'demo',name:'DELTARUNE Demo',
+      fullgame:{appid:'1671210'}})).toContain('standalone');
     expect(admissionFailure(rawg,null,null)).toBeNull();
     for (const [title,marker] of [['PEAK (itch)','itch'],['Marathon (Itсh)','itch'],['Tenebris Somnia Demo','demo'],['Demolition Man',null],
       ['Kingdom Hearts HD 2.8 Final Chapter Prologue',null],['Possessor(s)',null]] as const) expect(editionMarker(title)).toBe(marker);
