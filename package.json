@@ -27,7 +27,7 @@
     "@vercel/speed-insights": "^2.1.1",
     "cloudinary": "^2.12.0",
     "domutils": "file:./compat",
-    "framer-motion": "^12.34.4",
+    "framer-motion": "^15.0.3",
     "google-play-scraper": "^10.1.2",
     "input-otp": "1.5.0",
     "lucide-react": "^0.577.0",
