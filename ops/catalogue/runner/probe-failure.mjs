@@ -11,3 +11,19 @@ export function probeFailure(error) {
     stderr.includes('ERR_ASSERTION') ? 'mismatch' : 'failed';
   return last+' '+reason;
 }
+
+// The control plane can show the new version before every receipt RPC
+// resolves its named entrypoint. Reconnect once, without another write or
+// partial receipt. Never retry a response, timeout, or failed assertion.
+export async function readCandidate({read, confirm, wait}) {
+  try {
+    return await read();
+  } catch (error) {
+    if (String(error.stderr ?? '').includes('ERR_ASSERTION') ||
+        !/^(game|developers|history-current) binding-unavailable$/.test(probeFailure(error))) throw error;
+    await wait(12000);
+    await confirm();
+    console.info('Reconnecting to verified receipt binding after unavailable method');
+    return read();
+  }
+}

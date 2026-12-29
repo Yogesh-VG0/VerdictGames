@@ -1,4 +1,4 @@
-import { probeFailure } from './probe-failure.mjs';
+import { probeFailure, readCandidate } from './probe-failure.mjs';
 import { verifyHydration } from './browser-gate.mjs';
 import { verifyFreshness } from './freshness.mjs';
 import { autoSource, authorizeSlot, originTrialGrant } from './trial-policy.mjs';
@@ -62,7 +62,7 @@ try {
       });
     } catch (e) {
       readFailure = probeFailure(e);
-      throw Error();
+      throw e;
     }
   }
   const retain = env.SERVICE_RUN === 'true';
@@ -148,7 +148,16 @@ try {
       phase = 'document readback '+family;
       if (!rows) {
         await wait(12000);
-        probe('read');
+        await readCandidate({
+          read: () => probe('read'),
+          wait,
+          confirm: async () => {
+            assert.equal(await active(),candidate);
+            verifyFreshness(proof,freshness);
+            readFailure=undefined;
+          },
+        });
+        readFailure=undefined;
         phase = 'receipt validation';
         ({ rows, browser, binding } = JSON.parse(readFileSync('private-rows.json')));
         if (retain) {
