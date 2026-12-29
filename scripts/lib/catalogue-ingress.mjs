@@ -20,7 +20,7 @@ const bytes = new TextEncoder();
 
 // Only the CDN injects the origin credential. Neither the probe marker nor
 // the deployment ID grants visibility. Never relay a credential to a pack.
-function ingressRequest(req, key, release, now = Date.now()) {
+function ingressRequest(req, key, release, ordinary, now = Date.now()) {
   const h = req.headers;
   const originKey = h.get('x-vg-origin');
   const url = new URL(req.url);
@@ -36,7 +36,9 @@ function ingressRequest(req, key, release, now = Date.now()) {
   const headers = new Headers({'x-verdict-service-generation':release.generation,
     'x-verdict-service-format':'gzip','accept-encoding':'gzip'});
   const asset = /^\/vg-catalogue\/_next\/static\/(?:[a-zA-Z0-9_-]+\/)+[a-zA-Z0-9_.-]+\.(?:js|css|png|ico|woff2)$/.test(url.pathname);
-  const trial = h.get('x-vg-catalogue-trial');
+  if (ordinary && (h.has('x-vg-catalogue-trial') || url.searchParams.has(dynamicMarker) ||
+      url.searchParams.has('rawgId'))) return null;
+  const trial = ordinary ? release.deployment : h.get('x-vg-catalogue-trial');
   if (trial !== release.deployment && (!asset || !/^vgcat-[0-9a-f]{32}$/.test(trial ?? ''))) return null;
   if (!asset && !/^\/(?:game\/[a-z0-9_-]{1,100}|developers\/[a-z0-9_-]{1,150})$/.test(url.pathname)) return null;
   if (h.has('rsc')) {
@@ -47,7 +49,11 @@ function ingressRequest(req, key, release, now = Date.now()) {
     const part = h.get('next-router-segment-prefetch');
     if (part !== null) headers.set('next-router-segment-prefetch',part);
   } else if (h.has('x-deployment-id') || flightFields.some(name=>h.has(name)) ||
-      (url.search && !asset)) return null;
+      (url.search && !asset && !ordinary)) return null;
+  // Never serve a query variant from a canonical pack. Preserve the
+  // original query for the dynamic application and exclude the second hop.
+  if (ordinary && !asset && !h.has('rsc') && url.search)
+    return new Request(catalogueSite+url.pathname+url.search);
   if (asset) {
     const id = url.search ? /^\?dpl=(vgcat-[a-f0-9]{32})$/.exec(url.search)?.[1] : null;
     if (!release.assets || (url.search && !id)) return null;
@@ -78,14 +84,15 @@ function returnToSite(input) {
   }});
 }
 
-export function catalogueOrigin(service, key, release) {
+export function catalogueOrigin(service, key, release, ordinary = false) {
   return async req => {
     try {
-      const input = ingressRequest(req,key,release);
+      const input = ingressRequest(req,key,release,ordinary);
       if (!input) return closed(404);
       // Stop selecting new HTML near expiry. Give its remaining browser
       // assets and Flight requests time to finish within the original lease.
       const doc = !input.headers.has('rsc') && !new URL(input.url).pathname.startsWith('/vg-catalogue/');
+      if (doc && new URL(input.url).search) return returnToSite(input);
       if (Date.now() >= release.expires || (doc && Date.now()+30000 >= release.expires))
         return returnToSite(input);
       const res = await service.fetch(input);
@@ -125,15 +132,19 @@ export function pinnedService(worker, env, ctx, release, onMissingDocument) {
 
 // Assemble inside the service Worker. An external service binding can
 // never manufacture the process-local missing-document signal.
-export function catalogueHandler(worker,env,ctx,key,release) {
-  return catalogueOrigin(pinnedService(worker,env,ctx,release,()=>admittedGap),key,release);
+export function catalogueHandler(worker,env,ctx,key,release,ordinary = false) {
+  return catalogueOrigin(pinnedService(worker,env,ctx,release,()=>admittedGap),key,release,ordinary);
 }
 
 // The origin canary is limited to the two documents verified by the
 // hosted receipt, their matching Flight trees and manifest-indexed assets.
 // A retained binding from an earlier version must never arm a new generation.
 export function trialIngress(req, worker, env, ctx, release) {
-  const { CATALOGUE_TRIAL_ACCESS: access, ...bindings } = env;
+  const { CATALOGUE_TRIAL_ACCESS: grant, ...bindings } = env;
+  // Existing grants can never admit an unmarked browser. A future
+  // promotion must explicitly bind the verified retained generation.
+  const ordinary = typeof grant === 'string' && grant.startsWith('retained-v1:');
+  const access = ordinary ? grant.slice('retained-v1:'.length) : grant;
   if (typeof access !== 'string' || !/^[a-f0-9]{64}:[a-f0-9]{64}$/.test(access) ||
       access.slice(0,64) !== release.generation || env.ACTIVE_GENERATION !== release.generation ||
       env.FLIGHT_GENERATION !== release.generation || env.PUBLIC_GENERATION !== release.generation ||
@@ -142,7 +153,7 @@ export function trialIngress(req, worker, env, ctx, release) {
   const path = new URL(req.url).pathname;
   if (path !== '/game/portal-2' && path !== '/developers/wooden-crow' &&
       !path.startsWith('/vg-catalogue/_next/static/')) return closed(404);
-  return catalogueHandler(worker, bindings, ctx, access.slice(65), release)(req);
+  return catalogueHandler(worker, bindings, ctx, access.slice(65), release, ordinary)(req);
 }
 
 // Exercise the full origin adapter inside the existing private receipt RPC.

@@ -234,3 +234,73 @@ test('after rotation only the retained asset rule can forward the previous brows
   for(const value of [current,'',null,prior+'|.*',prior+'0',123])
     assert.throws(()=>retainedTrialRoutes(current,4,value));
 });
+
+test('ordinary navigation requires a separate grant and tracks the active graph without rotating CDN rules',async()=>{
+  const { retainedPublicRoutes } = await import('./catalogue-trial-routes.mjs');
+  const rules=retainedPublicRoutes(4);
+  assert.equal(rules.length,4);
+  assert.throws(()=>retainedPublicRoutes(3));
+  const path='/game/portal-2', asset='/vg-catalogue/_next/static/chunks/example.js';
+  function match(path,headers={}) {
+    const url=new URL('https://www.verdict.games'+path);
+    const h=new Headers({'accept-encoding':'gzip',...headers});
+    const matches=({type,key,value})=>{
+      const input=type==='host'?url.host:type==='query'?url.searchParams.get(key):h.get(key);
+      return input!==null && (!value || new RegExp(value).test(input));
+    };
+    return rules.filter(r=>new RegExp(r.src).test(url.pathname) && r.has.every(matches) && !r.missing.some(matches)).length;
+  }
+  for(const rule of rules) {
+    assert.ok(rule.missing.length<=16);
+    assert.deepEqual(rule.methods,['GET']);
+    assert.equal(rule.transforms[0].args,'$VERDICT_CATALOGUE_ORIGIN_KEY');
+  }
+  for(const p of [path,'/developers/wooden-crow',asset]) assert.equal(match(p),1);
+  for(const p of ['/game/other','/api/auth/me',path+'?rawgId=42',path+'?__vg_dynamic=1']) assert.equal(match(p),0);
+  for(const h of ['cookie','authorization','x-verdict-history','x-vg-origin','range','next-action'])
+    assert.equal(match(path,{[h]:'1'}),0);
+  const previous=release.deployment;
+  for(const id of [previous,'vgcat-'+'e'.repeat(32)]) {
+    const graph={...release,deployment:id,client:'f'.repeat(64),generation:id.slice(-1).repeat(64),
+      assets:{[previous]:{[asset]:true}}};
+    const grant=graph.generation+':'+key;
+    const env={ACTIVE_GENERATION:graph.generation,FLIGHT_GENERATION:graph.generation,
+      PUBLIC_GENERATION:graph.generation,CLIENT_SHA256:graph.client,LEDGER:{},VERDICT_VISIBILITY_ACCESS:'fixture'};
+    let calls=0;
+    const worker={fetch(req,bindings){
+      calls++;
+      assert.ok(!req.headers.has('x-vg-origin') && !('CATALOGUE_TRIAL_ACCESS' in bindings));
+      if(new URL(req.url).pathname===asset) return new Response('asset',{headers:{'cache-control':'public, max-age=31536000, immutable'}});
+      return new Response('ok',{headers:{'cache-control':'private, no-store','content-encoding':'gzip',
+        'content-type':req.headers.has('rsc')?'text/x-component':'text/html','content-security-policy':"default-src 'self'",
+        'x-nextjs-deployment-id':id,'server-timing':'verdict-pilot;desc="'+graph.generation+'"'}});
+    }};
+    const run=(p,h={},access='retained-v1:'+grant,version=graph)=>{
+      const req=request(p);
+      req.headers.delete('x-vg-catalogue-trial');
+      for(const [k,v] of Object.entries(h))req.headers.set(k,v);
+      return trialIngress(req,worker,{...env,CATALOGUE_TRIAL_ACCESS:access},{},version);
+    };
+    assert.equal((await run(path,{},grant)).status,404);
+    for(const h of [{'x-vg-catalogue-trial':id},{cookie:'1'},{authorization:'1'},{'x-vg-origin':'bad'},
+        {rsc:'1','x-deployment-id':'vgcat-'+'0'.repeat(32)}])
+      assert.equal((await run(path,h)).status,404);
+    for(const p of [path+'?__vg_dynamic=1',path+'?rawgId=42',asset+'?dpl=vgcat-'+'0'.repeat(32),'/game/other'])
+      assert.equal((await run(p)).status,404);
+    const redirected=await run(path+'?utm_source=abc');
+    assert.equal(redirected.status,307);
+    const location=new URL(redirected.headers.get('location'));
+    assert.equal(location.origin,'https://www.verdict.games');
+    assert.equal(location.searchParams.get('utm_source'),'abc');
+    assert.equal(match(location.pathname+location.search),0);
+    const expiry=Date.now()-1000;
+    assert.equal((await run(path,{},undefined,{...graph,capturedAt:expiry-21600000,expires:expiry})).status,307);
+    assert.equal(calls,0);
+    const flight={rsc:'1','x-deployment-id':id};
+    assert.equal(match(path,flight),1);
+    assert.equal((await run(path)).status,200);
+    assert.equal((await run(path+'?_rsc=42',flight)).status,200);
+    assert.equal((await run(asset+'?dpl='+previous)).status,200);
+    assert.equal(calls,3);
+  }
+});

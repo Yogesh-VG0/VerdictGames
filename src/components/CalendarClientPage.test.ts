@@ -1,6 +1,7 @@
 ﻿import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it } from 'vitest';
+import type { CalendarGame } from '@/lib/types';
 import CalendarClientPage from './CalendarClientPage';
 import { PLATFORM_FILTER_OPTIONS } from './ui/PlatformIcon';
 
@@ -30,4 +31,25 @@ it('keeps all platform controls visible and distinguishes Switch 2 from the Swit
     expect(buttons[i]).toContain(`aria-pressed="${value === 'Nintendo Switch 2'}"`);
     expect(buttons[i]).toContain(label);
   }
+});
+
+it('exposes release days as headings above games and gives each store link its game name', () => {
+  const items = ['Aurora', 'Breeze'].map<CalendarGame>((title, i) => ({
+    id: title, title, slug: title.toLowerCase(), platforms: ['PC'], genres: [], tags: [],
+    coverImage: '', headerImage: '', screenshots: [], developer: '', publisher: '', description: '',
+    score: 0, verdictLabel: 'COMING SOON', verdictSummary: '', pros: [], cons: [], reviewCount: 0,
+    monetization: 'Unknown', monetizationNotes: '', performanceNotes: '',
+    calendarHasDetailPage: true, calendarCtaLabel: 'Steam', calendarUrl: 'https://store.steampowered.com/app/' + (i + 1),
+    releaseDate: i === 0 ? '2026-12-25' : '', releaseStatus: 'upcoming',
+  }));
+  const html = renderToStaticMarkup(createElement(CalendarClientPage, {
+    initialMonth: '2026-12', currentMonth: '2026-12', today: '2026-12-24',
+    initialMonthData: { month: '2026-12', items, gxSource: 'empty', gxCount: 0, dbCount: 2 },
+  }));
+  expect(html.match(/<h[1-4]\b/g)).toEqual(['<h1', '<h2', '<h3', '<h4', '<h3', '<h4']);
+  const days = html.match(/<h3\b.*?<\/h3>/g) ?? [];
+  expect(days[0]).toContain('aria-controls="calendar-day-2026-12-25"');
+  expect(days[1]).toContain('aria-controls="calendar-day-TBA"');
+  expect(days[1]).toContain('Day to be announced');
+  for (const game of items) expect(html).toContain('Steam<span class="sr-only"> for ' + game.title + ' (opens in a new tab)</span>');
 });

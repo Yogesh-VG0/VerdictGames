@@ -29,8 +29,14 @@ export function catalogueTrialRoutes(paths, deployment, available = 100) {
   return buildRoutes(paths, deployment, available, false);
 }
 
-function buildRoutes(paths, deployment, available, retained, previous) {
-  if (!/^vgcat-[a-f0-9]{32}$/.test(deployment) || !Number.isSafeInteger(available) ||
+// Unmarked navigation requires a distinct origin grant. Only the retained
+// pair is eligible. The Worker selects the active graph on each request.
+export function retainedPublicRoutes(available = 100) {
+  return buildRoutes(retainedPaths, undefined, available, true, undefined, true);
+}
+
+function buildRoutes(paths, deployment, available, retained, previous, ordinary = false) {
+  if ((!ordinary && !/^vgcat-[a-f0-9]{32}$/.test(deployment)) || !Number.isSafeInteger(available) ||
       available < 1 || available > 100) throw Error('Invalid route configuration');
   const common = ['x-vg-origin','x-verdict-history','cookie','authorization','range',
     'next-action','x-middleware-subrequest','x-prerender-revalidate','x-vercel-protection-bypass'].map(k=>header(k));
@@ -40,12 +46,13 @@ function buildRoutes(paths, deployment, available, retained, previous) {
   const assetMarker = previous ? '^(?:'+deployment+'|'+previous+')$' : '^'+deployment+'$';
   const base = marker => [
     {type:'host',value:'^www\\.verdict\\.games$'},
-    header('x-vg-catalogue-trial',marker),
+    ...(!ordinary ? [header('x-vg-catalogue-trial',marker)] : []),
     header('accept-encoding','^(?:[^,]+,)*\\s*[gG][zZ][iI][pP]\\s*(?:,.*)?$'),
   ];
   const create = (src, flight = false, marker = '^'+deployment+'$') => ({
     src, caseSensitive:true, methods:['GET'],
-    has: flight ? [...base(marker),header('rsc','^1$'),header('x-deployment-id','^'+deployment+'$')] : base(marker),
+    has: flight ? [...base(marker),header('rsc','^1$'),header('x-deployment-id',
+      ordinary ? '^vgcat-[a-f0-9]{32}$' : '^'+deployment+'$')] : base(marker),
     // A valid router prefetch also carries RSC. The origin independently
     // rejects a stray prefetch header. Reserve one of 16 exclusions for
     // the one-way dynamic marker, including on Flight and static requests.
