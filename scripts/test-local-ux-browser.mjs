@@ -407,6 +407,21 @@ try {
             await page.getByRole('button', { name: 'Clear filters', exact: true }).waitFor();
             assert.equal(await evidence.inputValue(), 'Unconfirmed');
             await assertPhoneSelectionFits(evidence, 'Unconfirmed');
+            const canonical = page.locator('link[rel="canonical"]');
+            const before = await canonical.getAttribute('href');
+            const noindex = page.locator('meta[name="robots"][content*="noindex"]');
+            await noindex.waitFor({ state: 'attached' });
+            await page.goBack();
+            await noindex.waitFor({ state: 'detached' });
+            await page.goForward();
+            await noindex.waitFor({ state: 'attached' });
+            await page.getByRole('button', { name: 'Next month', exact: true }).click();
+            await page.waitForFunction(old => document.querySelector('link[rel="canonical"]')?.href !== old, before);
+            const next = await canonical.getAttribute('href');
+            assert.equal(await page.locator('meta[property="og:url"]').getAttribute('content'), next);
+            assert.equal(new URL(next).searchParams.has('status'), false);
+            await page.goBack();
+            await page.waitForFunction(old => document.querySelector('link[rel="canonical"]')?.href === old, before);
             await page.setViewportSize({ width, height });
           }
         }
