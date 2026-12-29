@@ -39,7 +39,11 @@ export async function watchCatalogue(env, { send = fetch, now = Date.now, creden
         'User-Agent': 'VerdictGames-maintenance-cron', 'X-GitHub-Api-Version': '2026-03-10', 'Content-Type': 'application/json' },
       ...(payload && { body: JSON.stringify(payload) }),
     });
-    if (!response.ok) throw Error('Catalogue watchdog HTTP ' + response.status);
+    if (!response.ok) {
+      const phase = payload ? 'dispatch' : url.includes('artifacts') ? 'checkpoint' : 'history';
+      await response.body?.cancel();
+      throw Error('Catalogue watchdog ' + phase + ' HTTP ' + response.status);
+    }
     if (payload) return response.body?.cancel();
     return response.json();
   }
@@ -101,7 +105,7 @@ export async function watchCatalogue(env, { send = fetch, now = Date.now, creden
     }
   }
   if (['recover', 'expired'].includes(result) && env.CATALOGUE_WATCHDOG === 'enabled') {
-    await github(workflow + '/dispatches', { ref: 'main', inputs: { watchdog: true } });
+    await github(workflow + '/dispatches', { ref: 'main', inputs: { watchdog: 'true' } });
   }
   console.info(JSON.stringify({ sourceWatchdog: result, mode: env.CATALOGUE_WATCHDOG }));
   if (result === 'missing' || result === 'limited') throw Error('Catalogue source requires recovery');
