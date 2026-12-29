@@ -180,6 +180,12 @@ const pcCredits = [terrariaPC, {
 // https://store.steampowered.com/app/513710/SCUM/
 export const reviewedPublishers = [
   ...pcCredits,
+  // https://store.steampowered.com/app/250680/BELOW/
+  { id: '0ffac633-2462-49cb-9465-dc0b98c186a5', slug: 'below', app: 250680,
+    title: 'Below', rawg: 42236, igdb: 3231, previous: 'Microsoft Studios', publisher: 'Capybara Games' },
+  // https://www.knockoutcity.com/updates/epic-migration-additional-info
+  { id: '55ef4fdd-01c6-414f-bdd5-938417c60ccc', slug: 'knockout-city', app: 1301210,
+    title: 'Knockout City', rawg: 558984, igdb: 143615, previous: 'Electronic Arts', publisher: 'Velan Studios' },
   { id: '84b47c7c-6ef0-4afd-8e52-30f73259f080', slug: 'scum', app: 513710, previous: 'Devolver Digital', publisher: 'Gamepires' },
 ];
 
@@ -200,7 +206,7 @@ export function reviewedGameMetadata(row) {
   const renamed = reviewedTitles.find(entry => exact(entry) && entry.previous === row.title);
   if (renamed) patch.title = renamed.title;
   const published = reviewedPublishers.find(entry => exact(entry) && entry.previous === row.publisher &&
-    (!('previousStudio' in entry) || pcIdentity(row, entry)));
+    (!('rawg' in entry) || pcIdentity(row, entry)));
   if (published) patch.publisher = published.publisher;
   const pc = pcCredits.find(entry => exact(entry) && row.developer === entry.previousStudio && pcIdentity(row, entry));
   if (pc) patch.developer = pc.developer;

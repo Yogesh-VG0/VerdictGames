@@ -18,6 +18,19 @@ const row = {
 const now = Date.parse('2026-12-23T12:00Z');
 
 describe('store evidence and role safety',()=>{
+  it('updates the PC publisher only for the verified original edition and existing credit',()=>{
+    const cases=[
+      {id:'0ffac633-2462-49cb-9465-dc0b98c186a5',slug:'below',title:'Below',steam_app_id:250680,
+        rawg_id:42236,igdb_id:null,publisher:'Microsoft Studios',expected:'Capybara Games'},
+      {id:'55ef4fdd-01c6-414f-bdd5-938417c60ccc',slug:'knockout-city',title:'Knockout City',steam_app_id:1301210,
+        rawg_id:558984,igdb_id:143615,publisher:'Electronic Arts',expected:'Velan Studios'},
+    ];
+    for(const {expected,...game} of cases){
+      expect(reviewedGameMetadata(game).publisher).toBe(expected);
+      for(const changed of [{id:'other'},{slug:'other'},{steam_app_id:1},{rawg_id:1},{igdb_id:1},{title:'Deluxe'},{publisher:'New label'}])
+        expect(reviewedGameMetadata({...game,...changed}).publisher).toBeUndefined();
+    }
+  });
   it('distinguishes the Book of Demons studio from its console port team',()=>{
     const book={id:'17eb8f9a-f308-42b5-beec-868abcca819d',slug:'book-of-demons',steam_app_id:449960,
       title:'Book of Demons',developer:'SONKA',publisher:'505 Games',rawg_id:10638,igdb_id:22747,
