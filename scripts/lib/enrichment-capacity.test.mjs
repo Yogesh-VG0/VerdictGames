@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { refreshAdmission, admitsFullRefresh, enrichmentReport, interleaveRefresh, measureEnrichment, inspectCoverageSnapshot, inspectRotationJournal, journalReport } from './enrichment-capacity.mjs';
+import { refreshAdmission, admitsFullRefresh, enrichmentReport, interleaveRefresh, measureEnrichment, inspectCoverageSnapshot, inspectRotationJournal, journalReport, dailyRefreshTarget, journalCoverageAlerts } from './enrichment-capacity.mjs';
 
 test('sealed refresh pace keeps the whole catalogue and rejects impossible counts', () => {
   const row = {total:8363, fresh:460, day:95, week:460, expiring_day:0, expiring_week:0, journal_bytes:835584, unsealed:0};
@@ -303,4 +303,19 @@ test('mapped observation writer budgets both RAWG endpoints including retries', 
     if (i>=10) left-=2;
   }
   assert.equal(left,22);
+});
+
+test('a strong week cannot hide a short day or a growing catalogue', () => {
+  assert.equal(dailyRefreshTarget(12), 12);
+  assert.equal(dailyRefreshTarget(8100), 186);
+  assert.equal(dailyRefreshTarget(8370), 186);
+  assert.equal(dailyRefreshTarget(8371), 187);
+  assert.throws(() => dailyRefreshTarget(0));
+  const row = { total: 8371, fresh: 1700, day: 186, week: 1650, expiring_day: 0,
+    expiring_week: 0, journal_bytes: 1200, unsealed: 0 };
+  assert.deepEqual(journalCoverageAlerts(journalReport(row)),
+    ['distinct full refreshes below daily target (186/187)']);
+  assert.deepEqual(journalCoverageAlerts(journalReport({ ...row, day: 187 })), []);
+  assert.deepEqual(journalCoverageAlerts(journalReport({ ...row, day: 187, week: 800 })),
+    ['distinct full refreshes below seven-day pace']);
 });
