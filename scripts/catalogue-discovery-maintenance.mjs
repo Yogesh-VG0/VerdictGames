@@ -293,11 +293,15 @@ try {
                 process.exitCode=1;
               }
             }
-            if (!process.exitCode && calendarCohort?.games.length && process.env.VERDICT_CALENDAR_EVENTS === 'igdb-v1') {
+            if (!process.exitCode && independentDiscovery && process.env.VERDICT_CALENDAR_EVENTS === 'igdb-v1') {
               try {
-                const {publishCalendarSnapshot} = await import('./lib/calendar-snapshot.mjs');
-                const calendar = await publishCalendarSnapshot(sql, calendarCohort.games, calendarCohort.observed, slot);
-                if (calendar) console.log(JSON.stringify({ calendar }));
+                const {publishCalendarSnapshot, readCalendarWindow} = await import('./lib/calendar-snapshot.mjs');
+                const feed = calendarCohort ?? await readCalendarWindow(slot, Date.now(),
+                  hasOptionalMaintenanceFetchCapacity, queryIgdbDirect);
+                if (feed?.games.length) {
+                  const calendar = await publishCalendarSnapshot(sql, feed.games, feed.observed, slot);
+                  if (calendar) console.log(JSON.stringify({ calendar }));
+                }
               } catch {
                 console.warn('::warning title=Calendar snapshot deferred::Keeping the previous snapshot.');
               }
