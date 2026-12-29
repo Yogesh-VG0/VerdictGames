@@ -1,6 +1,7 @@
 import { hasDisputedSteamEdition } from '../utils/steam-identity.mjs';
 import { compactPublicCache } from './compact-public-cache';
 import { projectExploreRow, catalogueGenreDefinition } from './explore-projection';
+import { removedFreeOffer } from '../utils/reviewed-game-metadata.mjs';
 import { movedReleases, reconcileStoreRelease } from '../utils/store-release-history.mjs';
 import { getPublicSupabase } from '@/lib/supabase/public';
 import { isPublicSafeGame, isPublicSafeRawgGame } from '@/lib/utils/publicSafety';
@@ -280,7 +281,9 @@ export async function loadExplore(type: RawgListType, page = 1, pageSize = 20, y
         }
         return {rawgId:item.id,slug:local?.slug || (item.slug==='grand-theft-aito-vi'?'grand-theft-auto-vi':item.slug),name:item.name,
           catalogueId:local?.id,tags:(item.tags||[]).map(tag=>tag.name),
-          monetization:hasDisputedSteamEdition(local?.slug, local?.steam_app_id) ? 'Unknown' : local?.monetization as Game['monetization'] | undefined,
+          monetization:hasDisputedSteamEdition(local?.slug, local?.steam_app_id)
+            || (local && removedFreeOffer(local.id, local.slug, local.steam_app_id, local.monetization))
+            ? 'Unknown' : local?.monetization as Game['monetization'] | undefined,
           released:storefront?.date ?? item.released,tba:releaseTiming.precision === 'tba',...artwork,
           rating:item.rating,ratingsCount:item.ratings_count,metacritic:item.metacritic,metricSource:'rawg',
           earlyAccessLaunch,
