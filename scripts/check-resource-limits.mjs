@@ -1,0 +1,57 @@
+import { pathToFileURL } from 'node:url';
+
+// Each record contains only aggregate usage. The rolling forecast charges new
+// usage before crediting each fully expired daily bucket.
+export const limits = {
+  fluid_cpu_duration: 4, fast_origin_transfer: 10, edge_requests: 1_000_000,
+  function_invocations: 1_000_000, fluid_duration: 360, fast_data_transfer: 100,
+  isr_writes: 200_000, runtime_cache_reads: null, runtime_cache_writes: null,
+  supabase_egress_gb: 5, worker_requests_daily: 100_000, workers: 100,
+};
+const day = 86400000;
+const valid = value => Number.isFinite(value) && value >= 0;
+
+export function assess(receipts, now = Date.now()) {
+  const alerts = [];
+  for (const [metric, cap] of Object.entries(limits)) {
+    const r = receipts?.[metric];
+    const at = Date.parse(r?.at);
+    if (!Number.isFinite(at) || at > now || now - at > day ||
+        !valid(r.used) || !valid(r.limit) || !r.limit || (cap && cap !== r.limit)) {
+      alerts.push(metric + ' missing, stale or invalid receipt');
+      continue;
+    }
+    let peak = r.used;
+    if (metric !== 'workers') {
+      const cycle = metric === 'supabase_egress_gb' || metric === 'worker_requests_daily';
+      const days = cycle ? (Date.parse(r.until) - at) / day : 30;
+      if (!valid(r.perDay) || !(days > 0 && days <= (metric === 'worker_requests_daily' ? 1 : 31)) ||
+          (cycle && Date.parse(r.until) <= now)) {
+        alerts.push(metric + ' forecast unavailable');
+        continue;
+      }
+      const expiry = cycle ? [] : r.expiry ?? [];
+      if (!Array.isArray(expiry) || expiry.length > 30 || !expiry.every(valid) ||
+          expiry.reduce((sum, x) => sum + x, 0) > r.used + 1e-8) {
+        alerts.push(metric + ' invalid expiry credits');
+        continue;
+      }
+      let balance = r.used;
+      for (let i = 0; i < days; i++) {
+        balance += r.perDay * Math.min(1, days - i);
+        peak = Math.max(peak, balance);
+        balance -= expiry[i] ?? 0;
+      }
+    }
+    if (peak >= 0.8 * r.limit) alerts.push(metric + ' projected peak ' + Math.ceil(100 * peak / r.limit) + '%');
+  }
+  return alerts;
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  let receipts;
+  try { receipts = JSON.parse(process.env.USAGE_RECEIPTS ?? '{}'); } catch { receipts = {}; }
+  const alerts = assess(receipts);
+  for (const alert of alerts) console.error('::error::' + alert);
+  if (alerts.length) process.exitCode = 1;
+}

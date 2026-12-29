@@ -1,0 +1,21 @@
+name: Daily resource limits
+on:
+  schedule:
+    - cron: '23 4 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  forecast:
+    if: github.repository == 'Yogesh-VG0/VerdictGames' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: node --test scripts/check-resource-limits.test.mjs
+      - name: Alert on 80 percent projected usage or missing meters
+        env:
+          USAGE_RECEIPTS: ${{ vars.VERDICT_USAGE_RECEIPTS }}
+        run: node scripts/check-resource-limits.mjs
