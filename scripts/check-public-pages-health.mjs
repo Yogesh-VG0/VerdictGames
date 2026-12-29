@@ -1,3 +1,4 @@
+import { healthFetch } from './health-fetch.mjs';
 import { appendFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
@@ -24,7 +25,7 @@ export async function countGameLinks(response) {
   } finally { await reader?.cancel(); }
 }
 
-export async function inspectPublicPages({ send = fetch, clock = Date.now, expectedBuild = '' } = {}) {
+export async function inspectPublicPages({ send = healthFetch, clock = Date.now, expectedBuild = '' } = {}) {
   if (expectedBuild && !buildDigest.test(expectedBuild)) throw Error('Expected a SHA-256 application build digest');
   async function probe(path) {
     try {

@@ -286,3 +286,19 @@ test('pinned Vercel checks require provider, sitemap, player and review evidence
     await assert.rejects(checkPublicCatalogueHealth({ vercelChunk, ...conflict, fetcher: assert.fail }), /Invalid origin pin/);
   }
 });
+
+test('health credentials stay on canonical read requests and cannot follow redirects', async () => {
+  const { healthHeaders, healthFetch } = await import('./health-fetch.mjs');
+  const key = 'a'.repeat(64);
+  const url = 'https://www.verdict.games/api/auth/me';
+  assert.equal(healthHeaders(url,'HEAD',{},key)['x-verdict-health'],key);
+  for (const target of ['http://www.verdict.games/',url.replace('.games','.games.test'),url.replace('www','u@www')])
+    assert.throws(() => healthHeaders(target,'GET',{},key));
+  assert.throws(() => healthHeaders(url,'POST',{},key));
+  assert.throws(() => healthHeaders(url,'GET',{},'invalid'));
+  const previous = globalThis.fetch;
+  try {
+    globalThis.fetch = async (_,init) => init.redirect;
+    assert.equal(await healthFetch(url,{redirect:'follow'}),'manual');
+  } finally { globalThis.fetch = previous; }
+});
