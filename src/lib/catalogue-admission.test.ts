@@ -124,3 +124,33 @@ test('only exact public brand files bypass the visibility lookup',()=>{
   for(const url of ['/icon-32.png/private','/og-default.png.json','/game/icon-32.png','/api/icon-192.png','/sitemap.xml'])
     expect(unstable_doesMiddlewareMatch({config,url}),url).toBe(true);
 });
+
+test('production failures emit bounded categories without identities, headers, paths or exception messages',async()=>{
+  const warn=vi.spyOn(console,'warn').mockImplementation(()=>{});
+  const clock=vi.spyOn(performance,'now').mockReturnValue(2000000000000);
+  const path='/developers/sensitive-path';
+  const unavailable=async()=>{throw Error('private upstream value')};
+  try {
+    const variants=[
+      [unavailable,'transport'],
+      [async()=>new Response('sensitive body',{status:503}),'upstream'],
+      [async()=>new Response(null,{status:204,headers:{'x-visibility-challenge':'private'}}),'proof'],
+    ] as const;
+    for(const [send,reason] of variants) {
+      for(let n=0;n<2;n++){
+        const response=await catalogueAdmission(path,env,send);
+        expect(response?.status).toBe(503);
+        expect(await response?.text()).toBe('Catalogue verification unavailable');
+      }
+      expect(warn).toHaveBeenLastCalledWith('Catalogue admission unavailable',reason);
+    }
+    expect(warn).toHaveBeenCalledTimes(3);
+    clock.mockReturnValue(2000000060000);
+    expect((await catalogueAdmission(path,env,unavailable))?.status).toBe(503);
+    expect(warn).toHaveBeenCalledTimes(4);
+    expect(JSON.stringify(warn.mock.calls)).not.toMatch(/sensitive|private|developers|aaaaaa/);
+  } finally {
+    warn.mockRestore();
+    clock.mockRestore();
+  }
+});

@@ -412,8 +412,15 @@ export const reviewedHubMemberships = [...reviewedStoreDevelopers, ...coDevelope
     [entry.id, entry.slug, entry.app, entry.previousStudio, entry.developer])),
 ];
 
+// Most of the catalogue has no reviewed studio correction. Avoid evaluating
+// unrelated edition, artwork and price patches for every sitemap row.
+const studioReviewIds = new Set([
+  aWayOutDeveloper.id, valheimDeveloper.id, ...reviewedHubMemberships.map(([id]) => id),
+]);
+
 /** @param {Parameters<typeof reviewedGameMetadata>[0]} row */
 export function developerHubCredits(row) {
+  if (!row.id || !studioReviewIds.has(row.id)) return row.developer ? [row.developer] : [];
   const primary = reviewedGameMetadata(row).developer ?? row.developer;
   const names = primary ? [primary] : [];
   for (const [id, slug, app, legacy, name] of coDevelopers) {

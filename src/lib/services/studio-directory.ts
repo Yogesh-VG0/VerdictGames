@@ -25,8 +25,7 @@ export function buildStudioDirectory(rows: StudioSource[]) {
     if (!row.title || !row.cover_image || !/^[a-z0-9-]{1,100}$/.test(row.slug) ||
       Object.hasOwn(GAME_DETAIL_SLUG_REDIRECTS, row.slug) || !isPublicContentAllowed(row)) continue;
     const credited = new Set<string>();
-    const { id, slug: gameSlug, steam_app_id, developer } = row;
-    for (const credit of developerHubCredits({ id, slug: gameSlug, steam_app_id, developer })) {
+    for (const credit of developerHubCredits(row)) {
       const name = studioDisplayName(credit);
       if (!listedStudioName(name)) continue;
       const slug = slugify(name);
