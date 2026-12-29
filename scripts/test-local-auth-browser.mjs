@@ -96,7 +96,7 @@ try {
     const tab = await context.newPage();
     await tab.goto('http://127.0.0.1:3100/library');
     await tab.getByText(title, { exact: true }).waitFor();
-    await tab.goto('http://127.0.0.1:3100/about');
+    await tab.goto('about:blank');
     return tab;
   }
   async function checkBack(tab, expected) {
@@ -256,7 +256,12 @@ try {
     await confirmLogout.click();
     await confirmation.waitFor({ state: 'detached' });
     await page.getByRole('button', { name: 'Sign In to Get Started' }).waitFor();
-    if (index === 0) await checkBack(signedOutTab, null);
+    if (index === 0) {
+      await checkBack(signedOutTab, null);
+      // The additional tabs and recovery probes consume the ten-read
+      // auth budget. Keep the same client and let its real window expire.
+      await new Promise(resolve => setTimeout(resolve, 61_000));
+    }
     assert.equal(await page.getByText(identity.title, { exact: true }).count(), 0, 'Private library must disappear on logout');
     assert.equal(await page.getByRole('button', { name: 'Export shown games' }).count(), 0);
   }
