@@ -1,5 +1,5 @@
 import { verifyFreshness } from './freshness.mjs';
-import { authorizeSlot } from './trial-policy.mjs';
+import { autoSource, authorizeSlot } from './trial-policy.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { recoverBase, recoverCandidate, rollbackTarget } from './service.mjs';
@@ -76,14 +76,18 @@ try {
   assert.deepEqual((await api(script + '/schedules')).schedules, []);
   if (['recover','preflight'].includes(process.argv[2])) {
     phase = 'recovery';
-    if (retain && process.argv[2] === 'preflight') {
+    // A rebuild without a checkpoint starts over with private trials. An
+    // old retained pointer can still exist, even though the trial has no prior.
+    const automated = autoSource(env) && env.SERVICE_POLICY === 'isolated-v1';
+    if (automated && process.argv[2] === 'preflight') {
       const id = await recoverBase({ active, deploy, version, verify, prior, async lookup(run) {
         const res = await fetch('https://api.github.com/repos/Yogesh-VG0/VerdictGames/actions/runs/' + run,
           { headers:{authorization:'Bearer ' + env.GH_TOKEN}, redirect:'error', signal:AbortSignal.timeout(8000) });
         assert.ok(res.ok);
         return res.json();
       } });
-      writeFileSync('service-base.json', JSON.stringify({id}), {flag:'wx'});
+      if (retain) writeFileSync('service-base.json', JSON.stringify({id}), {flag:'wx'});
+      else assert.equal(id, closed);
     } else if (retain) {
       if (existsSync('service-candidate.json')) {
         const { candidate, projection } = read('service-candidate.json');
