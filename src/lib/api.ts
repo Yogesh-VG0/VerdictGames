@@ -852,6 +852,7 @@ export interface RawgListGameItem {
 }
 
 export interface RawgListResponse {
+  fallbackOrder?: 'reviews' | 'browse';
   interestMetrics?: { additions: boolean; wantToPlay: boolean; distinct: boolean };
   notice?: string;
   source?: 'rawg' | 'catalogue';
