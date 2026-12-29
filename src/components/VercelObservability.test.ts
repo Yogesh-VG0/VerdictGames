@@ -1,7 +1,17 @@
 import { describe, expect, it } from 'vitest';
+import config from '../../next.config';
 import { redactObservabilityEvent } from './VercelObservability';
 
 describe('Vercel observability privacy', () => {
+  it('keeps query values out of same-origin request referrers and suppresses recovery referrers', async () => {
+    const rules = await config.headers!();
+    const policy = (source: string) => rules.find(rule => rule.source === source)
+      ?.headers.find(header => header.key === 'Referrer-Policy')?.value;
+    expect(policy('/(.*)')).toBe('strict-origin');
+    expect(policy('/auth/confirm')).toBe('no-referrer');
+    expect(policy('/reset-password')).toBe('no-referrer');
+  });
+
   it.each([
     '/admin/users', '/api/auth/callback', '/auth/confirm', '/library/lists', '/profile/fixture',
     '/reset-password', '/settings',

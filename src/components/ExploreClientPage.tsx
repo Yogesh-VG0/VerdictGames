@@ -191,9 +191,10 @@ export default function ExplorePage({ initialDay, initialData, initialKey = '', 
   const selectedSort = sorts.find(option => option.value === sort);
   const offset = (page - 1) * PAGE_SIZE;
   const calendarPlatform = calendarPlatformOption(platform);
+  const savedUpcoming = wide && data?.source === 'catalogue';
   const title = activeTab === 'popular-in-year' ? `Best of ${year}${year === currentYear ? ' so far' : ''}`
     : activeTab === 'all-time' ? (wantsRawg ? 'All-Time Top 250' : 'Verdict Top 250')
-    : activeTab === 'recent' ? 'New Releases' : activeTab === 'genre' ? EXPLORE_GENRES[selectedGenre] + ' Games' : 'Most Anticipated';
+    : activeTab === 'recent' ? 'New Releases' : activeTab === 'genre' ? EXPLORE_GENRES[selectedGenre] + ' Games' : savedUpcoming ? 'Upcoming games' : 'Most Anticipated';
   const total = data && !isPending ? `${data.count.toLocaleString('en-US')} ${data.count === 1 ? 'game' : 'games'}` : undefined;
   const filterCount = Number(Boolean(platform)) + Number(activeTab === 'genre' && params.has('genre')) + Number(activeTab === 'popular-in-year' && params.has('year')) + Number(PAGE_SIZE !== EXPLORE_PAGE_SIZE);
   const sortControl = (id: string, className?: string) => <SortDropdown id={id} className={className} selected={selectedSort ? sort : ''}
@@ -202,7 +203,9 @@ export default function ExplorePage({ initialDay, initialData, initialKey = '', 
   return (
     <div className="max-w-[1400px] mx-auto px-4 sm:px-6 py-2.5 sm:py-6 space-y-2.5 sm:space-y-4 overflow-x-clip">
       <ExploreHeader title={title} count={total}
-        description={activeTab === 'best-of-year' ? sort === 'want-to-play' ? 'RAWG members who want to play each game.' : sort === 'default' ? 'Upcoming games by RAWG library additions.' : 'Upcoming games and full releases from Early Access.'
+        description={data?.fallbackOrder === 'browse' ? 'Ordered by Browse relevance.'
+          : savedUpcoming ? data.fallbackOrder === 'reviews' ? 'Ordered by review count.' : undefined
+          : activeTab === 'best-of-year' ? sort === 'want-to-play' ? 'RAWG members who want to play each game.' : sort === 'default' ? 'Upcoming games by RAWG library additions.' : 'Upcoming games and full releases from Early Access.'
           : activeTab === 'recent' ? 'New launches from the last 30 UTC days.'
           : activeTab === 'all-time' ? wantsRawg ? 'Original RAWG positions, including gaps.' : 'Ranked by Verdict, independent of RAWG positions.'
           : sort === 'popular' || (activeTab === 'genre' && sort === 'default') ? 'Ordered by review count.' : undefined}
@@ -260,7 +263,7 @@ export default function ExplorePage({ initialDay, initialData, initialKey = '', 
           ? `${offset + 1}–${offset + data.items.length} of ${total}` : total}</p>
         <LayoutToggle compact={compact} onChange={setCompact} />
       </div>
-      {(data?.notice || data?.degraded) && !isPending && <p role="status" className="text-sm text-secondary">{data.notice || (data.source === 'rawg' ? 'Showing saved RAWG rankings while we check for updates.' : activeTab === 'best-of-year' ? 'Showing saved upcoming games. Community counts are temporarily unavailable.' : 'Some catalogue data is temporarily unavailable.')}</p>}
+      {(data?.notice || data?.degraded) && !isPending && <p role="status" className="text-sm text-secondary">{data.notice || (data.source === 'rawg' ? 'Showing saved RAWG rankings while we check for updates.' : activeTab === 'best-of-year' ? 'Showing saved games while RAWG interest counts are unavailable.' : 'Some catalogue data is temporarily unavailable.')}</p>}
 
       {(isPending || result.isLoading) && <p role="status" className="flex items-center gap-2 text-sm text-secondary"><span className="h-2 w-2 rounded-full bg-accent motion-safe:animate-pulse" aria-hidden="true" />Updating games…</p>}
       {/* Feedback belongs beside the results being replaced, not in a distant toast. */}

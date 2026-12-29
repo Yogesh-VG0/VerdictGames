@@ -1,7 +1,7 @@
 import { healthFetch } from './health-fetch.mjs';
 import { writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
-import { observeVercel } from './observe-vercel.mjs';
+import { observeVercel, deliveryFailure } from './observe-vercel.mjs';
 
 // Time the existing three probes. Never record a request path, response header,
 // body, credential or provider trace ID in this public repository's logs.
@@ -31,8 +31,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const slow = Object.entries(sample.headersMs).filter(([,ms])=>ms>1500);
     if (slow.length) console.log('::warning title=Slow public response::'+
       slow.map(([name,ms])=>name+' '+ms+' ms to headers').join(', '));
-  } catch {
-    console.error('::error::Vercel delivery failed. Inspect provider, asset, Home, game and session receipts.');
+  } catch (error) {
+    console.error('::error::Vercel delivery failed during ' + deliveryFailure(error));
+
     process.exitCode = 1;
   }
 }

@@ -1,6 +1,20 @@
 import { legacySharedSteamKeys } from '../../src/lib/utils/steam-identity.mjs';
 import { hourlyPlayersCron, isFreshSlot, matchesSlot, parseUtcMinute } from '../../ops/maintenance-cron/slots.mjs';
 
+// The companion runs inside a player workflow. Its parent slot is not a
+// separate scheduled Steam slot and must never earn player refresh credit.
+export function reviewCompanionSource(env, now = Date.now()) {
+  const slot = env.AUTOMATIC_SLOT;
+  const time = parseUtcMinute(slot);
+  if (env.GITHUB_ACTIONS !== 'true' || !/^[1-9]\d{0,19}$/.test(env.GITHUB_RUN_ID ?? '') ||
+      env.CATALOGUE_BUDGET_JOB !== 'refresh-steam-reviews' ||
+      env.PRIMARY_JOB !== 'refresh-player-counts' || env.STEAM_REVIEW_CLAIMED !== 'true' ||
+      env.CATALOGUE_BOUNDED_STEAM_REVIEWS !== 'true' ||
+      !isFreshSlot(slot, now) || !matchesSlot(hourlyPlayersCron, time) ||
+      (new Date(time).getUTCHours() % 6 !== 4 && !reviewWindow(env, now))) return {};
+  return { github_run_id: env.GITHUB_RUN_ID, parent_slot: slot };
+}
+
 // 127 is coprime with 22 hourly slots per day. A missed hour therefore
 // doesn't always cost the same UUID partition. Use the actual run slot,
 // never the runner start time. Preserve the one-game probe by default.

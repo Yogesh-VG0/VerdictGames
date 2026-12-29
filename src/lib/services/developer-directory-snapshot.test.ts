@@ -142,3 +142,41 @@ it('never fabricates a studio or admits an unsafe game on a directory miss', asy
   expect(fakes.hub).not.toHaveBeenCalled();
   expect(await loadDeveloperHub('new-developer')).toBeNull();
 });
+
+it('keeps the Hazelight link populated before and after the A Way Out credit correction', async () => {
+  vi.stubEnv('DEVELOPER_DIRECTORY_SNAPSHOT_ENABLED', 'true');
+  fakes.directory.mockResolvedValue({ data: { payload: directory(Date.now()) } });
+  const game = { ...safe, id:'da6747a1-9066-4368-bc54-12e7363b14a3', slug:'a-way-out', steam_app_id:1222700, developer:'Electronic Arts' };
+  const sibling = { ...safe, slug:'it-takes-two', developer:'Hazelight' };
+  for (const stored of [false, true]) {
+    const corrected = { ...game, developer:'Hazelight Studios' };
+    fakes.rows.mockImplementation(filter => filter === 'id' ? [game] : stored ? [corrected, sibling] : [sibling]);
+    for (const slug of ['hazelight', 'hazelight-studios']) {
+      const hub = await loadDeveloperHub(slug);
+      expect(hub?.slug).toBe('hazelight');
+      expect(hub?.name).toBe('Hazelight Studios');
+      expect(hub?.games.map(g=>g.slug).sort()).toEqual(['a-way-out','it-takes-two']);
+    }
+  }
+  for (const change of [{ steam_app_id:1 }, { slug:'other' }, { developer:'Changed' }, { is_adult:true }]) {
+    fakes.rows.mockImplementation(filter => filter === 'id' ? [{...game,...change}] : []);
+    expect(await loadDeveloperHub('hazelight')).toBeNull();
+  }
+});
+
+it('resolves the existing Valheim hub even after the corrected name replaces the legacy credit', async () => {
+  vi.stubEnv('DEVELOPER_DIRECTORY_SNAPSHOT_ENABLED', 'true');
+  fakes.directory.mockResolvedValue({ data: { payload: directory(Date.now()) } });
+  for (const developer of ['Dvoid', 'Iron Gate Studio']) {
+    const row = { ...safe, id:'1c43ab96-9e09-494d-86d8-50376b90d906', slug:'valheim', steam_app_id:892970, developer };
+    fakes.rows.mockImplementation(filter => filter === 'developer' ? [row] : []);
+    const result = await loadDeveloperHub('dvoid');
+    expect(result?.name).toBe('Iron Gate Studio');
+    expect(result?.games.map(g=>g.slug)).toEqual(['valheim']);
+    expect(fakes.hub).toHaveBeenCalledWith(expect.arrayContaining([developer]));
+    for (const change of [{ slug:'other' }, { steam_app_id:1 }, { developer:'Dvoid', id:'unrelated' }]) {
+      fakes.rows.mockImplementation(filter => filter === 'developer' ? [{...row,...change}] : []);
+      expect(await loadDeveloperHub('dvoid')).toBeNull();
+    }
+  }
+});

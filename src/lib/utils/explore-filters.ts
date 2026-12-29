@@ -85,7 +85,16 @@ export function discoveryLink(href: string, platform: string) {
 
 export function visibleExploreSorts(type: RawgListType, data?: RawgListResponse) {
   const options = exploreSortOptions(type);
+  // A fallback describes the current result only. Never offer it as a
+  // separate sort that the next healthy request cannot reproduce.
+  if (type === 'genre' && data?.fallbackOrder === 'browse') {
+    return options.map(option => option.value === 'default' ? { ...option, label: 'Browse order' } : option);
+  }
   if (type !== 'best-of-year' || !data) return options;
+  if (data.fallbackOrder === 'reviews') {
+    return options.filter(option => option.value !== 'want-to-play')
+      .map(option => option.value === 'default' ? { ...option, label: 'Review count' } : option);
+  }
   const metrics = data.interestMetrics;
   return options.filter(({ value }) => {
     if (value === 'want-to-play') return metrics?.wantToPlay && (!metrics.additions || metrics.distinct);

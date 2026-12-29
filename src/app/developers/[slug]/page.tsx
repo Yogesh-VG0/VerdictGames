@@ -14,8 +14,10 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const hub = await loadDeveloperHub(slug, true);
   if (!hub) return { title: 'Developer Not Found', robots: { index: false, follow: true } };
   const title = hub.name + ' | Developer Hub';
-  const description = 'Browse ' + hub.gameCount + ' games by ' + hub.name + ', with verdict scores, reviews and platforms.';
-  const url = SITE_URL + '/developers/' + slug;
+  const description = hub.gameCount === 1
+    ? `Explore ${hub.games[0].title} by ${hub.name} on Verdict Games.`
+    : `Browse ${hub.gameCount} games by ${hub.name}, with Verdict scores, reviews and platforms.`;
+  const url = SITE_URL + '/developers/' + hub.slug;
   return { title, description, alternates: { canonical: url }, ...buildSocialMetadata({ title, description, url }) };
 }
 export default async function DeveloperPage({ params }: Props) {
@@ -31,5 +33,5 @@ export default async function DeveloperPage({ params }: Props) {
       score, verdictLabel, confidence, scoreSource, isProvisional, releaseStatus, releaseTiming,
       rawgId, isPreview, trendingReason };
   });
-  return <DeveloperClientPage slug={slug} initialHub={{ name, gameCount, averageScore, games }} />;
+  return <DeveloperClientPage slug={hub.slug} initialHub={{ name, gameCount, averageScore, games }} />;
 }

@@ -146,13 +146,28 @@ export async function inspectRotationJournal(sql) {
   });
 }
 
+// A distinct count cannot exceed the population in a small test catalogue.
+export function dailyRefreshTarget(total) {
+  if (!Number.isSafeInteger(total) || total < 1) throw Error('Invalid catalogue population');
+  return Math.min(total, Math.max(186, Math.ceil(total / 45)));
+}
+
+export function journalCoverageAlerts(journal) {
+  const alerts = [];
+  if (journal.daily_shortfall > 0)
+    alerts.push(`distinct full refreshes below daily target (${journal.day}/${journal.required_per_day})`);
+  if (journal.unproven && journal.week * 45 < journal.total * 7)
+    alerts.push('distinct full refreshes below seven-day pace');
+  return alerts;
+}
+
 export function journalReport(row) {
   const {total, fresh, day, week, expiring_day, expiring_week, journal_bytes, unsealed} = row;
   if (![total, fresh, day, week, expiring_day, expiring_week, journal_bytes, unsealed]
       .every(n => Number.isSafeInteger(n) && n >= 0) ||
       !total || day > week || week + expiring_week > fresh || fresh > total || expiring_day > expiring_week)
     throw Error('Invalid rotation journal coverage');
-  const required = Math.ceil(total / 45);
+  const required = dailyRefreshTarget(total);
   return {
     ...row,
     required_per_day: required,
@@ -230,8 +245,8 @@ export function enrichmentReport(row) {
     throw Error('Invalid field coverage');
   return { ...row, field_backlog:total-field_fresh,
     field_week_deficit:Math.max(0,Math.ceil(total*7/45)-field_week),
-    full_day_deficit:Math.max(0,Math.ceil(total/45)-row.full_day),
-    backlog:total-fresh, required_per_day:Math.ceil(total/45),
+    full_day_deficit:Math.max(0,dailyRefreshTarget(total)-row.full_day),
+    backlog:total-fresh, required_per_day:dailyRefreshTarget(total),
     distinct_week_floor:Math.ceil(total*7/45),
     below_pace:week*45<total*7 && fresh<total };
 }

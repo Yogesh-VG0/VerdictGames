@@ -12,3 +12,12 @@ export function withdrawnCatalogueFallback(pathname: string) {
   if (path !== false && !isWithdrawn(createHash('sha256').update(path).digest('hex'))) return null;
   return deniedCatalogueResponse();
 }
+
+// Check the embedded game before serializing a public feed, including rows
+// returned by an older PostgREST snapshot. Never expose a missing relationship.
+export function visibleCatalogueGame(game: unknown): boolean {
+  if (!game || typeof game !== 'object' || !('slug' in game)) return false;
+  const slug = game.slug;
+  return typeof slug === 'string' && slug.trim() === slug && !!slug && !slug.includes('/')
+    && slug !== '.' && slug !== '..' && !withdrawnCatalogueFallback('/game/' + slug);
+}

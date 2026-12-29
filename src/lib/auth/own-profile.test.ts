@@ -50,3 +50,22 @@ describe('private profile recovery', () => {
     } finally { vi.useRealTimers(); }
   });
 });
+
+it('reports profile read and bootstrap throttling only for the current session without retrying', async () => {
+  for (const bootstrap of [false, true]) {
+    const request = vi.fn<typeof fetch>();
+    if (bootstrap) request.mockResolvedValueOnce(new Response(null, { status: 404 }));
+    request.mockResolvedValueOnce(new Response(null, { status: 429 }));
+    const limited = vi.fn();
+    expect(await loadOwnProfile(profile.id, () => true, request, limited)).toBeNull();
+    expect(limited).toHaveBeenCalledOnce();
+    expect(request).toHaveBeenCalledTimes(bootstrap ? 2 : 1);
+  }
+  let current = true;
+  const limited = vi.fn();
+  await loadOwnProfile(profile.id, () => current, async () => {
+    current = false;
+    return new Response(null, { status: 429 });
+  }, limited);
+  expect(limited).not.toHaveBeenCalled();
+});

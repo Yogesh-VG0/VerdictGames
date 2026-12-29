@@ -1,7 +1,7 @@
 import {slotPace,inspectSlotOutcomes,rotationGateAlerts,reserveYield,enrichmentAlerts,inspectEnrichmentWindow,inspectSteamCollection,inspectStorefrontReceipts} from './lib/catalogue-receipts.mjs';
 import {vercelRotation} from '../ops/maintenance-cron/vercel-rotation.mjs';
 import { inspectReviewSnapshot } from './lib/review-rotation.mjs';
-import { inspectCoverageSnapshot, inspectRotationJournal, rotationReach } from './lib/enrichment-capacity.mjs';
+import { inspectCoverageSnapshot, inspectRotationJournal, journalCoverageAlerts, rotationReach } from './lib/enrichment-capacity.mjs';
 import { essentialClaims, readClaimAudit } from '../ops/maintenance-cron/audit-slots.mjs';
 import { appendFileSync } from 'node:fs';
 import { connectDb, closeDb } from './lib/db-connect.mjs';
@@ -191,8 +191,7 @@ try {
       if (journal.journal_bytes >= journal.journal_limit) stale.push('refresh journal capacity exhausted');
       else if (journal.journal_bytes >= journal.journal_limit * 0.8)
         console.warn('::warning title=Refresh journal capacity::At least 80% used. Review retention and recovery before the writer reaches its limit.');
-      if (journal.unproven && journal.daily_shortfall && journal.week * 45 < journal.total * 7)
-        stale.push('distinct journal-backed coverage below both daily and weekly targets');
+      stale.push(...journalCoverageAlerts(journal));
     } catch {
       summary.push('', 'Sealed journal coverage unavailable. No credit inferred from timestamps or slot counts.');
       stale.push('sealed journal coverage unavailable');

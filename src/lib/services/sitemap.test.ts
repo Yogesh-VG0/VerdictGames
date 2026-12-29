@@ -11,8 +11,8 @@ vi.mock('@/lib/supabase/server', () => ({
     rpc: () => ({
       abortSignal: async () => ({
         data: {
-          version: 2, complete: true, count: 5, sitemapRevision: '1', withdrawalRevision: '1',
-          paths: ['/game/public', '/developers/studio', '/developers/unknown', '/lists/changed', '/profile/removed'],
+          version: 2, complete: true, count: 8, sitemapRevision: '1', withdrawalRevision: '1',
+          paths: ['/game/public', '/developers/studio', '/developers/unknown', '/developers/iron-gate-studio', '/developers/hazelight', '/developers/hazelight-studios', '/lists/changed', '/profile/removed'],
         },
       }),
     }),
@@ -47,6 +47,9 @@ describe('cold sitemap reads', () => {
     const urls = (await loadSitemap()).map(page => new URL(page.url).pathname);
     expect(urls).toContain('/game/public');
     expect(urls).toContain('/developers/studio');
+    expect(urls).toContain('/developers/dvoid');
+    expect(urls.filter(p => p.startsWith('/developers/hazelight'))).toEqual(['/developers/hazelight']);
+    expect(urls).not.toContain('/developers/iron-gate-studio');
     expect(urls).not.toContain('/developers/unknown');
     expect(urls.filter(path => /^\/(profile|lists)\//.test(path))).toEqual([]);
     expect(from).not.toHaveBeenCalled();
@@ -55,9 +58,11 @@ describe('cold sitemap reads', () => {
   it('filters settled withdrawals from certified game and studio URLs', async () => {
     vi.stubEnv('SITEMAP_SNAPSHOT_ENABLED', 'true');
     denied.add('/game/public');
+    denied.add('/developers/dvoid');
     denied.add('/developers/studio');
     const paths = (await loadSitemap()).map(page => new URL(page.url).pathname);
     expect(paths).not.toContain('/game/public');
+    expect(paths).not.toContain('/developers/dvoid');
     expect(paths).not.toContain('/developers/studio');
   });
 

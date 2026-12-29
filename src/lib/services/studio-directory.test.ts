@@ -49,3 +49,13 @@ it('retains the reviewed studio spellings and aliases without normalizing unrela
   expect(buildStudioDirectory([...rows, { ...game, developer: 'Arena.Net' }]).some(row => row.slug === 'arenanet')).toBe(false);
   expect(rows.map(row => row.developer)).toEqual(names);
 });
+
+it('links the shared studio cards to their canonical developer routes', () => {
+  const entries = buildStudioDirectory([
+    { ...game, id:'da6747a1-9066-4368-bc54-12e7363b14a3', slug:'a-way-out', steam_app_id:1222700, developer:'Electronic Arts' },
+    { ...game, slug:'split-fiction', developer:'Hazelight' },
+    { ...game, id: valheimDeveloper.id, slug:'valheim', steam_app_id:892970, developer:'Dvoid' },
+  ]);
+  expect(entries.map(({ slug, count })=>[slug,count])).toEqual([['hazelight',2],['dvoid',1]]);
+  expect(studioPage(entries, { q:'Hazelight Studios' }).total).toBe(1);
+});
