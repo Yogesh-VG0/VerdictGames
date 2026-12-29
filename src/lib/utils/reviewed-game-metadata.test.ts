@@ -18,6 +18,26 @@ const row = {
 const now = Date.parse('2026-12-23T12:00Z');
 
 describe('store evidence and role safety',()=>{
+  it('distinguishes the Book of Demons studio from its console port team',()=>{
+    const book={id:'17eb8f9a-f308-42b5-beec-868abcca819d',slug:'book-of-demons',steam_app_id:449960,
+      title:'Book of Demons',developer:'SONKA',publisher:'505 Games',rawg_id:10638,igdb_id:22747,
+      platforms:['PlayStation 4','Xbox One','Nintendo Switch','PC'],release_date:'2018-12-13',
+      cover_image:'cover',has_art:true};
+    expect(reviewedGameMetadata(book)).toEqual({developer:'Thing Trunk',publisher:'Thing Trunk'});
+    const game=mapGameRowAt({...row,...book} as unknown as GameRow,now);
+    expect(game).toMatchObject({developer:'Thing Trunk',publisher:'Thing Trunk',platforms:book.platforms,
+      releaseDate:book.release_date,reviewCount:row.review_count});
+    expect(getGameNotices(game)[0].body).toMatch(/SONKA.*505 Games/);
+    expect(getGameNotices({...game,steamAppId:1})).toEqual([]);
+    expect(getGameNotices({...game,rawgId:2})).toEqual([]);
+    expect(reviewedHubMemberships.some(([id,,,,name])=>id===book.id && name==='Thing Trunk')).toBe(true);
+    expect(reviewedStoreDevelopers.some(([id])=>id===book.id)).toBe(false);
+    expect(buildStudioDirectory([book])).toEqual([{name:'Thing Trunk',slug:'thing-trunk',count:1,sample:book.title}]);
+    expect(sitemapRowPaths('games',book)).toEqual(['/game/book-of-demons','/developers/thing-trunk']);
+    for(const change of [{id:'other'},{slug:'other'},{steam_app_id:1},{igdb_id:2},{rawg_id:3},{title:'Book of Demons Deluxe'}])
+      expect(reviewedGameMetadata({...book,...change})).toEqual({});
+    expect(reviewedGameMetadata({...book,developer:'New team',publisher:'New label'})).toEqual({});
+  });
   it('keeps Terraria PC credits consistent across cards, studios and sitemap without changing score eligibility',()=>{
     const terraria={id:'3c3b1bf3-cb8b-49c2-a2e0-5f8d9aae73c2',slug:'terraria',steam_app_id:105600,
       developer:'Engine Software',publisher:'505 Games',title:'Terraria',igdb_id:1879,rawg_id:422,

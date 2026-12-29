@@ -163,15 +163,23 @@ export const reviewedTitles = [
 // https://505games.com/games/terraria/
 const terrariaPC = {
   id: '3c3b1bf3-cb8b-49c2-a2e0-5f8d9aae73c2', slug: 'terraria', app: 105600,
-  rawg: 422, igdb: 1879, previous: '505 Games', publisher: 'Re-Logic',
+  title: 'Terraria', rawg: 422, igdb: 1879, previous: '505 Games', publisher: 'Re-Logic',
   previousStudio: 'Engine Software', developer: 'Re-Logic',
 };
+
+// https://store.steampowered.com/app/449960/Book_of_Demons/
+// https://505games.com/book-of-demons-is-coming-to-console/
+const pcCredits = [terrariaPC, {
+  id: '17eb8f9a-f308-42b5-beec-868abcca819d', slug: 'book-of-demons', app: 449960,
+  title: 'Book of Demons', rawg: 10638, igdb: 22747, previous: '505 Games', publisher: 'Thing Trunk',
+  previousStudio: 'SONKA', developer: 'Thing Trunk',
+}];
 
 // Current store publisher for a changed credit. Match the recorded value so
 // that later source or editorial changes take precedence.
 // https://store.steampowered.com/app/513710/SCUM/
 export const reviewedPublishers = [
-  terrariaPC,
+  ...pcCredits,
   { id: '84b47c7c-6ef0-4afd-8e52-30f73259f080', slug: 'scum', app: 513710, previous: 'Devolver Digital', publisher: 'Gamepires' },
 ];
 
@@ -192,11 +200,10 @@ export function reviewedGameMetadata(row) {
   const renamed = reviewedTitles.find(entry => exact(entry) && entry.previous === row.title);
   if (renamed) patch.title = renamed.title;
   const published = reviewedPublishers.find(entry => exact(entry) && entry.previous === row.publisher &&
-    (entry !== terrariaPC || terrariaIdentity(row)));
+    (!('previousStudio' in entry) || pcIdentity(row, entry)));
   if (published) patch.publisher = published.publisher;
-  if (exact(terrariaPC) && row.developer === terrariaPC.previousStudio && terrariaIdentity(row)) {
-    patch.developer = terrariaPC.developer;
-  }
+  const pc = pcCredits.find(entry => exact(entry) && row.developer === entry.previousStudio && pcIdentity(row, entry));
+  if (pc) patch.developer = pc.developer;
   // Storefront and IGDB 5574 distinguish the current PC credits from
   // Telltale's 2016 console publishing credit. Preserve legacy platforms.
   if (row.id === '0cc4b64d-b705-4e87-92e5-e8dd03ba8e9b' && row.slug === '7-days-to-die' &&
@@ -214,10 +221,10 @@ export function reviewedGameMetadata(row) {
 
 // The studio directory has only the catalogue ID, slug and Steam app. Check
 // additional evidence whenever it is available on a richer projection.
-function terrariaIdentity(row) {
-  return (row.title == null || row.title === 'Terraria') &&
-    (row.rawg_id == null || row.rawg_id === terrariaPC.rawg) &&
-    (row.igdb_id == null || row.igdb_id === terrariaPC.igdb);
+function pcIdentity(row, entry) {
+  return (row.title == null || row.title === entry.title) &&
+    (row.rawg_id == null || row.rawg_id === entry.rawg) &&
+    (row.igdb_id == null || row.igdb_id === entry.igdb);
 }
 
 // Verified on 2026-12-20 against the exact Steam app's English appdetails.
@@ -395,7 +402,8 @@ const coDevelopers = [
 ];
 /** @type {typeof reviewedStoreDevelopers} */
 export const reviewedHubMemberships = [...reviewedStoreDevelopers, ...coDevelopers,
-  [terrariaPC.id, terrariaPC.slug, terrariaPC.app, terrariaPC.previousStudio, terrariaPC.developer],
+  ...pcCredits.map(entry => /** @type {[string,string,number,string,string]} */ (
+    [entry.id, entry.slug, entry.app, entry.previousStudio, entry.developer])),
 ];
 
 /** @param {Parameters<typeof reviewedGameMetadata>[0]} row */
