@@ -1,4 +1,3 @@
-import { watchCatalogue } from './catalogue-watchdog.mjs';
 import { watchPublicHealth } from './public-health-watchdog.mjs';
 import { slots, externalOwns, matchesSlot, parsePlan, workflowCron } from "./slots.mjs";
 import { dispatchCredential } from "./dispatch-credential.mjs";
@@ -26,10 +25,6 @@ export async function dispatchScheduled(controller, env, {
       ['observe', 'enabled'].includes(env.PUBLIC_HEALTH_WATCHDOG) &&
       !Object.keys(slots).some(cron => matchesSlot(cron, time))) {
     return watchPublicHealth(env, { send, now, deadline: time + maxDispatchAgeMs });
-  }
-  if ((minute === 9 || minute === 51) && ['observe', 'enabled'].includes(env.CATALOGUE_WATCHDOG) &&
-      !Object.keys(slots).some(cron => matchesSlot(cron, time))) {
-    return watchCatalogue(env, { send, now });
   }
   const plan = parsePlan(env.CATALOGUE_EXTERNAL_CRON_PLAN);
   const cron = plan?.schedules.find(schedule => matchesSlot(schedule, time));
