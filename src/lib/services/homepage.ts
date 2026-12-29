@@ -584,7 +584,7 @@ export async function fetchHeroCandidates(limit = HOMEPAGE_HERO_FETCH_TARGET): P
   try {
     return await boundedHomepageRead(2200, async () => {
       const [discovery,releaseRanking] = await measureHomepagePhase('provider_snapshot', () =>
-        Promise.allSettled([readPublishedOnly(),readHomepageReleaseRanking()]));
+        Promise.allSettled([readPublishedOnly(),readHomepageReleaseRanking(today)]));
       const snapshot=[...(discovery.status==='fulfilled'?discovery.value.results:[]),...(releaseRanking.status==='fulfilled'?releaseRanking.value?.results || []:[])];
       const upcoming = selectHeroDiscoveryCandidates(snapshot,today);
       if(!upcoming.length)return fallback;
