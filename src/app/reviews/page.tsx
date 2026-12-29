@@ -80,14 +80,17 @@ export default function ReviewsPage() {
     return () => clearTimeout(timer);
   }, [steamGameQuery]);
 
+  const suggest = source === "steam" && showSuggestions && debouncedSteamQuery.length >= 2
+    && debouncedSteamQuery === steamGameQuery.trim();
   const suggestionsQuery = useQuery({
-    queryKey: ["gameSuggestions", debouncedSteamQuery],
-    queryFn: () => searchGames({ query: debouncedSteamQuery, page: 1 }),
-    enabled: source === "steam" && debouncedSteamQuery.length >= 2 && showSuggestions,
+    queryKey: ["gameSuggestions", suggest ? debouncedSteamQuery : null],
+    queryFn: ({ signal }) => searchGames({ query: debouncedSteamQuery, page: 1 }, signal),
+    retry: false,
+    enabled: suggest,
     staleTime: 30_000,
   });
 
-  const suggestions = showSuggestions && debouncedSteamQuery === steamGameQuery.trim()
+  const suggestions = suggest
     ? suggestionsQuery.data?.items ?? [] : [];
 
   function selectSteamGame(game: Game) {
@@ -278,7 +281,7 @@ export default function ReviewsPage() {
           {/* Game search */}
           <form
             className="flex gap-2"
-            onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setShowSuggestions(false); }}
+            onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) { setShowSuggestions(false); setResolveEdition(false); } }}
             onKeyDown={(e) => {
               if (e.key !== "Escape" || !showSuggestions) return;
               steamSearch.current?.focus();

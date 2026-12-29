@@ -1,3 +1,4 @@
+import { eligibleHeroDiscoveryItems } from '@/lib/utils/homepageHero';
 import { compactPublicCache } from './compact-public-cache';
 import { getRawgCommunityRanking } from '@/lib/external/rawg';
 import { getServerSupabase } from '@/lib/supabase/server';
@@ -28,7 +29,17 @@ async function read(type:'all-time'|'popular-in-year',year:number) {
     return {results:value.results,fetchedAt:new Date().toISOString()};
   } catch(error) {if(stored)return stored;throw error;}
 }
-export const readHomepageReleaseRanking=compactPublicCache(async()=>await readStoredCommunityRanking('popular-in-year',new Date().getUTCFullYear()) || null,['homepage-release-ranking-v1'],{revalidate:300,tags:['public-explore']});
+// Key the release window by the same UTC day used to choose the hero.
+// Keep every eligible row. The upcoming feed wins duplicate IDs and may
+// change the final four picks. Explore still needs the complete cohort.
+export const readHomepageReleaseRanking = compactPublicCache(async (day: string) => {
+  const stored = await readStoredCommunityRanking('popular-in-year', Number(day.slice(0, 4)));
+  if (!stored) return null;
+  return {
+    fetchedAt: stored.fetchedAt,
+    results: eligibleHeroDiscoveryItems(stored.results, day),
+  };
+}, ['homepage-release-ranking-v2'], { revalidate: 300, tags: ['public-explore'] });
 const cached=compactPublicCache(read,['rawg-community-ranking-v2'],{revalidate:21600,tags:['public-explore']});
 export function readCommunityRanking(type:'all-time'|'popular-in-year',year:number) {
   const normalizedYear=type==='all-time'?0:year;

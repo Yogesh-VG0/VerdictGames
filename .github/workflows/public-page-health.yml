@@ -63,3 +63,11 @@ jobs:
           path: timing.json
           if-no-files-found: error
           retention-days: 7
+
+      # Keep daily monitoring independent of the public availability verdict.
+      - name: Check for delayed or stalled daily catalogue monitoring
+        if: ${{ !cancelled() && github.run_attempt == '1' && (github.event_name == 'schedule' || github.actor_id == vars.CATALOGUE_EXTERNAL_CRON_ACTOR_ID) }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/check-health-schedule.mjs

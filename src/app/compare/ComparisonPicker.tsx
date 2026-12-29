@@ -23,24 +23,29 @@ function GameSearchInput({ value, selectedTitle, onSelect, placeholder, inputId,
   const [query, setQuery] = useState(value);
   const [open, setOpen] = useState(false);
   const [debouncedQuery, setDebouncedQuery] = useState(value);
-  const [active, setActive] = useState(-1);
+  const [position, setActive] = useState<number | "last">(-1);
   useEffect(() => {
     const timer = setTimeout(() => setDebouncedQuery(query), 250);
     return () => clearTimeout(timer);
   }, [query]);
 
+  // Detach immediately on edits and dismissal, even during the debounce.
+  // Steam Reviews requests the same public first page.
+  const term = debouncedQuery.trim();
+  const settled = query.trim() === term;
+  const suggest = open && settled && term.length >= 2;
   const { data: results, isFetching, isError, refetch } = useQuery({
-    queryKey: ["compareSearch", debouncedQuery],
-    queryFn: ({ signal }) => searchGames({ query: debouncedQuery.trim(), page: 1 }, signal),
+    queryKey: ["gameSuggestions", suggest ? term : null],
+    queryFn: ({ signal }) => searchGames({ query: term, page: 1 }, signal),
     retry: false,
-    enabled: open && query === debouncedQuery && debouncedQuery.trim().length >= 2,
+    enabled: suggest,
     staleTime: 30_000,
   });
-  const settled = query === debouncedQuery;
   // Preserve relevance for partial matches, but prefer the title the player typed
   // over a more popular sequel. Keep the shared query cache in its original order.
   const exactTitle = (game: Game) => Number(game.title.trim().toLowerCase() === query.trim().toLowerCase());
-  const suggestions = settled ? results?.items.filter(game => game.slug !== other && !game.isPreview).sort((a, b) => exactTitle(b) - exactTitle(a)).slice(0, 6) ?? [] : [];
+  const suggestions = suggest ? results?.items.filter(game => game.slug !== other && !game.isPreview).sort((a, b) => exactTitle(b) - exactTitle(a)).slice(0, 6) ?? [] : [];
+  const active = position === "last" ? suggestions.length - 1 : position;
   const activeOptionId = open && suggestions[active] ? `${inputId}-option-${active}` : undefined;
   useEffect(() => {
     if (activeOptionId) document.getElementById(activeOptionId)?.scrollIntoView({ block: 'nearest' });
@@ -73,14 +78,19 @@ function GameSearchInput({ value, selectedTitle, onSelect, placeholder, inputId,
         onKeyDown={event => {
           if (event.nativeEvent.isComposing || busy) return;
           if (event.key === 'Escape') { setOpen(false); setActive(-1); }
+          if (!open && settled && term.length >= 2 && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+            event.preventDefault();
+            setOpen(true);
+            setActive(event.key === 'ArrowDown' ? 0 : "last");
+            return;
+          }
           if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && suggestions.length) {
             event.preventDefault(); setOpen(true);
             const forward = event.key === 'ArrowDown';
-            setActive(index => {
-              if (index < 0 || index >= suggestions.length) return forward ? 0 : suggestions.length - 1;
-              const step = forward ? 1 : -1;
-              return (index + step + suggestions.length) % suggestions.length;
-            });
+            const step = forward ? 1 : -1;
+            setActive(active < 0 || active >= suggestions.length
+              ? (forward ? 0 : suggestions.length - 1)
+              : (active + step + suggestions.length) % suggestions.length);
           }
           if (event.key === 'Enter' && open && active >= 0 && suggestions[active]) { event.preventDefault(); choose(suggestions[active]); }
         }}
@@ -96,8 +106,8 @@ function GameSearchInput({ value, selectedTitle, onSelect, placeholder, inputId,
         </button>
       )}
       {open && query.trim().length >= 2 && (!settled || isFetching) && <p role="status" className="mt-2 text-xs text-secondary">Searching games…</p>}
-      {open && settled && debouncedQuery.trim().length >= 2 && isError && <p role="alert" className="mt-2 text-sm text-secondary">Search could not be loaded. <button onClick={() => refetch()} className="underline">Try again</button></p>}
-      {open && settled && !isFetching && !isError && debouncedQuery.trim().length >= 2 && results && !suggestions.length && <p role="status" className="mt-2 text-sm text-secondary">{results.items.some(game => game.slug === other) ? "Already selected. Choose a different game." : "No matching games. Try another title."}</p>}
+      {suggest && isError && <p role="alert" className="mt-2 text-sm text-secondary">Search could not be loaded. <button onClick={() => refetch()} className="underline">Try again</button></p>}
+      {suggest && !isFetching && !isError && results && !suggestions.length && <p role="status" className="mt-2 text-sm text-secondary">{results.items.some(game => game.slug === other) ? "Already selected. Choose a different game." : "No matching games. Try another title."}</p>}
       {open && suggestions.length > 0 && (
         <div id={`${inputId}-options`} role="listbox" aria-label={placeholder} className="relative sm:absolute sm:top-full mt-1 left-0 right-0 z-40 max-h-60 overflow-auto rounded-xl bg-surface border border-border shadow-2xl">
           {suggestions.map((g, index) => (
