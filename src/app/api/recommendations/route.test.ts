@@ -34,6 +34,16 @@ describe('private homepage recommendations', () => {
   });
   afterEach(() => vi.unstubAllEnvs());
   const request = () => GET(new NextRequest('http://127.0.0.1/api/recommendations?context=homepage&limit=20&exclude=shown'));
+  it('excludes ambiguous game links even when the row passes ranking checks', async () => {
+    const original = games[2].slug;
+    try {
+      games[2].slug = 'ambiguous%2fslug';
+      const { data } = await (await request()).json();
+      expect(data.games.map((game: { slug: string }) => game.slug).sort()).toEqual(['action', 'owned', 'shown']);
+    } finally {
+      games[2].slug = original;
+    }
+  });
   it('labels empty-library picks generic and refills with an earlier-rail game after unique picks', async () => {
     const response = await request();
     expect(response.headers.get('Cache-Control')).toContain('private, no-store');

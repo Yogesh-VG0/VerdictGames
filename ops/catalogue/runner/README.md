@@ -1,5 +1,0 @@
-# Retained service browser check
-
-For retained renewals only, the GitHub runner passes the two authorized service responses to a separate Chromium process. It inherits no deployment credentials. The browser replays the service document, timing and content security policy with the local files whose hashes were already compared to the Worker. Other requests are denied. It must open the desktop sign-in dialog and mobile search control on the canonical game and developer documents, respectively. No login is submitted. This checks interactive rendering, separate from real account transitions, live API responses or public DNS.
-
-The private receipt contains the generation, paths, viewport widths, control names and file counts. The browser has 30 seconds. A missing proof, wrong generation, broken control, failed required file or hydration exception stops retention and invokes the existing rollback policy. The commit step checks the receipt again. Keep an installed Chrome on the runner and use the locked playwright-core version in this directory.

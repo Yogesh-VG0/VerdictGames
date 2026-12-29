@@ -1,5 +1,15 @@
 # Catalogue operations
 
+The catalogue offload was retired on 29 December 2026. Its source workflow, scheduled dispatch and overdue alert have been removed. The earlier implementation is available at the Git tag `archive/catalogue-offload-2026-12-29`. Do not run the archived publication instructions against a live project.
+
+The application still uses the discovery index and ranking helpers in this directory. The scheduled maintenance workflow also depends on storefront checks, player observations and publication validation. Preserve the withdrawal ledger for rollback compatibility. Removing an unused source file does not authorize deleting a Worker or changing a database.
+
+Use `.github/workflows/scheduled-maintenance.yml` for current job definitions. Check the matching database receipt before counting a completed refresh. The daily catalogue health workflow checks freshness and the public health workflow checks delivery independently.
+
+## Historical procedures
+
+The material below documents the previous architecture. It includes experiments, rollback instructions and separately controlled recovery procedures. It does not authorize running any of them.
+
 Use the application commit that passed deployment checks. Keep source anchors, recovery archives, publication journals and credentials in private storage. The tools in this directory run on demand. The native scheduler retains ownership until the separate scheduler handoff passes acceptance.
 
 Stage the reviewed sitemap, Newest, dirty capture and mutation guard SQL with `prepare-tokyo-destination.mjs stage <checkout> <commit> <new-private-directory>`. Its `run-local` mode accepts a dedicated loopback database only. Use `prepare-project-recovery.mjs` for sealing staged recovery files and verifying a downloaded copy. Complete the restore and parity checks independently before acting on a backup.

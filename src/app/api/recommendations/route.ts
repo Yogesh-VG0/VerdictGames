@@ -1,3 +1,4 @@
+import { visibleCatalogueGame } from "@/lib/catalogue-withdrawal-fallback";
 /**
  * GET /api/recommendations — Personalized game recommendations
  *
@@ -141,7 +142,7 @@ async function loadRecommendations(request: NextRequest) {
     // Quality filter: require image, decent description, non-provisional, public safe
     let rows = (data ?? []).filter((r) => {
       // Public safety + media readiness
-      if (!isPublicSafeGame(r)) return false;
+      if (!visibleCatalogueGame(r) || !isPublicSafeGame(r)) return false;
       if (!hasUsableCardImage(r)) return false;
       // Exclude provisional / coming soon
       if ((r as GameRow & { is_provisional?: boolean }).is_provisional) return false;

@@ -45,12 +45,12 @@ const triggerStyle = "flex min-h-11 w-full items-center justify-center gap-2 rou
 export default function LibraryStatusSelector({ gameId, title, onAuthRequired }: {
   gameId: string; title: string; onAuthRequired: () => void;
 }) {
-  const { user, loading, hasSession } = useAuth();
+  const { user, loading, hasSession, refreshUser, profileThrottled } = useAuth();
   if (!user) return (
     <button type="button" className={triggerStyle} disabled={loading}
-      onClick={hasSession ? () => window.location.reload() : onAuthRequired}>
+      onClick={hasSession ? () => void refreshUser() : onAuthRequired}>
       <Plus aria-hidden="true" className="size-4 shrink-0" />
-      {hasSession ? "Retry library" : "Add to Library"}
+      {hasSession ? (profileThrottled ? "Retry in a minute" : "Retry library") : "Add to Library"}
     </button>
   );
   return <SavedStatus key={user.id + gameId} account={user.id} gameId={gameId} title={title} />;

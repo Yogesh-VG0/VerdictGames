@@ -63,14 +63,24 @@ export default function NewsPage() {
       </div>
 
       {isLoading ? (
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-3" aria-hidden="true">
-          {Array.from({ length: 9 }, (_, index) => (
-            <div key={index} className={"rounded-xl bg-surface motion-safe:animate-pulse " +
-              (!index ? "overflow-hidden" : index < 3 ? "h-24 overflow-hidden md:h-auto" : "h-24 md:col-span-3")}>
-              {index < 3 && <div className="aspect-video bg-surface-2" />}
-              <div className="m-4 h-16 rounded-lg bg-surface-2" />
-            </div>
-          ))}
+        <div className="space-y-5 md:space-y-7 motion-safe:animate-pulse" aria-hidden="true">
+          <div className="grid gap-4 md:grid-cols-3 md:gap-5">
+            {[0, 1, 2].map(index => (
+              <div key={index} className={index ? "flex items-start gap-3 sm:gap-4 md:block" : ""}>
+                <div className={"aspect-video shrink-0 rounded-lg bg-surface-2 " +
+                  (index ? "w-[29%] sm:w-36 md:w-full" : "w-full")} />
+                <div className={"h-16 flex-1 rounded-lg bg-surface-2 " + (index ? "md:mt-3" : "mt-3")} />
+              </div>
+            ))}
+          </div>
+          <div className="grid gap-x-7 lg:grid-cols-2">
+            {Array.from({ length: 6 }, (_, index) => (
+              <div key={index} className="flex items-start gap-3 border-t border-border py-3 sm:gap-4 lg:py-4">
+                <div className="aspect-video w-[29%] shrink-0 rounded-lg bg-surface-2 sm:w-36 lg:w-32 xl:w-40" />
+                <div className="h-16 flex-1 rounded-lg bg-surface-2" />
+              </div>
+            ))}
+          </div>
         </div>
       ) : (
         <>
@@ -96,7 +106,7 @@ export default function NewsPage() {
           {selected !== "All" && (
             <button
               onClick={() => navigate("All", 1)}
-              className="mt-3 text-xs text-accent hover:underline"
+              className="mt-3 min-h-11 px-3 text-sm text-accent hover:underline"
             >
               Clear filter
             </button>

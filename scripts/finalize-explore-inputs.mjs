@@ -1,3 +1,4 @@
+import { localDatabaseContainer } from './lib/local-database-container.mjs';
 // Default: verify only. Publication requires an explicit separate approval flag.
 // Every value comparison has <=100 source/input rows; source writes between
 // snapshots keep their projection atomic through the reviewed AFTER trigger.
@@ -40,7 +41,7 @@ if(hosted){
 if(dockerLocal){assert.ok(/^(npipe:|unix:)/.test(execFileSync('docker',['context','inspect','--format','{{.Endpoints.docker.Host}}'],{encoding:'utf8'}).trim()));assert.match(address.pathname,/^\/verdict_(perf_[0-9]{8}|replay_[a-f0-9]{12})$/);}
 const sql=dockerLocal?null:postgres(address.href,{max:1,prepare:false,connect_timeout:5,ssl:hosted?'require':false});
 async function transaction(statement,write=false){
- if(dockerLocal){const run=spawnSync('docker',['exec','-i','supabase_db_Verdict_Games','psql','-X','-qAt','-v','ON_ERROR_STOP=1','-U','postgres','-d',address.pathname.slice(1)],{input:`BEGIN ${write?'':'READ ONLY'}; SET LOCAL lock_timeout='500ms'; SET LOCAL statement_timeout='3s'; ${statement}; COMMIT;`,encoding:'utf8',maxBuffer:2*1024*1024,timeout:15000});
+ if(dockerLocal){const run=spawnSync('docker',['exec','-i',localDatabaseContainer(),'psql','-X','-qAt','-v','ON_ERROR_STOP=1','-U','postgres','-d',address.pathname.slice(1)],{input:`BEGIN ${write?'':'READ ONLY'}; SET LOCAL lock_timeout='500ms'; SET LOCAL statement_timeout='3s'; ${statement}; COMMIT;`,encoding:'utf8',maxBuffer:2*1024*1024,timeout:15000});
   if(run.status!==0){const error=new Error('Local validation stopped');error.code='LOCAL_SQL';throw error;}const rows=run.stdout.split('\n').filter(x=>x.startsWith('{'));assert.equal(rows.length,1);return JSON.parse(rows[0]);}
  return sql.begin(async tx=>{if(!write)await tx`SET TRANSACTION READ ONLY`;await tx`SET LOCAL lock_timeout='500ms'`;await tx`SET LOCAL statement_timeout='3s'`;const [row]=await tx.unsafe(statement);return row.result;});
 }

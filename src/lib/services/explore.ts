@@ -102,7 +102,7 @@ async function readCataloguePool(type: RawgListType, year: number, genre: string
 }
 
 const definitions: Record<RawgListType, string> = {
-  'best-of-year': 'Upcoming or awaiting full release; RAWG library additions measure interest, not wishlists. Release dates are provider-reported.',
+  'best-of-year': 'Saved upcoming games and Early Access titles awaiting full release. Release dates may change.',
   'popular-in-year': 'Released games from the selected year with at least 100 reviews. Verdict ranking balances scores with review confidence; popularity uses review volume. Alphabetical and date options use the selected order.',
   'all-time': 'VerdictGames Top 250: released primary games with at least 100 reviews, ordered by confidence-weighted Verdict ranking. Editions are deduplicated.',
   recent: 'Catalogue releases from the last 30 UTC days, including today. Calendar also lists scheduled dates and later platform launches. Added to catalogue uses the date the record was added.',
@@ -353,7 +353,7 @@ export async function loadExplore(type: RawgListType, page = 1, pageSize = 20, y
         added: 0, toplay: 0, playing: 0, owned: 0, platforms: game.platforms, genres: game.genres, screenshots: [], clip: null,
       }));
       return { count: saved.total, page, pageSize: saved.pageSize, hasNext: saved.hasMore, items: visible,
-        source: 'catalogue', degraded: true, definition: 'Verified genre matches in Browse relevance order.',
+        source: 'catalogue', degraded: true, fallbackOrder: 'browse', definition: 'Genre matches in Browse relevance order.',
         notice: verified ? 'Genre rankings are temporarily unavailable. Showing genre and tag matches in Browse order.'
           : 'Genre rankings are temporarily unavailable. Showing catalogue matches in Browse order.' };
     }
@@ -387,5 +387,8 @@ export async function loadExplore(type: RawgListType, page = 1, pageSize = 20, y
   const offset = (page - 1) * pageSize;
   const visible = items.slice(offset, offset + pageSize);
   return { count: items.length, page, pageSize, hasNext: offset + pageSize < items.length, items: visible, source, fetchedAt,
-    degraded: type === 'best-of-year', definition: definitions[type] };
+    degraded: type === 'best-of-year',
+    ...(type === 'best-of-year' && (sort === 'default' || sort === 'popular')
+      ? { fallbackOrder: 'reviews', definition: 'Saved upcoming games ordered by review count, including reviews from Early Access. Review volume does not measure wishlists.' }
+      : { definition: definitions[type] }) };
 }

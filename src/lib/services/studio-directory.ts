@@ -1,4 +1,4 @@
-import { listedStudioName, matchesStudioName, studioDisplayName } from '@/lib/utils/studio-display.mjs';
+import { canonicalStudioSlug, listedStudioName, matchesStudioName, studioDisplayName } from '@/lib/utils/studio-display.mjs';
 import { slugify } from '@/lib/utils/slugify';
 import { developerHubCredits } from '@/lib/utils/reviewed-game-metadata.mjs';
 import { GAME_DETAIL_SLUG_REDIRECTS } from '@/lib/utils/game-slug-redirects.mjs';
@@ -28,7 +28,7 @@ export function buildStudioDirectory(rows: StudioSource[]) {
     for (const credit of developerHubCredits(row)) {
       const name = studioDisplayName(credit);
       if (!listedStudioName(name)) continue;
-      const slug = slugify(name);
+      const slug = canonicalStudioSlug(slugify(name));
       const existing = studios.get(slug);
       if (existing && existing.name.toLowerCase() !== name.toLowerCase()) collisions.add(slug);
       if (credited.has(slug)) continue;

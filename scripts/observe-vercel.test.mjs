@@ -36,6 +36,26 @@ test('rejects mismatched origin, stale regeneration, broken details and anonymou
     await assert.rejects(run((i,r)=>{if(i===index)alter(r);}));
   }
 });
+test('diagnoses the failed probe without publishing response content or arbitrary errors', async () => {
+  const { deliveryFailure } = await import('./observe-vercel.mjs');
+  for (const [index,alter,reason] of [
+    [0,r=>r.headers.age='3601','home regeneration'],
+    [0,r=>r.body=r.body.replace(chunk,'wrong.js'),'home asset pin'],
+    [0,r=>r.headers['set-cookie']='private','home provider or cookie'],
+    [1,r=>r.status=429,'detail HTTP 429'],
+    [1,r=>r.body='<title>private</title></html>','detail identity'],
+    [2,r=>r.body='{"success":true}','anonymous denial body'],
+    [2,r=>r.body='{"success":false,"data":false}','anonymous denial body'],
+    [2,r=>r.body='private','anonymous denial body'],
+    [2,r=>r.headers['cache-control']='private, no-store-fake','anonymous cache policy'],
+  ]) {
+    await assert.rejects(run((i,r)=>{ if(i===index)alter(r); }),error => deliveryFailure(error) === reason);
+  }
+  await assert.rejects(run(undefined,{send:async()=>{throw Error('private');}}),
+    error => deliveryFailure(error) === 'home transport');
+  assert.equal(deliveryFailure(Error('private')), 'unclassified');
+});
+
 test('Vercel sampling cannot request a paired renewal',()=>{
   const workflow=readFileSync('.github/workflows/scheduled-maintenance.yml','utf8');
   const job=workflow.slice(workflow.indexOf('needs: [resolve, run, public-expiry]'),workflow.indexOf('uses: ./.github/workflows/prepare-protected-pair.yml'));
@@ -95,37 +115,4 @@ test('daily monitor flags a missed slot even after yesterday ran eight hours lat
   assert.equal(dailyHealth([busy],now-600000).status,'pending');
   for(const invalid of [{event:'workflow_dispatch'},{head_branch:'other'},{workflow_id:1},{updated_at:'2030-01-01'}])
     assert.throws(()=>dailyHealth([{...fresh,...invalid}],now));
-});
-
-import {sourceHealth} from './check-source-health.mjs';
-
-test('an independent source check never treats a fresh checkpoint as a renewed service',()=>{
-  const now=Date.parse('2026-12-29T08:37:00Z');
-  const ago=minutes=>new Date(now-minutes*60000).toISOString();
-  const success={id:7,head_repository:{full_name:'Yogesh-VG0/VerdictGames'},head_branch:'main',
-    workflow_id:472136651,path:'.github/workflows/catalogue-source.yml',created_at:ago(10),
-    run_attempt:1,status:'completed',conclusion:'success'};
-  const source={name:'sealed-source-v1',workflow_run:{id:7},expired:false,expires_at:ago(-720),size_in_bytes:5000};
-  const clock=age=>({...source,name:'service-clock-v1-'+(now-age*60000)});
-  const observe=(artifacts,runs=[success])=>sourceHealth(path=>{
-    if(path.startsWith('workflows/'))return {workflow_runs:runs};
-    assert.equal(path,'runs/7/artifacts?per_page=10');
-    return {artifacts,total_count:artifacts.length};
-  },()=>now);
-  assert.deepEqual(observe([source]),{run:7,sourceMinutes:10,serviceMinutes:null,issues:[]});
-  assert.deepEqual(observe([source,clock(12)]).issues,[]);
-  assert.deepEqual(observe([source,clock(240)]).issues,['retained service renewal overdue']);
-  assert.deepEqual(observe([source,clock(360)]).issues,['retained service expired']);
-  for(const clocks of [[clock(-1)],[clock(1),clock(2)],[{...clock(1),expired:true}],[{...clock(1),name:'service-clock-v1-x'}]])
-    assert.deepEqual(observe([source,...clocks]).issues,['invalid service clock']);
-  for(const artifacts of [[],[source,source],[{...source,workflow_run:{id:8}}],[{...source,size_in_bytes:0}]])
-    assert.deepEqual(observe(artifacts).issues,['missing or invalid source checkpoint']);
-  assert.deepEqual(observe([{...source,expires_at:ago(-10)}]).issues,['checkpoint near expiry']);
-  assert.deepEqual(observe([source],[{...success,created_at:ago(195)}]).issues,['source check overdue']);
-  assert.deepEqual(observe([source],[{...success,run_attempt:2}]).issues,['no successful first attempt']);
-  assert.deepEqual(observe([source],[success,{...success,id:8,created_at:ago(2),conclusion:'failure'}]).issues,
-    ['latest job unsuccessful']);
-  assert.deepEqual(observe([source],[success,{...success,id:9,created_at:ago(50),status:'queued',conclusion:null}]).issues,
-    ['stalled job']);
-  assert.throws(()=>observe([source],[{...success,head_branch:'different'}]));
 });

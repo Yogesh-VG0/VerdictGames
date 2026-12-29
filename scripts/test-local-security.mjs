@@ -27,8 +27,8 @@ function privateHeaders(response) {
     check(response.headers.get(name)?.includes('no-store'), `${name} prohibits shared storage`);
   }
 }
-async function api(path, user) {
-  const response = await fetch(`${app}${path}`, { headers: { 'x-forwarded-for': localClientIp, ...(user ? { cookie: user.cookie } : {}) } });
+async function api(path, user, extraHeaders = {}) {
+  const response = await fetch(`${app}${path}`, { headers: { ...extraHeaders, 'x-forwarded-for': localClientIp, ...(user ? { cookie: user.cookie } : {}) } });
   assert.ok(response.headers.get('content-type')?.includes('application/json'), 'Expected application JSON');
   return { response, body: await response.json() };
 }
@@ -265,11 +265,50 @@ try {
   const profileAfter = (await api(`/api/profile/${a.username}`)).body.data;
   check(profileAfter.gamesReviewed === 0 && !profileAfter.recentActivity.some(item => item.id === `review-${review.id}`),
     'profile count and rating activity reflect deletion');
-  const following = await mutate('/api/follow', b, { targetProfileId: a.profileId, action: 'follow', follower_id: a.profileId });
+  const relationship = (caller, target) => api('/api/follow?target=' + target.profileId, caller,
+    { 'x-expected-profile-id': caller?.profileId ?? '' });
+  check((await relationship(null, a)).response.status === 401, 'follow status requires authentication');
+  const staleFollow = await mutate('/api/follow', b, { expectedProfileId: a.profileId, targetProfileId: a.profileId, action: 'follow' });
+  check(staleFollow.response.status === 409 && (await relationship(b, a)).body.data.following === false, 'stale follow rejected');
+  const following = await mutate('/api/follow', b, { expectedProfileId: b.profileId, targetProfileId: a.profileId, action: 'follow', follower_id: a.profileId });
   check(following.response.ok && following.body.data.following, 'follow mutation uses verified caller');
   const persistedFollow = await admin.from('follows').select('follower_id').eq('following_id', a.profileId).eq('follower_id', b.profileId).single();
   check(persistedFollow.data?.follower_id === b.profileId, 'spoofed follower ID is ignored');
-  const update = await mutate('/api/profile/settings', b, { display_name: 'Updated local player', role: 'admin' }, 'PATCH');
+  const status = await relationship(b, a);
+  check(status.body.data.following && status.response.headers.get('cache-control').includes('no-store'), 'private follow status');
+  check((await relationship(a, b)).body.data.following === false, 'follow status is directional');
+  const removed = await mutate('/api/follow', b, { expectedProfileId: b.profileId, targetProfileId: a.profileId, action: 'unfollow' });
+  check(removed.response.ok && (await relationship(b, a)).body.data.following === false, 'unfollow persisted');
+  const settings = '/api/profile/settings';
+  const signedOut = await api(settings);
+  check(signedOut.response.status === 401, 'anonymous settings are denied');
+  privateHeaders(signedOut.response);
+  const before = await api(settings, b);
+  check(before.body.data.id === b.profileId &&
+    !['role', 'auth_id', 'email', 'recentActivity'].some(key => key in before.body.data),
+    'editor receives only its own profile fields');
+  privateHeaders(before.response);
+  const stale = await mutate(settings, b, { expectedProfileId: a.profileId, display_name: 'Stale draft' }, 'PATCH');
+  check(stale.response.status === 409, 'a draft from the previous account cannot update the new account');
+  privateHeaders(stale.response);
+  const rejected = await mutate(settings, b, { expectedProfileId: b.profileId, avatar_url:'https://example.invalid/track' }, 'PATCH');
+  check(rejected.response.status === 400, 'direct avatar URL rejected');
+  const after = await api(settings, b);
+  check(after.body.data.display_name === before.body.data.display_name &&
+    after.body.data.avatar_url === before.body.data.avatar_url, 'rejected edits leave the profile unchanged');
+  const { default: sharp } = await import('sharp');
+  const photo = await sharp({ create:{ width:4, height:4, channels:3, background:'blue' } }).png().toBuffer();
+  avatarPaths.push(b.id + '.webp');
+  const update = await mutate(settings, b, {
+    expectedProfileId: b.profileId, display_name:'Updated local player', role:'admin',
+    avatar:photo.toString('base64'), contentType:'image/png',
+  }, 'PATCH');
+  privateHeaders(update.response);
+  const saved = await api(settings, b);
+  check(saved.body.data.avatar_url?.includes('/' + b.id + '.webp?') &&
+    saved.body.data.display_name === 'Updated local player', 'single save persists the new photo and display name together');
+  const photoRead = await admin.storage.from('avatars').download(b.id + '.webp');
+  check(!photoRead.error && photoRead.data.type === 'image/webp', 'storage receives a decoded and re-encoded WebP');
   check(update.response.ok, 'presentation profile update still works');
   check((await api('/api/auth/me', b)).body.data.role === 'user', 'presentation update cannot smuggle administrator role');
   const limiterClient = `127.4.${parseInt(run.slice(0, 2), 16)}.${parseInt(run.slice(2, 4), 16)}`;

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { reviewWindow, reviewOrder, reviewCoverage, inspectReviewSnapshot } from './review-rotation.mjs';
+import { reviewCompanionSource, reviewWindow, reviewOrder, reviewCoverage, inspectReviewSnapshot } from './review-rotation.mjs';
 
 const env = { PRIMARY_JOB: 'refresh-player-counts', CATALOGUE_BOUNDED_STEAM_REVIEWS: 'true',
   STEAM_REVIEW_ROTATION: 'v1', STEAM_REVIEW_CLAIMED: 'true', CATALOGUE_SCOPED_PUBLICATION_HOLD: 'false',
@@ -223,4 +223,23 @@ test('review deadline preserves the separate job receipt and never retries', asy
     else assert.equal(await pending,null);
     assert.equal(calls,1);
   }
+});
+
+test('link a claimed review probe to its parent without labelling it a standalone slot', () => {
+  const now = start + 3 * 3600000;
+  const probe = { ...slot(now), GITHUB_ACTIONS: 'true', GITHUB_RUN_ID: '123',
+    CATALOGUE_BUDGET_JOB: 'refresh-steam-reviews', CATALOGUE_SCOPED_PUBLICATION_HOLD: 'true' };
+  const expected = { github_run_id: '123', parent_slot: probe.AUTOMATIC_SLOT };
+  assert.deepEqual(reviewCompanionSource(probe, now), expected);
+  assert.equal(reviewWindow(probe, now), null);
+  for (const flag of ['GITHUB_ACTIONS', 'GITHUB_RUN_ID', 'CATALOGUE_BUDGET_JOB', 'PRIMARY_JOB',
+    'STEAM_REVIEW_CLAIMED', 'CATALOGUE_BOUNDED_STEAM_REVIEWS', 'AUTOMATIC_SLOT']) {
+    assert.deepEqual(reviewCompanionSource({ ...probe, [flag]: undefined }, now), {});
+  }
+  assert.deepEqual(reviewCompanionSource({ ...probe, GITHUB_RUN_ID: '123x' }, now), {});
+  assert.deepEqual(reviewCompanionSource(probe, now + 31 * 60000), {});
+  const offHour = { ...probe, AUTOMATIC_SLOT: slot(start).AUTOMATIC_SLOT };
+  assert.deepEqual(reviewCompanionSource(offHour, start), {});
+  assert.deepEqual(reviewCompanionSource({ ...offHour, ...env }, start),
+    { ...expected, parent_slot: offHour.AUTOMATIC_SLOT });
 });

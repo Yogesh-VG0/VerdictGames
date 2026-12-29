@@ -1,3 +1,4 @@
+import { localDatabaseContainer } from './lib/local-database-container.mjs';
 // Replays app migrations and drills backup/restore in newly created databases
 // inside the existing local Docker server. Never targets or resets its main DB.
 import assert from 'node:assert/strict';
@@ -8,12 +9,7 @@ import path from 'node:path';
 
 const endpoint = execFileSync('docker', ['context', 'inspect', '--format', '{{.Endpoints.docker.Host}}'], { encoding: 'utf8' }).trim();
 assert.ok(endpoint.startsWith('npipe:') || endpoint.startsWith('unix:'), 'Replay requires a local Docker socket');
-const workdir = process.env.VERDICT_TEST_SUPABASE_WORKDIR;
-const project = workdir
-  ? /^project_id\s*=\s*"([A-Za-z0-9_-]+)"\s*$/m.exec(readFileSync(path.resolve(workdir, 'supabase/config.toml'), 'utf8'))?.[1]
-  : 'Verdict_Games';
-assert.ok(project, 'Local Supabase project identity is unavailable');
-const container = 'supabase_db_' + project;
+const container = localDatabaseContainer();
 const id = randomBytes(6).toString('hex');
 const replay = `verdict_replay_${id}`;
 const restored = `verdict_restore_${id}`;

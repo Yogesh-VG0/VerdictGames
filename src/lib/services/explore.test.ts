@@ -256,6 +256,7 @@ describe('Explore catalogue regressions', () => {
     expect(state.portraits).not.toHaveBeenCalled();
     expect(result.items[0].metricSource).toBe('rawg');
     expect(result.items[0].added).toBe(23);
+    expect(visibleExploreSorts('best-of-year', result)[0].label).toBe('Library additions');
   });
   it('uses stored records on a provider failure without inventing RAWG counters', async () => {
     state.upcoming.mockRejectedValue(new Error('429'));
@@ -263,6 +264,27 @@ describe('Explore catalogue regressions', () => {
     const result = await loadExplore('best-of-year');
     expect(result.degraded).toBe(true);
     expect(result.items[0]).toMatchObject({ added: 0, toplay: 0, metricSource: 'catalogue' });
+  });
+  it('labels the actual catalogue order during an interest outage and respects a manual sort', async () => {
+    state.upcoming.mockRejectedValue(new Error('offline'));
+    state.rows = ['Alpha', 'Bravo'].map((title, i) => ({ title, slug: title.toLowerCase(), id: String(i + 1),
+      release_date: '2099-01-01', cover_image: 'poster.jpg', review_count: 10 + i, tags: [], genres: [] }));
+    const saved = await loadExplore('best-of-year');
+    expect(saved.items.map(game => game.name)).toEqual(['Bravo', 'Alpha']);
+    expect(saved.definition).toContain('review count');
+    expect(saved.definition).not.toContain('library additions');
+    const sorts = visibleExploreSorts('best-of-year', saved);
+    expect(sorts[0]).toEqual({ label: 'Review count', value: 'default' });
+    expect(sorts.some(option => option.value === 'want-to-play')).toBe(false);
+    const named = await loadExplore('best-of-year', 1, 20, 2026, 'action', 'name-asc');
+    expect(named.items.map(game => game.name)).toEqual(['Alpha', 'Bravo']);
+    expect(named.definition).not.toContain('review count');
+    expect(visibleExploreSorts('best-of-year', named).some(option => option.value === 'default')).toBe(false);
+  });
+  it('labels Browse relevance only when the genre ranking falls back to Browse', () => {
+    const saved = { source:'catalogue' as const, count:0, page:1, pageSize:20, hasNext:false, items:[] };
+    expect(visibleExploreSorts('genre', saved)[0].label).toBe('Popularity by reviews');
+    expect(visibleExploreSorts('genre', { ...saved, fallbackOrder: 'browse' })[0].label).toBe('Browse order');
   });
   it('excludes a locally verified full release from provider TBA discovery without changing remaining interest counts',async()=>{
     state.rows=[{rawg_id:1,slug:'released',release_status:'released',tags:['Early Access'],cover_image:'https://images.igdb.com/igdb/image/upload/t_cover_big/co123.jpg'}];
