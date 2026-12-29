@@ -1,6 +1,7 @@
 // Real local renders with public game metadata and disposable fixture records.
 // Supply an existing Playwright runtime; no app dependency or production write.
 import assert from 'node:assert/strict';
+import { checkNewsLayout } from './lib/check-news-layout.mjs';
 import { randomUUID } from 'node:crypto';
 import { readFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
@@ -126,6 +127,7 @@ try {
   assert.ifError(list.error); lists.push(list.data.id);
   assert.ifError((await admin.from('list_items').insert(ids.slice(0, 4).map((game_id, position) => ({ list_id: list.data.id, game_id, position })))).error);
   browser = await chromium.launch({ channel: 'chrome', headless: true });
+  if (phase === 'after' && !supplemental) await checkNewsLayout(browser, base, output);
   if (phase === 'after' && !supplemental) {
     const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
     try {
