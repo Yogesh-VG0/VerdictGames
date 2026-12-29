@@ -100,7 +100,9 @@ export function createCatalogueWorker(
           res.headers.has('content-encoding')
         )
           return deny();
-        if (res.status === 404 && !flight && !picker && !env.PRIVATE_READBACK) {
+        if (res.status === 404 && !flight && !picker &&
+            (!env.PRIVATE_READBACK || typeof env.onMissingDocument === 'function')) {
+          await res.body?.cancel();
           missing = true;
         } else {
           if (res.status !== 200 || !res.body) return deny();

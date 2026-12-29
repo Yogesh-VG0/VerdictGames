@@ -96,3 +96,51 @@ test('pinned HTML and Flight are distinct and never shared',async()=>{
     assert.equal(seen.url,'https://www.verdict.games/game/a');
   }
 });
+
+test('expiry returns a document once to the guarded site without reading the expired pack',async()=>{
+  const service={fetch(){throw Error('unexpected retry')}};
+  const expires=Date.now()-1000;
+  const read=catalogueOrigin(service,key,{...release,expires,capturedAt:expires-21600000});
+  for(const path of ['/game/a','/developers/b']){
+    const res=await read(request(path));
+    assert.equal(res.status,307);
+    assert.equal(res.headers.get('cache-control'),'private, no-store');
+    assert.equal(res.headers.get('vercel-cdn-cache-control'),'no-store');
+    const target=new URL(res.headers.get('location'));
+    assert.equal(target.href,'https://www.verdict.games'+path+'?__vg_dynamic=1');
+    assert.equal((await read(request(path+target.search))).status,404);
+    for(const rule of catalogueTrialRoutes([path],release.deployment)){
+      assert.ok(rule.missing.some(x=>x.type==='query' && target.searchParams.has(x.key)));
+    }
+    for(const headers of [{cookie:'session=x'},{authorization:'test'},{'x-vg-origin':'invalid'},
+        {rsc:'1','x-deployment-id':release.deployment},{'next-router-prefetch':'1'}]){
+      const rejected=await read(request(path,headers));
+      assert.ok(rejected.status>=400);
+      assert.equal(rejected.headers.has('location'),false);
+    }
+  }
+  assert.equal((await read(request('/vg-catalogue/_next/static/chunks/client.js'))).status,404);
+});
+
+test('previous deployment can fetch only its verified browser graph within the current lease',async()=>{
+  const prior='vgcat-'+'d'.repeat(32);
+  const prefix='/vg-catalogue/_next/static/';
+  const old=prefix+'chunks/previous.js', next=prefix+'chunks/next.js', font=prefix+'media/a.woff2';
+  const assets={[prior]:{[old]:true,[font]:true},[release.deployment]:{[next]:true,[font]:true}};
+  const calls=[];
+  const service={fetch(req){
+    calls.push(req.url);
+    return new Response('client',{headers:{'cache-control':'public, max-age=31536000, immutable'}});
+  }};
+  const read=catalogueOrigin(service,key,{...release,assets});
+  for (const path of [old+'?dpl='+prior,next+'?dpl='+release.deployment,font])
+    assert.equal((await read(request(path))).status,200);
+  for (const path of [old+'?dpl='+release.deployment,next+'?dpl='+prior,old+'?dpl='+prior+'&v=1',
+    old+'?dpl=vgcat-'+'e'.repeat(32),prefix+'chunks/unknown.js','/game/a?dpl='+prior])
+    assert.equal((await read(request(path))).status,404);
+  assert.equal((await read(request('/game/a',{rsc:'1','x-deployment-id':prior}))).status,404);
+  const expires=Date.now()-1;
+  const expired=catalogueOrigin(service,key,{...release,assets,expires,capturedAt:expires-21600000});
+  assert.equal((await expired(request(old+'?dpl='+prior))).status,503);
+  assert.deepEqual(calls,[old,next,font].map(p=>'https://www.verdict.games'+p));
+});

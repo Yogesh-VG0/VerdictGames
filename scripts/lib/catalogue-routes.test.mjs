@@ -142,6 +142,31 @@ test('packed Worker checks the live revision after asset I/O and never falls bac
     assert.equal((await worker.fetch(request(path), { ...absent, PRIVATE_READBACK: true })).status, 503);
     assert.equal((await worker.fetch(request(path, { rsc: '1', 'x-deployment-id': deployment }), absent)).status, 503);
     assert.deepEqual(events.splice(0), ['missing', 'missing']);
+    const { catalogueHandler, catalogueIngress } = await import('./catalogue-ingress.mjs');
+    const probe = {generation,deployment,capturedAt:source.capturedAt,expires:source.capturedAt+21600000};
+    // Node's Request does not implement Cloudflare's cf extension.
+    const adapter = { fetch(req,bindings) {
+      Object.assign(req,{cf:{clientAcceptEncoding:'gzip'}});
+      return worker.fetch(req,bindings);
+    }};
+    const access='d'.repeat(64);
+    const trial=()=>Object.assign(new Request(catalogueIngress+path,{headers:{
+      'x-vg-origin':access,'x-vg-catalogue-trial':deployment,
+    }}),{cf:{clientAcceptEncoding:'gzip'}});
+    const origin = catalogueHandler(adapter,absent,{},access,probe);
+    const back = await origin(trial());
+    assert.equal(back.status,307);
+    assert.equal(back.headers.get('location'),'https://www.verdict.games'+path+'?__vg_dynamic=1');
+    assert.deepEqual(events.splice(0), ['missing','ledger']);
+    deny=true;
+    const withdrawn = await origin(trial());
+    assert.equal(withdrawn.status,503);
+    assert.equal(withdrawn.headers.has('location'),false);
+    assert.deepEqual(events.splice(0), ['missing','ledger']);
+    deny=false;
+    const offline = catalogueHandler(adapter,{...absent,LEDGER:null},{},access,probe);
+    assert.equal((await offline(trial())).status,503);
+    assert.deepEqual(events.splice(0), []);
     const unreachable = createCatalogueWorker(config, async () => {
       events.push('offline');
       throw Error('origin unavailable');
@@ -210,6 +235,31 @@ test('delivery build binds the route inventory, client and source and starts wit
   const receipt = stageCatalogueDelivery(out, full);
   assert.equal(receipt.active, false);
   assert.equal(receipt.worker.files, 2);
+  const priorId='vgcat-'+'8'.repeat(32);
+  const oldManifest=Buffer.from(JSON.stringify([['chunks/old.js',hash('prior')]]));
+  fs.writeFileSync(join(root,'chunks/old.js'),'prior');
+  const previous={root,manifest:oldManifest,
+    checked:{...checked,client:hash(oldManifest),deployment:priorId},
+    release:{...approved,generation:hash('old catalogue'),deployment:priorId,
+      capturedAt:capturedAt-21600000,expires:capturedAt}};
+  const paired=join(root,'paired');
+  stageCatalogueDelivery(paired,{...full,previous});
+  const { inspectTrial } = await import('./catalogue-preview.mjs');
+  const { singleSlotDelivery } = await import('./catalogue-single-slot.mjs');
+  const { catalogueDeliveryDigest } = await import('./catalogue-schedule.mjs');
+  const { graphs }=inspectTrial(full.current,previous);
+  const tree=catalogueDeliveryDigest(paired);
+  const bundle=opts=>({outputFiles:[{text:opts.stdin.contents.replace("'sealed:catalogue'",'"sealed:catalogue"')}]});
+  assert.throws(()=>singleSlotDelivery(paired,tree,[graphs[0],{...graphs[1],deployment}],bundle,true,true),
+    /deployment drift/);
+  singleSlotDelivery(paired,tree,graphs,bundle,true,true);
+  const wrapper=fs.readFileSync(join(paired+'-single','worker/index.mjs'),'utf8');
+  const probe=JSON.parse(wrapper.split(', probe=')[1].split(';')[0]);
+  assert.deepEqual(probe.assets,{
+    [deployment]:{'/vg-catalogue/_next/static/chunks/a.js':true},
+    [priorId]:{'/vg-catalogue/_next/static/chunks/old.js':true},
+  });
+  assert.equal(wrapper.includes(previous.release.generation),false);
   assert.equal(receipt.client.files, 1);
   assert.deepEqual(fs.readdirSync(join(out,'client/public')).sort(), ['_headers','vg-catalogue']);
   assert.deepEqual(fs.readdirSync(join(out,'catalogue')).sort(), ['index.mjs','wrangler.json']);

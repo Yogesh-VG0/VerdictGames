@@ -194,8 +194,9 @@ export function catalogueRouter({
         ctx,
       );
       if (res === admittedMissingPack) {
-        if (history || flight || selection || env.PRIVATE_READBACK || Date.now() >= expires)
-          return closed();
+        if (history || flight || selection || Date.now() >= expires) return closed();
+        if (env.PRIVATE_READBACK)
+          return typeof env.onMissingDocument === 'function' ? env.onMissingDocument() : closed();
         // A single same-zone document request. The origin checks visibility
         // again and keeps its own authentication, rate and withdrawal rules.
         const fallback = await dynamic(new Request(req, {
