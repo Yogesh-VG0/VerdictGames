@@ -1,5 +1,5 @@
 import { storeReleasePatch } from './store-release-history.mjs';
-import { isLegacySharedSteamListing } from './steam-identity.mjs';
+import { hasDisputedSteamEdition, isLegacySharedSteamListing } from './steam-identity.mjs';
 import { isReviewedIgdbMismatch, reviewedIgdbMetadata } from './reviewed-igdb-identity.mjs';
 
 // Reviewed against the publisher and exact Steam edition. Apply only to the
@@ -329,7 +329,9 @@ function reviewedFields(row) {
     const offerUrl = `https://store.steampowered.com/app/${row.steam_app_id}`;
     const steamUrl = isVerifiedSharedOffer && (row.steam_url === offerUrl || row.steam_url?.startsWith(`${offerUrl}/`))
       ? row.steam_url : null;
-    return { steam_app_id: null, steam_url: steamUrl, ...(platformEvidence && { platforms: platformEvidence.platforms }) };
+    return { steam_app_id: null, steam_url: steamUrl,
+      ...(hasDisputedSteamEdition(row.slug,row.steam_app_id) && {is_free:null,monetization:"Unknown"}),
+      ...(platformEvidence && { platforms: platformEvidence.platforms }) };
   }
   if (row.id === 'f0d0773a-dd03-4ea8-bdeb-a2ccf24b457f' && row.slug === 'zeus-poseidon' &&
     row.rawg_id === 15446 && hasConflictingIgdbIdentity(row.steam_app_id, row.igdb_id)) {

@@ -37,6 +37,12 @@ describe('Explore catalogue regressions', () => {
       expect(pages[0].items[1]).toMatchObject({released:'2026-12-11',earlyAccess:false});
     } finally { vi.restoreAllMocks(); }
   });
+  it('keeps mixed commercial review counts off older SQL pages', async () => {
+    state.compact = { count:1, rows:[{slug:'deltarune-itch',steam_app_id:1671210,review_count:96223}] };
+    const page = await loadExplore('genre',1,20,2026,'action','popular');
+    expect(page.items).toEqual([]);
+  });
+
   it('ranks direct intent separately from additions before pagination and excludes missing counts', async () => {
     const counts = [0, undefined, 4, 17, 4, -2, 2.5, 31];
     state.upcoming.mockResolvedValue({count:counts.length, results:counts.map((toplay, index) => ({
