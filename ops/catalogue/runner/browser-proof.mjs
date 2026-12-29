@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { chromium } from 'playwright-core';
+import { currentBrowserGraph } from './browser-gate.mjs';
 
 const site = 'https://www.verdict.games';
 const prefix = '/vg-catalogue/_next/static/';
@@ -10,13 +11,17 @@ const paths = ['/game/portal-2', '/developers/wooden-crow'];
 
 // Replay the service-binding responses with the independently qualified
 // asset set. No browser request, including a redirect, can reach a provider.
-export async function inspectHydration(pages, receipt, directory) {
+export async function inspectHydration(pages, receipt, directory, manifest) {
   assert.deepEqual(pages.map(p => p.path), paths);
   const entries = readdirSync(directory, {recursive:true, withFileTypes:true});
   assert.ok(entries.every(entry => entry.isFile() || entry.isDirectory()));
   const files = new Set(entries.filter(entry => entry.isFile()).map(entry =>
     relative(directory,join(entry.parentPath,entry.name)).replaceAll('\\','/')));
   assert.equal(files.size, receipt.client.files);
+  const current = currentBrowserGraph(receipt, manifest, name => {
+    assert.ok(files.has(name));
+    return readFileSync(join(directory, name));
+  });
   const browser = await chromium.launch({channel:'chrome', headless:true,
     args:['--host-resolver-rules=MAP * ~NOTFOUND','--disable-background-networking']});
   const results = [];
@@ -44,7 +49,7 @@ export async function inspectHydration(pages, receipt, directory) {
         }
         if (url.pathname.startsWith(prefix)) {
           const name = url.pathname.slice(prefix.length);
-          if (files.has(name) && Object.hasOwn(mime,name.split('.').at(-1))) {
+          if (current(name, url.search) && Object.hasOwn(mime,name.split('.').at(-1))) {
             assets.add(name);
             return route.fulfill({body:readFileSync(join(directory,name)), contentType:mime[name.split('.').at(-1)]});
           }
@@ -60,6 +65,7 @@ export async function inspectHydration(pages, receipt, directory) {
           errors.push('hydration');
       });
       await page.goto(target,{waitUntil:'domcontentloaded'});
+      assert.deepEqual(errors,[]);
       assert.equal(await page.locator('link[rel=canonical]').getAttribute('href'),target);
       assert.ok(await page.title());
       assert.ok(await page.evaluate(gen => performance.getEntriesByType('navigation')[0].serverTiming
