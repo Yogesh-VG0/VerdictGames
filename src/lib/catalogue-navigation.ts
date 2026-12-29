@@ -28,13 +28,25 @@ export function openDynamicPage(router: { push: (href: string) => void }, href: 
   else router.push(href);
 }
 
+// Callback handlers consume one-time codes. They must receive a document
+// request, never a Flight fetch or a history entry with the old code.
+export function replaceAuthPage(router: { replace: (href: string) => void }, href: string) {
+  const target = new URL(href, location.origin);
+  const callback = target.pathname === '/api/auth/callback';
+  if (!href.startsWith('/') || target.origin !== location.origin ||
+      (!callback && target.pathname !== '/reset-password')) {
+    throw new Error('Unexpected authentication destination');
+  }
+  if (callback || usesCatalogueDocuments()) location.replace(target.href);
+  else router.replace(target.pathname + target.search);
+}
+
 // Let the edge reselect the document using the browser's current cookies.
 // A recovery session must reach the password form without an intervening refresh.
 export function finishAuthNavigation(
-  router: { push: (href: string) => void; refresh: () => void },
-  action: 'password' | 'confirmed' | 'recovery' | 'logout',
+  router: { refresh: () => void },
+  action: 'password' | 'confirmed' | 'logout',
 ) {
-  if (action === 'recovery') return openDynamicPage(router, '/reset-password');
   if (usesCatalogueDocuments()) location.reload();
   else if (action === 'confirmed') router.refresh();
 }
