@@ -21,3 +21,18 @@ test('a delayed activation or exceeded cumulative budget invalidates the observa
     { queries: 96 }, { bytes: 1000001 }, { bytes: NaN }, { queries: null }])
     assert.throws(() => verifyFreshness(proof, { ...record, ...change }, 3000));
 });
+test('a separately verified origin can share only a later observation of identical modules',async()=>{
+  const {verifyPair}=await import('./freshness.mjs');
+  const qa={...proof,wrapper:'e'.repeat(64),catalogue:'f'.repeat(64),current:'a'.repeat(64),
+    previous:null,capturedAt:0,files:12000,closedVersion:'683e0161-ae45-4c1c-a01d-d1a633ac833b'};
+  const copy={...qa,id:'b'.repeat(36),files:93,closedVersion:'61242eff-12a8-4e43-a25a-84615a9ee2c1'};
+  const binding={...record,retainedUpload:copy.id};
+  assert.equal(verifyPair(qa,copy,binding,3000).upload,copy.id);
+  assert.equal(binding.upload,qa.id);
+  for(const change of [{active:true},{id:qa.id},{files:2},{files:12001},{verifiedAt:record.started+1},
+      {capturedAt:1},{current:'c'.repeat(64)},{previous:copy.current},{wrapper:qa.catalogue},
+      {closedVersion:qa.closedVersion},{commit:'other'},{generation:'other'}])
+    assert.throws(()=>verifyPair(qa,{...copy,...change},binding,3000));
+  assert.throws(()=>verifyPair(qa,copy,record,3000));
+  assert.throws(()=>verifyPair(qa,copy,binding,record.started+120000));
+});
