@@ -3,7 +3,12 @@
 import { Analytics } from '@vercel/analytics/next';
 import { SpeedInsights } from '@vercel/speed-insights/next';
 
-const excludedPaths = ['/admin', '/api', '/auth', '/library', '/profile', '/reset-password', '/settings'];
+// New routes stay out of analytics until their privacy classification is known.
+const publicPages = new Set([
+  '/', '/about', '/calendar', '/compare', '/deals', '/developers', '/explore',
+  '/free-to-play', '/lists', '/news', '/privacy', '/reviews', '/search', '/terms', '/trending',
+]);
+const publicDetail = /^\/(?:game|developers|lists)\/[a-zA-Z0-9_-]{1,150}$/;
 
 export function redactObservabilityEvent<T extends { url: string }>(event: T): T | null {
   let url: URL;
@@ -13,7 +18,8 @@ export function redactObservabilityEvent<T extends { url: string }>(event: T): T
     return null;
   }
 
-  if (excludedPaths.some(path => url.pathname === path || url.pathname.startsWith(`${path}/`))) {
+  if (url.origin !== 'https://www.verdict.games' || url.username || url.password ||
+      (!publicPages.has(url.pathname) && !publicDetail.test(url.pathname))) {
     return null;
   }
 
