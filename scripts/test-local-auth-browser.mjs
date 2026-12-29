@@ -92,6 +92,22 @@ try {
   });
   // Preserve real browser history in separate tabs across a logout and a
   // different login, without relying on the primary page to clear the DOM.
+  async function checkLibraryThemes(identity, other, width) {
+    for (const colorScheme of ['dark', 'light']) {
+      await page.emulateMedia({ colorScheme });
+      await page.waitForFunction(light => document.documentElement.classList.contains('light') === light,
+        colorScheme === 'light');
+      await page.getByText(identity.title, { exact: true }).first().waitFor();
+      assert.equal(await page.getByText(other.title, { exact: true }).count(), 0);
+      const layout = await page.evaluate(() => ({
+        width: innerWidth,
+        overflow: document.documentElement.scrollWidth > innerWidth,
+      }));
+      assert.deepEqual(layout, { width, overflow: false }, 'Signed-in Library fits the viewport');
+    }
+    await page.emulateMedia({ colorScheme: null });
+  }
+
   async function saveLibrary(title) {
     const tab = await context.newPage();
     await tab.goto('http://127.0.0.1:3100/library');
@@ -203,6 +219,7 @@ try {
     await page.evaluate(async () => {
       await Promise.all(document.getAnimations().filter(animation => animation.effect?.getComputedTiming().iterations !== Infinity).map(animation => animation.finished.catch(() => {})));
     });
+    await checkLibraryThemes(identity, users[1 - index], 1440);
     await page.screenshot({ path: `${output}/privacy-library-${index === 0 ? 'a' : 'b'}.png`, fullPage: true });
     if (index === 0) {
       await page.goto('http://127.0.0.1:3100/admin/scheduler');
@@ -216,6 +233,7 @@ try {
     assert.deepEqual(await page.getByRole('navigation', { name: 'Bottom navigation' }).locator('span').allTextContents(), ['Home', 'Explore', 'Browse', 'Library', 'You'], 'Signed-in destinations stay stable');
     const you = page.getByRole('navigation', { name: 'Bottom navigation' }).getByRole('link', { name: 'You' });
     assert.ok((await you.getAttribute('href')).startsWith('/profile/'), 'You opens the authenticated profile');
+    await checkLibraryThemes(identity, users[1 - index], 390);
     await page.screenshot({ path: `${output}/privacy-library-mobile-${index === 0 ? 'a' : 'b'}.png` });
     await page.setViewportSize({ width: 768, height: 1024 });
     await page.getByRole('button', { name: 'Open menu', exact: true }).click();
