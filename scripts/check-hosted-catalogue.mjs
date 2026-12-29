@@ -75,7 +75,11 @@ try {
     single = singleSlotDelivery('delivery', catalogueDeliveryDigest('delivery'), graphs, buildSync, env.REHEARSE === 'true', env.SERVICE_RUN === 'true');
     // Only an uploaded, independently read-back private version can become
     // the prior private client. Restore selects successful jobs exclusively.
-    if (env.PRIVATE_STAGE === 'true') client = archiveClient(staged.current);
+    // An inspection upload must not detach a retained pointer from its
+    // authenticated client. Only a committed renewal may rotate that pair.
+    if (env.PRIVATE_STAGE === 'true' && (!prior?.service || env.SERVICE_RUN === 'true')) {
+      client = archiveClient(staged.current);
+    }
   } else {
     phase = 'freshness';
     await anonymousRead(sql, meter, tx => checkPublicDocuments(tx, plan.scope, plan.stamp));
