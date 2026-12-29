@@ -42,6 +42,25 @@ const reviewedEditions = {
   ],
 };
 
+export function isReviewedEdition(slug) {
+  return Object.hasOwn(reviewedEditions, slug);
+}
+
+// A 384-row scan can take longer than a complete list rotation. Only on
+// the reviewed edition's scheduled turn, supplement that shortlist with
+// fresh public IDs. The usual qualification, ranking and exact-match
+// checks still run. Never substitute another title for a missing listing.
+export async function reviewedCandidates(read, slug, shortlist) {
+  if (!isReviewedEdition(slug)) return shortlist;
+  const names = reviewedEditions[slug].map(([name]) => name);
+  const rows = await read(tx => tx`SELECT id, slug, igdb_id, steam_app_id FROM public.games
+    WHERE slug = ANY(${names}::text[]) AND is_adult IS FALSE LIMIT 13`, true);
+  const qualified = new Map(rows.map(row => [row.id, row]));
+  const ordered = reviewedOrder(slug, rows.map(row => row.id), qualified);
+  if (!matchesReviewedEdition(slug, ordered.map(id => qualified.get(id)), [])) return [];
+  return [...new Set([...shortlist.map(row => row.id), ...ordered])].map(id => ({ id }));
+}
+
 // Live score changes can reorder the exact same twelve games. Only order
 // the qualified selection, never fill a missing slot from a stored identity.
 export function reviewedOrder(slug, ids, qualified) {

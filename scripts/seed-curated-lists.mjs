@@ -31,7 +31,7 @@
 
 import { buildSeedHash, publishManagedList } from './lib/curated-publisher.mjs';
 import { nextRegularCuratedList, readCuratedCandidateWindow } from './lib/curated-candidate-window.mjs';
-import { chooseRegularCuratedPlacements, matchesReviewedEdition, reviewedOrder, readAutomaticCuratedPlacements, readCuratedAppearanceCounts,
+import { chooseRegularCuratedPlacements, matchesReviewedEdition, reviewedCandidates, reviewedOrder, readAutomaticCuratedPlacements, readCuratedAppearanceCounts,
   refreshSharedCuratedCandidates } from './lib/shared-curated-candidates.mjs';
 import { ANNUAL_LIST_TARGET, annualReleaseTiming, compareEditorialGames, editorialAnticipation, editorialExclusion, EDITORIAL_GAME_COLUMNS, EDITORIAL_UPCOMING_SNAPSHOT_KEY, matchesEditorialAnticipation, selectEditorialIds } from "../src/lib/utils/editorial-eligibility.mjs";
 import { startRun, finishRun, acquireLock, releaseLock, isInfrastructureDbError } from './lib/scheduler-logger.mjs';
@@ -764,7 +764,7 @@ for (const blueprint of selectedBlueprints) {
     ? await readCuratedCandidateWindow(read, blueprint.slug) : null;
   if (window) candidateCursor = window.nextCursor;
   phase = 'select editorial candidate IDs';
-  const gameRows = shared ? shared.shortlists[blueprint.slug] : await read(tx => {
+  const gameRows = shared ? await reviewedCandidates(read, blueprint.slug, shared.shortlists[blueprint.slug]) : await read(tx => {
     const cohort = window ? tx`WITH games AS MATERIALIZED (
       SELECT id, genres, tags, release_date, score, review_count, cover_image, verdict_label, hltb_main, current_players
       FROM public.games WHERE id = ANY(${window.ids}::uuid[]) AND score >= 70
@@ -791,8 +791,14 @@ for (const blueprint of selectedBlueprints) {
       AND list.is_public AND list.is_system_managed ORDER BY item.position,item.id LIMIT 16`, true) : [];
   const savedIds = saved.map(row => row.game_id);
   const candidateIds = [...new Set([...savedIds, ...gameRows.map(row => row.id)])];
+  if (extraCollections.includes(blueprint) && candidateIds.length > 40) {
+    // The approved twelve plus 24 shortlisted games always fit. Additional
+    // saved identities cannot be the approved edition and must be preserved.
+    skipped++;
+    continue;
+  }
   phase = 'qualify and hydrate editorial games';
-  const qualified = await read(tx => readCanonicalGames(tx, candidateIds, blueprint.slug, anticipation));
+  const qualified = await read(tx => readCanonicalGames(tx, candidateIds, blueprint.slug, anticipation), extraCollections.includes(blueprint));
   const qualifiedById = new Map(qualified.map(game => [game.id, game]));
   const allIds = [...qualifiedById.keys()];
   const retained = savedIds.filter(id => allIds.includes(id));
