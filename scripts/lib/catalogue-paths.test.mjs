@@ -21,3 +21,78 @@ test('reject invalid inventories and expression metacharacters', () => {
     assert.throws(() => cataloguePathPatterns(invalid));
   }
 });
+import { catalogueTrialRoutes } from './catalogue-trial-routes.mjs';
+import { catalogueOrigin, catalogueIngress, privateFields } from './catalogue-ingress.mjs';
+
+const key = 'c'.repeat(64);
+const capturedAt = Date.now() - 1000;
+const release = {deployment:'vgcat-'+'a'.repeat(32),generation:'b'.repeat(64),capturedAt,expires:capturedAt+21600000};
+function request(path='/game/a', extra={}, encoding='gzip') {
+  const req = new Request(catalogueIngress+path,{headers:{
+    'x-vg-origin':key,'x-vg-catalogue-trial':release.deployment,...extra,
+  }});
+  return Object.assign(req,{cf:{clientAcceptEncoding:encoding}});
+}
+
+test('only opt-in GET requests can reach the private trial, within provider limits',()=>{
+  const paths=['/game/a','/developers/b'];
+  const rules=catalogueTrialRoutes(paths,release.deployment);
+  assert.throws(()=>catalogueTrialRoutes(paths,release.deployment,rules.length-1));
+  for(const rule of rules){
+    assert.deepEqual(rule.methods,['GET']);
+    assert.ok(rule.missing.length<=16);
+    for(const field of ['cookie','authorization','x-vg-origin','x-verdict-history'])
+      assert.ok(rule.missing.some(x=>x.key===field));
+    assert.ok(rule.has.some(x=>x.key==='x-vg-catalogue-trial' && x.value==='^'+release.deployment+'$'));
+    assert.equal(rule.transforms[0].args,'$VERDICT_CATALOGUE_ORIGIN_KEY');
+  }
+});
+
+test('reject direct, stale, personal, unsupported and incompatible reads before service execution',async()=>{
+  let calls=0;
+  const service={fetch(){calls++;throw Error()}};
+  const read=catalogueOrigin(service,key,release);
+  for(const h of [...privateFields,'x-verdict-history','x-vg-origin','x-vg-catalogue-trial','next-url','rsc'])
+    assert.equal((await read(request(undefined,{[h]:'1'}))).status,404);
+  for(const path of ['/game/a?x=2','/api/auth/me','/packs/a.bin','/vg-catalogue/private.json'])
+    assert.equal((await read(request(path))).status,404);
+  assert.equal((await read(request(undefined,{},'br, gzip;q=0'))).status,404);
+  for(const expires of [Date.now()-1,release.expires+1])
+    assert.equal((await catalogueOrigin(service,key,{...release,expires})(request())).status,404);
+  assert.equal(calls,0);
+});
+
+test('one private service read, never retry withdrawal, redirect, invalid response or outage',async()=>{
+  let calls=0;
+  for(const status of [403,404,302,503,200]){
+    const read=catalogueOrigin({fetch(req){
+      calls++;
+      assert.equal(req.headers.has('x-vg-origin'),false);
+      assert.equal(req.headers.has('x-forwarded-host'),false);
+      assert.equal(req.headers.get('x-verdict-service-generation'),release.generation);
+      return new Response('private',{status,headers:{'set-cookie':'private'}});
+    }},key,release);
+    const res=await read(request(undefined,{'x-forwarded-host':'attacker.invalid'}));
+    assert.equal(res.status,503);
+    assert.equal(res.headers.get('cdn-cache-control'),'no-store');
+    assert.equal(await res.text(),'');
+  }
+  assert.equal(calls,5);
+});
+
+test('pinned HTML and Flight are distinct and never shared',async()=>{
+  for(const flight of [true,false]){
+    let seen;
+    const read=catalogueOrigin({fetch(req){
+      seen=req;
+      return new Response('bytes',{headers:{'content-type':flight?'text/x-component':'text/html',
+        'content-encoding':'gzip','content-security-policy':"default-src 'self'",
+        'cache-control':'private, no-store','x-nextjs-deployment-id':release.deployment,
+        'server-timing':'verdict-pilot;desc="'+release.generation+'"'}});
+    }},key,release);
+    const res=await read(flight?request('/game/a?_rsc=ok',{rsc:'1','x-deployment-id':release.deployment}):request());
+    assert.equal(res.status,200);
+    assert.equal(seen.headers.has('rsc'),flight);
+    assert.equal(seen.url,'https://www.verdict.games/game/a');
+  }
+});
