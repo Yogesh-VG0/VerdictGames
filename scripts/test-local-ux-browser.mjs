@@ -233,6 +233,12 @@ try {
             await page.waitForURL(url => url.searchParams.get('platform') === 'PC');
             await page.setViewportSize({ width: 320, height });
             await assertPhoneSelectionFits(page.locator('#search-sort-bar'), 'Default');
+            const narrowFacts = await page.locator('main .catalogue-card-facts').evaluateAll(nodes =>
+              nodes.filter(node => node.clientWidth <= 136 && node.children.length > 1)
+                .map(node => node.scrollWidth <= node.clientWidth + 1 &&
+                  node.lastElementChild.getBoundingClientRect().top >= node.firstElementChild.getBoundingClientRect().bottom - 1));
+            assert.ok(narrowFacts.length && narrowFacts.every(Boolean), 'Narrow cards keep facts below the score');
+
             await page.setViewportSize({ width, height });
           }
         }
