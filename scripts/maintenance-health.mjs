@@ -11,7 +11,16 @@ const collector = 'steam-score-correction-collect';
 if (process.env.CATALOGUE_BOUNDED_STEAM_SCORE_CORRECTIONS === 'true') expectations[collector] = 12;
 // Vercel qualification is owned by the existing snapshot job. A successful
 // snapshot is not evidence of an inserted identity or a public release.
-const activeRotation=vercelRotation(process.env);
+let activeRotation=vercelRotation(process.env);
+if (!activeRotation && process.env.CATALOGUE_INDEPENDENT_HEALTH === 'true' && process.env.CATALOGUE_VERCEL_ROTATION) {
+  try {
+    const { resolveWriter } = await import('../ops/maintenance-cron/writer-revision.mjs');
+    console.log('Verified pinned writer configuration '+resolveWriter(process.env));
+    activeRotation=true;
+  } catch {
+    console.error('::error::Writer revision or controller could not be verified');
+  }
+}
 if (activeRotation) Object.assign(expectations, {'re-enrich': 24, 'refresh-upcoming-snapshot':12});
 else if (process.env.CATALOGUE_SCOPED_PUBLICATION_HOLD !== 'true') Object.assign(expectations, {
   're-enrich': 36,

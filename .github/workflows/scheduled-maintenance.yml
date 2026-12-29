@@ -198,6 +198,7 @@ jobs:
       job: ${{ steps.resolve.outputs.job }}
       slot: ${{ steps.resolve.outputs.slot }}
       recovery_slot: ${{ steps.resolve.outputs.recovery_slot }}
+      writer: ${{ steps.resolve.outputs.writer }}
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -260,6 +261,7 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ needs.resolve.outputs.writer || github.sha }}
           persist-credentials: false
 
       - name: Set up Node.js
@@ -267,6 +269,19 @@ jobs:
         with:
           node-version: 24
           cache: npm
+
+      - name: Verify approved enrichment checkout before database access
+        if: needs.resolve.outputs.job == 're-enrich' && (needs.resolve.outputs.writer != '' || vars.CATALOGUE_VERCEL_ROTATION != '')
+        env:
+          EXPECTED_WRITER: ${{ needs.resolve.outputs.writer }}
+          VERDICT_VERCEL_HOME_CHUNK: ${{ vars.VERDICT_VERCEL_HOME_CHUNK }}
+          CATALOGUE_VERCEL_ROTATION: ${{ vars.CATALOGUE_VERCEL_ROTATION }}
+          CATALOGUE_PAIR_POLICY_ENABLED: ${{ vars.CATALOGUE_PAIR_POLICY_ENABLED }}
+          CATALOGUE_ROTATION_CAPACITY: ${{ vars.CATALOGUE_ROTATION_CAPACITY }}
+          CATALOGUE_PUBLISHER_ENABLED: ${{ vars.CATALOGUE_PUBLISHER_ENABLED }}
+          CATALOGUE_SOURCE_MUTATION_GUARD: ${{ vars.CATALOGUE_SOURCE_MUTATION_GUARD }}
+          CATALOGUE_SCOPED_PUBLICATION_HOLD: ${{ vars.CATALOGUE_SCOPED_PUBLICATION_HOLD }}
+        run: node ops/maintenance-cron/writer-revision.mjs
 
       - name: Check slot before database access
         id: lease

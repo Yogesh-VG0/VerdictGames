@@ -13,8 +13,12 @@ export function heldVercelFeed(env) {
 // Only the reviewed application and protected head can make a scoped
 // exception for full enrichment. All other writers retain the global hold.
 export function vercelRotation(env) {
-  return heldVercelFeed(env) &&
-    env.CATALOGUE_VERCEL_ROTATION === env.GITHUB_SHA + ':' + env.VERDICT_VERCEL_HOME_CHUNK;
+  if (!heldVercelFeed(env)) return false;
+  const checked = env.VERIFIED_ENRICHMENT_CHECKOUT;
+  if (checked !== undefined && (env.GITHUB_ACTIONS !== 'true' ||
+      env.GITHUB_WORKFLOW_REF !== 'Yogesh-VG0/VerdictGames/.github/workflows/scheduled-maintenance.yml@refs/heads/main' ||
+      !/^[a-f0-9]{40}$/.test(checked))) return false;
+  return env.CATALOGUE_VERCEL_ROTATION === (checked ?? env.GITHUB_SHA) + ':' + env.VERDICT_VERCEL_HOME_CHUNK;
 }
 
 export function rotationPublisher(env) {

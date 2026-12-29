@@ -9,16 +9,17 @@ const publicationCompatibleJobs = new Set([
 ]);
 const requiredRepo = "Yogesh-VG0/VerdictGames";
 
-function publicationAllows(env, job, automatic=false) {
+const verifiedController = Symbol("verified writer selection");
+function publicationAllows(env, job, automatic=false, writerReady=false) {
   if (env.VERDICT_VERCEL_HOME_CHUNK || env.CATALOGUE_VERCEL_ROTATION) {
     // Admitting Vercel enrichment must not enable other source
     // writers. Keep staging identity proposals in the existing snapshot job.
-    return publicationCompatibleJobs.has(job) || (automatic && job === 're-enrich' && vercelRotation(env));
+    return publicationCompatibleJobs.has(job) || (automatic && job === 're-enrich' && (writerReady === verifiedController || vercelRotation(env)));
   }
   return env.CATALOGUE_SCOPED_PUBLICATION_HOLD !== "true" || publicationCompatibleJobs.has(job);
 }
 
-export async function resolveMaintenance(env, event, now = Date.now(), lookupRunTime = githubRunCreatedAt) {
+export async function resolveMaintenance(env, event, now = Date.now(), lookupRunTime = githubRunCreatedAt, writerReady = false) {
   if (env.GITHUB_REPOSITORY !== requiredRepo || env.GITHUB_REF !== "refs/heads/main") {
     return { reason: "Production maintenance requires the default branch in the canonical repository." };
   }
@@ -78,7 +79,7 @@ export async function resolveMaintenance(env, event, now = Date.now(), lookupRun
     const candidates = cron === hourlyPlayersCron && !handoff
       ? recoveryPlayerSlots(env.CATALOGUE_RECOVERY_PLAYER_ROTATION_WINDOW)
         .filter(candidate => now >= candidate && now - candidate <= maxSlotAgeMs) : [];
-    const nativeRefresh=slots[cron]?.[0]==='re-enrich' && vercelRotation(env);
+    const nativeRefresh=slots[cron]?.[0]==='re-enrich' && (writerReady === verifiedController || vercelRotation(env));
     if (nativeRefresh && !handoff && !nativeRotationPlan(plan))
       return {reason:'Unknown enrichment schedule ownership.'};
     if (handoff || nativeRefresh) {
@@ -119,7 +120,7 @@ export async function resolveMaintenance(env, event, now = Date.now(), lookupRun
         slot === undefined || slot < plan.start))
       return { reason: 'Unqualified Vercel enrichment owner.' };
   }
-  if (!publicationAllows(env, job, true)) {
+  if (!publicationAllows(env, job, true, writerReady)) {
     return { reason: "This job requires the controlled catalogue publication window." };
   }
   return { job, slot: slot === undefined ? undefined : new Date(slot).toISOString(),
@@ -142,7 +143,21 @@ async function githubRunCreatedAt(env) {
 
 async function main() {
   const event = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, "utf8"));
-  const { job, slot, recoverySlot, reason } = await resolveMaintenance(process.env, event);
+  const env = process.env;
+  const scheduled = env.GITHUB_EVENT_NAME === 'schedule' && slots[event.schedule]?.[0] === 're-enrich';
+  const external = event.inputs?.mode === 'external_cron' &&
+    env.GITHUB_ACTOR_ID === env.CATALOGUE_EXTERNAL_CRON_ACTOR_ID &&
+    /T(06|13):47:00[.]000Z$/.test(event.inputs.scheduled_slot_utc);
+  let writer;
+  if ((scheduled || external) && env.CATALOGUE_VERCEL_ROTATION) {
+    const { resolveWriter } = await import('./writer-revision.mjs');
+    writer = resolveWriter(env);
+  }
+  const { job, slot, recoverySlot, reason } = await resolveMaintenance(env,event,Date.now(),githubRunCreatedAt,writer ? verifiedController : false);
+  if (job === 're-enrich' && env.CATALOGUE_VERCEL_ROTATION) {
+    if (!writer) throw Error('Writer checkout unresolved');
+    appendFileSync(env.GITHUB_OUTPUT, 'writer='+writer+'\n');
+  }
   appendFileSync(process.env.GITHUB_OUTPUT, `job=${job ?? ""}\nslot=${slot ?? ""}\nrecovery_slot=${recoverySlot ?? ""}\n`);
   appendFileSync(process.env.GITHUB_STEP_SUMMARY, job ? `### Running \`${job}\`\n` : `${reason}\n`);
 }
