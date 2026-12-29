@@ -8,7 +8,12 @@ vi.mock('@/lib/services/explore-query', () => ({ readCataloguePage: async () => 
 vi.mock('@/lib/supabase/public', () => ({ getPublicSupabase: () => {
   const query: Record<string, unknown> = {};
   for (const name of ['select','in','not','neq','gt','gte','lte','contains','order','limit','abortSignal','range','or']) query[name] = () => query;
-  query.then = (resolve: (value: unknown) => unknown) => Promise.resolve({ data: state.rows, error: null }).then(resolve);
+  let selected:string[]=[];
+  query.select=(fields:string)=>{selected=fields.split(',');return query;};
+  const rows=()=>selected.includes('monetization') && selected.includes('rawg_id')
+    ? state.rows.map(row=>Object.fromEntries(Object.entries(row).filter(([key])=>selected.includes(key))))
+    : state.rows;
+  query.then = (resolve: (value: unknown) => unknown) => Promise.resolve({ data: rows(), error: null }).then(resolve);
   return { from: () => query };
 } }));
 import { readReleaseTimings } from './release-timing';
@@ -90,6 +95,21 @@ describe('Explore catalogue regressions', () => {
   });
   afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
   beforeEach(() => { state.rows = []; state.compact = null; state.upcoming.mockReset(); state.dates.mockReset(); });
+  it('keeps unsafe matches as exclusions across Explore and Calendar', async () => {
+    const matches = [' Withdrawn ', 'CANCELED', 'delisted', 'upcoming', 'upcoming'];
+    const results = matches.map((_,i)=>({
+      id:73000+i,name:['Copper Shore','Jade Jungle','Forest Tides','Dusty Valley','Silver Hill'][i],slug:'future-adventure-'+i,released:'2099-04-01',
+      tba:false,rating:0,ratings_count:0,tags:[],genres:[],platforms:[],added:1,
+    }));
+    state.upcoming.mockResolvedValue({count:results.length,results});
+    state.rows=results.map((item,i)=>({id:'game-'+i,slug:item.slug,rawg_id:item.id,title:item.name,
+      release_date:item.released,release_status:matches[i],tags:[],genres:[],description:'',is_adult:i===3}));
+    for(const calendar of [false,true]){
+      const response=await loadExplore('best-of-year',1,20,2026,'action','default','',undefined,{calendar,snapshotOnly:true});
+      expect(response.items.map(item=>item.slug)).toEqual([results[4].slug]);
+    }
+  });
+
   it('corrects the exact Metroid preview before platform filtering, while keeping it a provider preview', async () => {
     const preview = { id: 1019941, name: 'Metroid Ravenous', slug: 'metroid-ravenous', released: '2027-01-28',
       tba: false, rating: 0, ratings_count: 0, tags: [], genres: [], platforms: [{ platform: { name: 'Nintendo Switch' } }], added: 1 };
