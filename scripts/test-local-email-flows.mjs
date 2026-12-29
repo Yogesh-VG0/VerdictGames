@@ -188,13 +188,18 @@ try {
   const modal = transition.getByRole('dialog');
   await modal.locator('#auth-email').fill(a.email);
   await modal.locator('#auth-password').fill(replacement);
-  const [document] = await Promise.all([
-    transition.waitForResponse(r => r.url() === target && r.request().isNavigationRequest()),
-    modal.locator('button[type=submit]').click(),
+  check(await modal.locator('form').evaluate(f => f.checkValidity()), 'login form is valid after recovery');
+  const navigations = [];
+  transition.on('response', r => {
+    if (r.request().isNavigationRequest()) navigations.push({samePath:new URL(r.url()).pathname === '/library',status:r.status()});
+  });
+  const [grant] = await Promise.all([
+    transition.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname === '/auth/v1/token'),
+    modal.locator('#auth-password').press('Enter'),
   ]);
-  await transition.waitForLoadState('domcontentloaded');
+  check(grant.ok(), 'new password successfully logs in, grant status ' + grant.status());
   await transition.locator('#desktop-profile-button').waitFor();
-  check(document.ok() && !await marked() && await transition.evaluate(async () =>
+  check(navigations.some(n => n.samePath && n.status === 200) && !await marked() && await transition.evaluate(async () =>
     (await fetch('/api/auth/me', {cache:'no-store'})).status === 200),
     'new password moves the marked browser to an authenticated dynamic document');
   check(Boolean((await publicClient().auth.signInWithPassword({ email: a.email, password })).error), 'old password no longer logs in');
