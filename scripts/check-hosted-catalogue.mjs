@@ -74,7 +74,7 @@ try {
     const { graphs, paths, deployment } = inspectTrial(staged.current, previous);
     if (env.RUN_PRIVATE === 'true') {
       const { retainedTrialPlan } = await import('./lib/catalogue-trial-routes.mjs');
-      const trial = retainedTrialPlan(paths, deployment, graphs[1]?.deployment);
+      const trial = retainedTrialPlan(paths, deployment, graphs[1]?.deployment, staged.pickerPaths);
       console.log(JSON.stringify({...trial,pathDigest:staged.current.checked.pathDigest}));
     }
     if (env.SERVICE_RUN === 'true') {

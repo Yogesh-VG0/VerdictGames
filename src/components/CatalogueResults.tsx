@@ -14,9 +14,8 @@ export default async function CatalogueResults({ state, explore = false }: {
   const years = state.browseTab==='games' && process.env.VERDICT_SUPABASE_DISCOVERY==='1' &&
     (await import('@/lib/services/homepage-isr')).verifiedVercelHome()
     ? boundedHomepageRead(8000,async()=>{
-        const { catalogueYears } = await import('@/lib/services/public-discovery');
-        const [all,released,upcoming] = await Promise.all([catalogueYears(),catalogueYears('released'),catalogueYears('upcoming')]);
-        return {all,released,upcoming};
+        const { catalogueYearOptions } = await import('@/lib/services/public-discovery');
+        return catalogueYearOptions();
       }).catch(()=>undefined) : undefined;
   const initialGamesData = state.browseTab === "games" && !state.games.discoveryError && hasPublicSupabaseEnv()
     ? await withBrowseTimings("page", () => boundedHomepageRead(8500, () => loadSearchResults(state.games))).catch(() => null)

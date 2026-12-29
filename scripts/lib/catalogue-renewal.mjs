@@ -99,7 +99,8 @@ export async function stageCapturedRenewal(out, plan, { transaction, render, bun
     renameSync(dir, out);
     const retainedPacks = [index['/game/portal-2']?.sha, index['/developers/wooden-crow']?.sha];
     const inventoryPacks = [...new Set(paths.map(path => index[path].sha))];
-    return { receipt, current, retainedPacks, inventoryPacks, baseline: plan.baseline, baselineDigest: plan.baselineDigest, reused: plan.reused };
+    const pickerPaths = paths.filter(path=>index[path].parts[8]==='picker');
+    return { receipt, current, retainedPacks, inventoryPacks, pickerPaths, baseline: plan.baseline, baselineDigest: plan.baselineDigest, reused: plan.reused };
   } finally {
     rmSync(temp, { recursive: true, force: true });
   }

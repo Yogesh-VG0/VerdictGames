@@ -9,12 +9,18 @@ const header = (key,value) => ({type:'header',key,...(value && {value})});
 // client-side navigation away from either page must stay on the main site.
 const retainedPaths = ['/game/portal-2','/developers/wooden-crow'];
 
-export function retainedTrialPlan(paths, deployment, previous) {
+export function retainedTrialPlan(paths, deployment, previous, pickerPaths = []) {
   // Growth can block a future full rollout without blocking renewal of the
   // two retained documents. Validate the entire inventory in both cases.
   const privateRouteCount = cataloguePathPatterns(paths).length + 2;
   if (!retainedPaths.every(path => paths.includes(path))) throw Error('Missing retained trial document');
+  const members = new Set(paths);
+  if (!Array.isArray(pickerPaths) || pickerPaths.some(path=>!members.has(path) || !/^\/game\/[a-z0-9-]{1,100}$/.test(path)))
+    throw Error('Invalid picker membership');
+  const compareRules = pickerPaths.length ? cataloguePathPatterns(pickerPaths).length : 0;
+  const combinedRouteCount = privateRouteCount + compareRules;
   return {privateRouteCount, fullTrialFits: privateRouteCount <= 100,
+    pickerCount: pickerPaths.length, compareRules, combinedRouteCount, combinedFits:combinedRouteCount<=100,
     retainedTrialCount: retainedTrialRoutes(deployment, 100, previous).length, cataloguePaths: paths.length};
 }
 
