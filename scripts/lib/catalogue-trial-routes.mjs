@@ -5,7 +5,17 @@ const header = (key,value) => ({type:'header',key,...(value && {value})});
 
 // Staging only. Leave Back/Forward on the dynamic revision guard. One
 // pinned Flight rule and one asset rule use the Worker's exact indexes.
+// The retained origin only accepts these two paths. In particular, a
+// client-side navigation away from either page must stay on the main site.
+export function retainedTrialRoutes(deployment, available = 100) {
+  return buildRoutes(['/game/portal-2','/developers/wooden-crow'], deployment, available, true);
+}
+
 export function catalogueTrialRoutes(paths, deployment, available = 100) {
+  return buildRoutes(paths, deployment, available, false);
+}
+
+function buildRoutes(paths, deployment, available, retained) {
   if (!/^vgcat-[a-f0-9]{32}$/.test(deployment) || !Number.isSafeInteger(available) ||
       available < 1 || available > 100) throw Error('Invalid route configuration');
   const common = ['x-vg-origin','x-verdict-history','cookie','authorization','range',
@@ -28,7 +38,9 @@ export function catalogueTrialRoutes(paths, deployment, available = 100) {
       args:'$VERDICT_CATALOGUE_ORIGIN_KEY',env:['VERDICT_CATALOGUE_ORIGIN_KEY']}],
   });
   const rules = cataloguePathPatterns(paths).map(src=>create(src));
-  rules.push(create('^/((?:game|developers)/[a-z0-9_-]{1,150})$',true),
+  const flight = retained ? '^/(game/portal-2|developers/wooden-crow)$' :
+    '^/((?:game|developers)/[a-z0-9_-]{1,150})$';
+  rules.push(create(flight,true),
     create('^/(vg-catalogue/_next/static/(?:[a-zA-Z0-9_-]+/)+[a-zA-Z0-9_.-]+[.](?:js|css|png|ico|woff2))$'));
   if (rules.length > available) throw Error('Insufficient project route capacity');
   return rules;

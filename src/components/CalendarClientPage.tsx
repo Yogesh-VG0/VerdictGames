@@ -450,7 +450,7 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
           headingTag="h1"
           className="mb-0 sm:mb-0"
         />
-        <nav aria-label="Calendar period" className="flex flex-wrap items-center gap-1 text-sm max-[360px]:text-xs max-[360px]:[&>*]:px-1">
+        <nav aria-label="Calendar period" className="flex flex-wrap items-center gap-1 text-sm max-[416px]:text-xs max-[416px]:[&>*]:px-1 max-[416px]:gap-0.5">
           {([undefined, 'week', 'last30'] as const).map((period,i)=>(
             <Link prefetch={false} key={i} aria-current={range===period?'page':undefined}
               href={calendarDestination(currentMonth,selectedPlatform,period==='last30'?false:future,period,view,false,selection)}
@@ -459,7 +459,7 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
             </Link>
           ))}
           {!range && selectedMonth !== currentMonth && (
-            <button type="button" className="ml-auto min-h-10 rounded-xl px-3 font-medium text-accent hover:bg-accent/10"
+            <button type="button" className="ml-auto min-h-11 rounded-xl px-3 font-medium text-accent hover:bg-accent/10"
               onClick={() => {
                 if (selectedMonth !== currentMonth) {
                   setSelectedMonth(currentMonth);

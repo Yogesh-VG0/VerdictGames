@@ -392,6 +392,13 @@ try {
         }
         if (name === 'calendar') {
           assert.equal(await page.getByText(/ROG:.*campaign|ProArt Masters Talks|ASUS OLED campaign/i).count(), 0, 'Calendar excludes known non-game advertising');
+          if (width === 390) {
+            const period = page.getByRole('navigation', { name: 'Calendar period' });
+            const boxes = await period.locator(':scope > *').evaluateAll(nodes =>
+              nodes.map(el => ({ top: el.offsetTop, height: el.offsetHeight })));
+            assert.ok(boxes.length >= 3 && boxes.every(box => box.top === boxes[0].top && box.height >= 44),
+              'Calendar controls share one row with full touch targets');
+          }
           const month = page.locator('button[data-active]').last();
           await month.focus();
           const rect = await month.boundingBox();
