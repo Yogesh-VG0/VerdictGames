@@ -22,7 +22,11 @@ export async function qualifyBrowser(remote, receipt, directory = 'delivery/clie
     mark('history-'+mode);
     const result = await remote.history(mode);
     mark('history-result-'+mode);
-    assert.deepEqual(result, { mode, status, generation, revision: status === 503 ? null : catalogueRevision });
+    // Wrangler can return a service-binding proxy with a distinct prototype.
+    // Validate the wire fields strictly without comparing runtime metadata.
+    assert.deepEqual(Object.fromEntries(Object.entries(result)), {
+      mode, status, generation, revision: status === 503 ? null : catalogueRevision,
+    });
   }
   const proof = createHash('sha256');
   let bytes = 0;
