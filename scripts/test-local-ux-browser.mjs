@@ -214,9 +214,13 @@ try {
     const steamRequests = [];
     const isSteamPanel = request => new URL(request.url()).pathname === '/api/games/ux-fixture-hades/steam-reviews';
     page.on('request', request => { if (isSteamPanel(request)) steamRequests.push(request); });
-    for (const [name, route] of [['home', '/'], ['game', '/game/ux-fixture-hades'], ['search', '/search?q=Hades'], ['explore', '/explore'], ['calendar', '/calendar?month=2026-11'], ['reviews', '/reviews'], ['lists', '/lists'], ['compare', '/compare?g1=ux-fixture-hades'], ['library', '/library']]) {
+    for (const [name, route] of [['home', '/'], ['game', '/game/ux-fixture-hades'], ['browse', '/search'], ['search', '/search?q=Hades'], ['explore', '/explore'], ['calendar', '/calendar?month=2026-11'], ['reviews', '/reviews'], ['lists', '/lists'], ['compare', '/compare?g1=ux-fixture-hades'], ['library', '/library']]) {
       const start = Date.now();
       await page.goto(base + route, { waitUntil: 'domcontentloaded', timeout: 45000 });
+      if (name === 'browse' && phase === 'after') {
+        await page.getByRole('heading', { name: 'Browse', exact: true }).first().waitFor();
+        await page.locator('main a[href^="/game/"]').first().waitFor();
+      }
       await page.locator('main').waitFor();
       await page.locator('h1,h2').first().waitFor();
       await page.evaluate(() => document.fonts.ready);
@@ -508,7 +512,7 @@ try {
     }
     assert.deepEqual(errors, [], 'No uncaught UI errors');
     await context.close();
-    console.log(`Rendered ${phase} ${theme} ${width}: nine routes`);
+    console.log(`Rendered ${phase} ${theme} ${width}: ten routes`);
   }
   if (phase === 'after') {
     if (!supplemental) {
@@ -754,7 +758,7 @@ try {
   }
   mkdirSync('.verification', { recursive: true });
   writeFileSync(`.verification/ux-${supplemental ? 'supplemental' : phase}.json`, JSON.stringify(metrics, null, 2));
-  console.log(supplemental ? 'PASS supplemental scenarios and eligible sitemap coverage' : `PASS ${phase}: 54 real page renders captured; no uncaught JavaScript errors`);
+  console.log(supplemental ? 'PASS supplemental scenarios and eligible sitemap coverage' : `PASS ${phase}: 60 real page renders captured; no uncaught JavaScript errors`);
 } finally {
   await browser?.close();
   for (const id of lists) assert.ifError((await admin.from('lists').delete().eq('id', id)).error);
