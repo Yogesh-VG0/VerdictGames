@@ -7,7 +7,6 @@ import { AuthProvider, useAuth } from "@/hooks/useAuth";
 import GameLinkScroll from '@/components/GameLinkScroll';
 import { ToastProvider } from "@/components/ui/Toast";
 import { replaceAuthPage } from '@/lib/catalogue-navigation';
-import { guardCatalogueHistory } from '@/lib/catalogue-history';
 import { useEffect, useLayoutEffect, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import NavigationProgress from '@/components/NavigationProgress';
@@ -88,7 +87,6 @@ function AuthFlowRedirector() {
 }
 
 export default function Providers({ children }: { children: React.ReactNode }) {
-  useLayoutEffect(guardCatalogueHistory, []);
   const [queryClient] = useState(
     () =>
       new QueryClient({

@@ -1,3 +1,4 @@
+import { withdrawnCatalogueFallback } from '@/lib/catalogue-withdrawal-fallback';
 /**
  * GET /api/games/[slug]/system-requirements
  *
@@ -20,6 +21,8 @@ export async function GET(
   { params }: { params: Promise<{ slug: string }> }
 ) {
   const { slug } = await params;
+  const withdrawal = withdrawnCatalogueFallback('/game/' + slug);
+  if (withdrawal) return withdrawal;
   let stage = "game-resolution";
 
   try {

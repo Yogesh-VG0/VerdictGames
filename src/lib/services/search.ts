@@ -1,3 +1,4 @@
+import { withdrawnCatalogueFallback } from '@/lib/catalogue-withdrawal-fallback';
 import { disputedSteamEdition } from '../utils/steam-identity.mjs';
 import { createRelatedReadCoalescer } from './related-read';
 import { compactPublicCache } from './compact-public-cache';
@@ -738,6 +739,13 @@ export async function readAuthoritativePreparedBrowse(state: SearchGamesState): 
 const shareFilteredRead = createRelatedReadCoalescer<PaginatedResponse<Game>>();
 
 export async function loadSearchResults(state: SearchGamesState): Promise<PaginatedResponse<Game>> {
+  // Recheck even cached and prepared pages before serializing their cards.
+  const result = await readSearchResults(state);
+  const items = result.items.filter(game => !withdrawnCatalogueFallback('/game/' + game.slug));
+  return items.length === result.items.length ? result : { ...result, items, totalIsExact: false };
+}
+
+async function readSearchResults(state: SearchGamesState): Promise<PaginatedResponse<Game>> {
   if (hasDiscoveryScope(state)) {
     if (state.discoveryError || discoveryScopeError(state)) throw new Error('Unsupported Browse filters.');
     const results = await readAuthoritativePreparedBrowse(state);

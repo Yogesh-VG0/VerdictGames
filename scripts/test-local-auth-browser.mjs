@@ -90,6 +90,24 @@ try {
       await route.fulfill({ status: 503, json: { success: false, error: 'Simulated local profile outage' } });
     } else await route.continue();
   });
+  // Preserve real browser history in separate tabs across a logout and a
+  // different login, without relying on the primary page to clear the DOM.
+  async function saveLibrary(title) {
+    const tab = await context.newPage();
+    await tab.goto('http://127.0.0.1:3100/library');
+    await tab.getByText(title, { exact: true }).waitFor();
+    await tab.goto('http://127.0.0.1:3100/about');
+    return tab;
+  }
+  async function checkBack(tab, expected) {
+    await tab.goBack({ waitUntil: 'domcontentloaded' });
+    const first = tab.getByText(users[0].title, { exact: true });
+    if (expected) await tab.getByText(expected, { exact: true }).waitFor();
+    else await tab.getByRole('button', { name: 'Sign In to Get Started' }).waitFor();
+    assert.equal(await first.count(), 0, 'Back must not restore the previous library');
+    await tab.close();
+  }
+  let signedOutTab, switchedTab;
   for (const [index, identity] of users.entries()) {
     // Simulate immediate focus by an autofill client before the first frame.
     // Exercise focus with harmless text before supplying either fixture field.
@@ -158,6 +176,11 @@ try {
     }
     await page.getByText(identity.title, { exact: true }).waitFor();
     assert.equal(await page.getByText(users[1 - index].title, { exact: true }).count(), 0, 'Previous/other identity library must not render');
+    if (index === 0) {
+      signedOutTab = await saveLibrary(identity.title);
+      switchedTab = await saveLibrary(identity.title);
+    } else await checkBack(switchedTab, identity.title);
+    await page.bringToFront();
     const titleFilter = page.getByRole('searchbox', { name: 'Find a game in your library' });
     assert.equal(await titleFilter.inputValue(), '');
     await titleFilter.fill('Ownership Adventure');
@@ -233,6 +256,7 @@ try {
     await confirmLogout.click();
     await confirmation.waitFor({ state: 'detached' });
     await page.getByRole('button', { name: 'Sign In to Get Started' }).waitFor();
+    if (index === 0) await checkBack(signedOutTab, null);
     assert.equal(await page.getByText(identity.title, { exact: true }).count(), 0, 'Private library must disappear on logout');
     assert.equal(await page.getByRole('button', { name: 'Export shown games' }).count(), 0);
   }

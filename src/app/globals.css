@@ -1021,23 +1021,3 @@ input.vg-select {
   .discovery-sidebar .sheet select.vg-select { font-size: 1rem; }
   .discovery-sidebar #discovery-filters { padding-inline: .625rem; gap: .375rem; }
 }
-
-.catalogue-history-check[open] {
-  position: fixed;
-  inset: 0;
-  margin: auto;
-  max-width: min(26rem, 90vw);
-  padding: 1.25rem;
-  border: 0;
-  background: var(--background, Canvas);
-  color: var(--foreground, CanvasText);
-  text-align: center;
-}
-.catalogue-history-check::backdrop { background: Canvas; opacity: 1; }
-.catalogue-history-check button {
-  margin-top: 1rem;
-  padding: .75rem 1rem;
-  background: var(--foreground, CanvasText);
-  color: var(--background, Canvas);
-  border-radius: .625rem;
-}

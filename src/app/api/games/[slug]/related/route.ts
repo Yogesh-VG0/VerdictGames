@@ -1,3 +1,4 @@
+import { withdrawnCatalogueFallback } from '@/lib/catalogue-withdrawal-fallback';
 import { NextRequest, NextResponse } from "next/server";
 import { jsonBadRequest, jsonUnavailable, jsonNotFound } from "@/lib/api/response";
 import { boundedHomepageRead } from "@/lib/services/homepage-budget";
@@ -21,6 +22,8 @@ export async function GET(
   { params }: { params: Promise<{ slug: string }> }
 ) {
   const { slug } = await params;
+  const withdrawal = withdrawnCatalogueFallback('/game/' + slug);
+  if (withdrawal) return withdrawal;
   const limits = request.nextUrl.searchParams.getAll("limit");
   if (limits.length > 1 || (limits.length === 1 && !/^(?:[1-9]|1[0-2])$/.test(limits[0]))) {
     return jsonBadRequest("Expected one limit between 1 and 12.");

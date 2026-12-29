@@ -1,3 +1,4 @@
+import { withdrawnCatalogueFallback } from '@/lib/catalogue-withdrawal-fallback';
 import { NextRequest } from "next/server";
 import { jsonOk, jsonUnavailable } from "@/lib/api/response";
 import { getPublicSupabase } from "@/lib/supabase/public";
@@ -42,6 +43,8 @@ export async function GET(
 ) {
   try {
     const { slug } = await params;
+    const withdrawal = withdrawnCatalogueFallback('/game/' + slug);
+    if (withdrawal) return withdrawal;
     const reviews = await boundedHomepageRead(3500, () =>
       coalesceEditorial(slug, () => readPublishedEditorial(slug)));
     return jsonOk({ reviews });

@@ -1,6 +1,5 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono, Space_Grotesk } from "next/font/google";
-import { catalogueBootstrap } from "@/lib/catalogue-bootstrap";
 import { themeBootstrap } from "@/lib/theme-preference";
 import "./globals.css";
 import Providers from "./providers";
@@ -75,7 +74,6 @@ export default function RootLayout({
   return (
     <html lang="en" suppressHydrationWarning data-scroll-behavior="smooth">
       <head>
-        <script dangerouslySetInnerHTML={{ __html: catalogueBootstrap }} />
         <script dangerouslySetInnerHTML={{ __html: themeBootstrap }} />
       </head>
       <body

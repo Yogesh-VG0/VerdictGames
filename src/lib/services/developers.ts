@@ -1,3 +1,4 @@
+import { withdrawnCatalogueFallback } from '@/lib/catalogue-withdrawal-fallback';
 import { studioAverage } from '@/lib/utils/display-score';
 import { studioDisplayName } from '@/lib/utils/studio-display.mjs';
 import { cache } from 'react';
@@ -108,7 +109,7 @@ const fetchDeveloperHub = async (slug: string, names: string[]): Promise<Develop
     }
   }
   const games = rows.filter(row => {
-    if (!row.cover_image || !isPublicSafeGame(row)) return false;
+    if (!row.cover_image || !isPublicSafeGame(row) || withdrawnCatalogueFallback('/game/' + row.slug)) return false;
     const credit = reviewedGameMetadata(row).developer;
     if (credit) return slugify(credit) === slug || (row.id === valheimDeveloper.id && slug === valheimDeveloper.legacySlug);
     return slug !== valheimDeveloper.slug || row.developer !== valheimDeveloper.oldName;
@@ -126,14 +127,14 @@ const fetchDeveloperHub = async (slug: string, names: string[]): Promise<Develop
     averageScore: studioAverage(games), games };
 };
 const hubReader = (revalidate: number) => compactPublicCache(fetchDeveloperHub.bind(null),
-  ['developer-hub-v11', evidenceRevision], { revalidate, tags: ['public-explore'] });
+  ['developer-hub-v12', evidenceRevision], { revalidate, tags: ['public-explore'] });
 const cachedDeveloperHub = hubReader(DEVELOPER_PAGE_REVALIDATE_SECONDS);
 const apiDeveloperHub = hubReader(DEVELOPER_API_REVALIDATE_SECONDS);
 
 const coalesceDeveloperHub = createRelatedReadCoalescer<DeveloperHub | null>();
 
 export const loadDeveloperHub = cache(async (slug: string, documentRead = false): Promise<DeveloperHub | null> => {
-  if (!/^[a-z0-9_-]{1,150}$/.test(slug)) return null;
+  if (!/^[a-z0-9_-]{1,150}$/.test(slug) || withdrawnCatalogueFallback('/developers/' + slug)) return null;
   let names: string[] | undefined;
   if (process.env.DEVELOPER_DIRECTORY_SNAPSHOT_ENABLED === 'true') {
     const directory = await loadDeveloperDirectorySnapshot();

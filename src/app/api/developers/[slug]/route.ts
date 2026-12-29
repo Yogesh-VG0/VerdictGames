@@ -1,3 +1,4 @@
+import { withdrawnCatalogueFallback } from '@/lib/catalogue-withdrawal-fallback';
 /**
  * GET /api/developers/[slug] — Developer hub page data
  *
@@ -17,6 +18,8 @@ export async function GET(
   { params }: { params: Promise<{ slug: string }> }
 ) {
   const { slug } = await params;
+  const withdrawal = withdrawnCatalogueFallback('/developers/' + slug);
+  if (withdrawal) return withdrawal;
   try {
     const hub = await loadDeveloperHub(slug);
     return hub ? jsonOk(hub, 200, { cacheControl: 's-maxage=3600, stale-while-revalidate=3600' }) : jsonNotFound('Developer');

@@ -1,3 +1,4 @@
+import { withdrawnCatalogueFallback } from '@/lib/catalogue-withdrawal-fallback';
 /**
  * GET /api/games/[slug]/news
  *
@@ -20,6 +21,8 @@ export async function GET(
   { params }: { params: Promise<{ slug: string }> }
 ) {
   const { slug } = await params;
+  const withdrawal = withdrawnCatalogueFallback('/game/' + slug);
+  if (withdrawal) return withdrawal;
   const count = Number(request.nextUrl.searchParams.get("count") ?? "5");
   if (!Number.isSafeInteger(count) || count < 1) return jsonBadRequest("Invalid news item count.");
 

@@ -1,3 +1,4 @@
+import { withdrawnCatalogueFallback } from '@/lib/catalogue-withdrawal-fallback';
 import { cache } from 'react';
 import { unstable_cache } from 'next/cache';
 import { getPublicSupabase } from '@/lib/supabase/public';
@@ -62,7 +63,7 @@ async function readListDetail(db: SupabaseClient<Database>, slug: string, ownerI
     ordered = items.map(item => byId.get(item.game_id)).filter((row): row is GameRow => !!row);
   }
   const annualEvidence = await readAnnualListEvidence(isAnnualEditorialList(list) ? ordered : []).catch(() => new Map());
-  const games = dedupePublicCanonicalRows(ordered.filter(row => passesCuratedListSelection(list as ListRow, row, annualEvidence.get(row.id))))
+  const games = dedupePublicCanonicalRows(ordered.filter(row => !withdrawnCatalogueFallback('/game/' + row.slug) && passesCuratedListSelection(list as ListRow, row, annualEvidence.get(row.id))))
     .map(row => {
       const game = mapGameRow(row);
       const timing = annualEvidence.get(row.id);
@@ -74,7 +75,7 @@ async function readListDetail(db: SupabaseClient<Database>, slug: string, ownerI
 }
 
 // Only public, anonymously readable content may enter this shared cache.
-export const loadPublicList = cache(unstable_cache((slug: string) => readListDetail(getPublicSupabase(),slug), ['public-list-v7'], { revalidate: 300, tags:['public-lists'] }));
+export const loadPublicList = cache(unstable_cache((slug: string) => readListDetail(getPublicSupabase(),slug), ['public-list-v8'], { revalidate: 300, tags:['public-lists'] }));
 
 // Caller-authenticated/RLS reads stay outside all shared caches. The explicit
 // owner predicate also prevents a caller from reading another user's list.
