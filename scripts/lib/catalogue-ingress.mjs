@@ -124,6 +124,22 @@ export function catalogueHandler(worker,env,ctx,key,release) {
   return catalogueOrigin(pinnedService(worker,env,ctx,release,()=>admittedGap),key,release);
 }
 
+// The origin canary is limited to the two documents verified by the
+// hosted receipt, their matching Flight trees and manifest-indexed assets.
+// A retained binding from an earlier version must never arm a new generation.
+export function trialIngress(req, worker, env, ctx, release) {
+  const { CATALOGUE_TRIAL_ACCESS: access, ...bindings } = env;
+  if (typeof access !== 'string' || !/^[a-f0-9]{64}:[a-f0-9]{64}$/.test(access) ||
+      access.slice(0,64) !== release.generation || env.ACTIVE_GENERATION !== release.generation ||
+      env.FLIGHT_GENERATION !== release.generation || env.PUBLIC_GENERATION !== release.generation ||
+      env.CLIENT_SHA256 !== release.client || !env.LEDGER || !env.VERDICT_VISIBILITY_ACCESS)
+    return closed(404);
+  const path = new URL(req.url).pathname;
+  if (path !== '/game/portal-2' && path !== '/developers/wooden-crow' &&
+      !path.startsWith('/vg-catalogue/_next/static/')) return closed(404);
+  return catalogueHandler(worker, bindings, ctx, access.slice(65), release)(req);
+}
+
 // Exercise the full origin adapter inside the existing private receipt RPC.
 // Use an ephemeral test credential, never a deployed origin secret.
 export function privateIngress(worker, env, ctx, release) {

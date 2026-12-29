@@ -65,8 +65,9 @@ export function singleSlotDelivery(directory, tree, graphs, bundle, isolated = f
           "import { readPrivateDocument, readBrowserBatch, readHistoryCheck } from './catalogue-private-readback.mjs';" +
           'const files=' + JSON.stringify(files) + ', probe=' + JSON.stringify(probe) + ';' +
           'const worker = withBrowserAssets(catalogue,files);' +
-          (isolated ? "export default {fetch(){return new Response(null,{status:404,headers:{'cache-control':'private, no-store'}})}};" : 'export default worker;') +
-          (service ? "import { pinnedService, privateIngress } from './catalogue-ingress.mjs';" +
+          (service ? 'export default {fetch(req,env,ctx){return trialIngress(req,worker,env,ctx,probe)}};' :
+            isolated ? "export default {fetch(){return new Response(null,{status:404,headers:{'cache-control':'private, no-store'}})}};" : 'export default worker;') +
+          (service ? "import { pinnedService, privateIngress, trialIngress } from './catalogue-ingress.mjs';" +
             "export class CatalogueService extends WorkerEntrypoint {fetch(req) {" +
             "return pinnedService(worker,this.env,this.ctx,probe).fetch(req)}};" : '') +
           'export class CatalogueReceipt extends WorkerEntrypoint { inspect(family) {' +

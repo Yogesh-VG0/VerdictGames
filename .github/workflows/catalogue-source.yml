@@ -148,6 +148,8 @@ jobs:
           PROJECT_CONFIG: ${{ secrets.CATALOGUE_PUBLISHER_CONFIG }}
           WORKER_TOKEN: ${{ secrets.CATALOGUE_PUBLISHER_WORKER_WRITE_TOKEN }}
           LEDGER_READ: ${{ secrets.CATALOGUE_LEDGER_READ }}
+          ORIGIN_TRIAL: ${{ env.SERVICE_RUN == 'true' && vars.CATALOGUE_ORIGIN_TRIAL || '' }}
+          ORIGIN_TRIAL_KEY: ${{ env.SERVICE_RUN == 'true' && vars.CATALOGUE_ORIGIN_TRIAL == 'two-pages-v1' && secrets.CATALOGUE_ORIGIN_TRIAL_KEY || '' }}
         run: node ops/catalogue/runner/activation.mjs activate
       - name: Bind the verified service pointer to the authenticated source checkpoint
         id: service
