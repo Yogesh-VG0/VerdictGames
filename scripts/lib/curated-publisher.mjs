@@ -1,3 +1,4 @@
+import { isReviewedEdition, matchesReviewedEdition } from "./shared-curated-candidates.mjs";
 import { createHash } from "node:crypto";
 import { EDITORIAL_GAME_COLUMNS, editorialExclusion } from "../../src/lib/utils/editorial-eligibility.mjs";
 
@@ -32,11 +33,19 @@ export function publishManagedList(sql, blueprint, { previewText, bodyText, cove
       if (constrainedIds.length > 16) throw new Error("Expected at most sixteen managed placements");
       if (!preview) await tx`SELECT id FROM public.games WHERE id = ANY(${constrainedIds}::uuid[]) ORDER BY id FOR SHARE`;
       await tx`SET LOCAL ROLE anon`;
-      const visible = reviewed ? await tx`SELECT ${tx(EDITORIAL_GAME_COLUMNS.split(","))}, slug, igdb_id, is_adult
+      const edition = isReviewedEdition(blueprint.slug);
+      const visible = reviewed || edition ? await tx`SELECT ${tx(EDITORIAL_GAME_COLUMNS.split(","))}, igdb_id, is_adult
         FROM public.games WHERE id = ANY(${constrainedIds}::uuid[])`
         : await tx`SELECT id FROM public.games WHERE id = ANY(${constrainedIds}::uuid[])`;
       await tx`RESET ROLE`;
       if (visible.length !== constrainedIds.length) return "preserved";
+      if (edition) {
+        // Recheck the locked rows under public visibility, including order,
+        // provider identity and eligibility at the moment of publication.
+        const byId = new Map(visible.map(row => [row.id, row]));
+        if (reviewed || !expectedItemIds || visible.some(row => row.is_adult !== false || editorialExclusion(blueprint.slug, row)) ||
+            !matchesReviewedEdition(blueprint.slug, constrainedIds.map(id => byId.get(id)), expectedItemIds)) return "preserved";
+      }
       if (reviewed && visible.some(row => row.is_adult || reviewed.get(row.slug) !== Number(row.igdb_id) ||
         editorialExclusion(blueprint.slug, row))) return "preserved";
     }

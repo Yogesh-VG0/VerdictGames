@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { chooseRegularCuratedPlacements, matchesReviewedEdition, reviewedOrder, readCuratedAppearanceCounts, refreshSharedCuratedCandidates, updateCuratedShortlists } from './shared-curated-candidates.mjs';
+import { chooseRegularCuratedPlacements, matchesReviewedEdition, reviewedCandidates, reviewedOrder, readCuratedAppearanceCounts, refreshSharedCuratedCandidates, updateCuratedShortlists } from './shared-curated-candidates.mjs';
+import { publishManagedList } from './curated-publisher.mjs';
 import { compareEditorialGames } from '../../src/lib/utils/editorial-eligibility.mjs';
 
 const key = n => '00000000-0000-0000-0000-' + String(n).padStart(12, '0');
@@ -94,7 +95,7 @@ test('retires one overrepresented automatic pick only when a stronger candidate 
   assert.deepEqual(chooseRegularCuratedPlacements(games,[...games,key(13)],auto,counts).ids,games);
 });
 
-test('puzzle preferences survive the shortlist cutoff, and twelve substitutes cannot publish', () => {
+test('puzzle preferences survive the shortlist cutoff, and twelve substitutes cannot publish', async () => {
   const slug = 'puzzle-adventures';
   const reviewed = [
     ['portal-2', 72, 620], ['cube-escape-collection', 133416, 1292940],
@@ -133,6 +134,54 @@ test('puzzle preferences survive the shortlist cutoff, and twelve substitutes ca
   assert.equal(matchesReviewedEdition('critics-and-players-2026', selected, []), false);
   for (const change of [{ id: ids[1] }, { slug: 'renamed' }, { igdb_id: 42 }, { steam_app_id: 42 }]) {
     assert.equal(matchesReviewedEdition(slug, [{ ...selected[0], ...change }, ...selected.slice(1)], []), false);
+  }
+  // The hosted shortlist may have scanned only three approved games.
+  const partial = [...reviewed.slice(0, 3), ...others.slice(0, 21)];
+  const read = rows => async (fn, anon) => {
+    assert.equal(anon, true);
+    return fn((parts, names) => {
+      assert.deepEqual(names, reviewed.map(row => row.slug));
+      assert.match(parts.join('?'), /is_adult IS FALSE LIMIT 13/i);
+      return rows;
+    });
+  };
+  const supplemented = await reviewedCandidates(read([...reviewed].reverse()), slug, partial);
+  assert.equal(supplemented.length, 33);
+  assert.ok(reviewed.every(row => supplemented.some(item => item.id === row.id)));
+  assert.equal(await reviewedCandidates(assert.fail, openWorld, partial), partial);
+  for (const bad of [reviewed.slice(1), [...reviewed, reviewed[0]],
+    [{ ...reviewed[0], steam_app_id: 7 }, ...reviewed.slice(1)]]) {
+    assert.deepEqual(await reviewedCandidates(read(bad), slug, shortlist), []);
+  }
+  await assert.rejects(reviewedCandidates(() => { throw Error('timeout'); }, slug, partial), /timeout/);
+
+  // Simulate a concurrent change between qualification and the final read.
+  const verify = async (rows, expectedItemIds = [], constrainedIds = ids) => {
+    let anon = false;
+    const tx = parts => {
+      if (!parts.raw) return parts;
+      const query = parts.join('?').trim();
+      if (query.startsWith('SET LOCAL ROLE anon')) anon = true;
+      if (query.startsWith('RESET ROLE')) anon = false;
+      if (query.includes('FROM public.games')) {
+        assert.equal(anon, true);
+        return rows;
+      }
+      assert.doesNotMatch(query, /INSERT|UPDATE|DELETE/);
+      return [];
+    };
+    return publishManagedList({ begin: (mode, fn) => {
+      assert.equal(mode, 'read only');
+      return fn(tx);
+    } }, { slug }, { constrainedIds, hosted: true, preview: true, expectedItemIds });
+  };
+  const visible = reviewed.map(row => ({ ...row, is_adult: false }));
+  assert.equal(await verify([...visible].reverse()), 'would-create');
+  assert.equal(await verify(visible.slice(1)), 'preserved');
+  assert.equal(await verify(visible, [], [...ids].reverse()), 'preserved');
+  assert.equal(await verify(visible, [...ids].reverse()), 'preserved');
+  for (const change of [{ igdb_id: 999 }, { steam_app_id: 1 }, { score: 10 }, { is_adult: true }, { is_adult: null }]) {
+    assert.equal(await verify([{ ...visible[0], ...change }, ...visible.slice(1)]), 'preserved');
   }
   const stale = updateCuratedShortlists([slug], next, [{ ...reviewed[0], score: 45 }], now + 2);
   assert.equal(stale.shortlists[slug].some(row => row.slug === 'portal-2'), false);
