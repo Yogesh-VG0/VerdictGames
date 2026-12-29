@@ -15,7 +15,7 @@ import { boundedHomepageRead, renderingCachedHome, homepageSignal, currentHomepa
 import { isPrimaryDiscoveryGame } from '@/lib/utils/discovery';
 import { dedupePublicCanonicalRows } from '@/lib/utils/publicCanonical';
 import { confidenceWeightedScore } from '@/lib/utils/quality';
-import { hasEarlyAccessSignal, hasKnownFullRelease, hasUnreleasedStatus, isAnticipatedCatalogueRelease } from '@/lib/utils/release-status';
+import { hasEarlyAccessSignal, hasKnownFullRelease, hasUnavailableStatus, hasUnreleasedStatus, isAnticipatedCatalogueRelease } from '@/lib/utils/release-status';
 import { getReviewedReleaseTiming, readReleaseTimings } from '@/lib/services/release-timing';
 import { getReviewedStoreLaunch } from '@/lib/utils/reviewed-release-timing';
 import { compareUpcomingTiming, formatReleaseTiming, releaseTimingMonth, resolveReleaseTiming } from '@/lib/utils/release-timing';
@@ -33,15 +33,22 @@ const columns = 'id,is_featured_manual,is_adult,rawg_id,slug,title,release_date,
 const readUpcomingMatches = compactPublicCache(async (ids:number[], includeReviewedNintendo: boolean) => {
   if (!ids.length) return [];
   const query = getPublicSupabase().from('games')
-    .select('id,rawg_id,igdb_id,slug,title,description,cover_image,header_image,steam_app_id,is_featured_manual,tags,genres,platforms,release_status,release_date,monetization');
+    .select('id,rawg_id,igdb_id,slug,title,is_adult,description,cover_image,header_image,steam_app_id,is_featured_manual,tags,genres,platforms,release_status,release_date,monetization');
   const reviewed = metroidRavenousRelease;
   const matched = includeReviewedNintendo
     ? query.or(`rawg_id.in.(${ids.join(',')}),and(slug.eq.${reviewed.slug},igdb_id.eq.${reviewed.igdbId})`)
     : query.in('rawg_id',ids);
   const {data,error} = await matched.abortSignal(homepageSignal(AbortSignal.timeout(renderingCachedHome() ? 4500 : 1800)));
   if (error) throw error;
-  return (data || []).map(reconcileStoreRelease);
-}, ['upcoming-public-matches-v4'], {revalidate:300,tags:['public-explore']});
+  // Keep excluded identities so the provider item cannot reappear as
+  // an unmatched preview. Evaluate the full text once before caching.
+  return (data || []).map(input => {
+    const row = reconcileStoreRelease(input);
+    const eligible = isPublicSafeGame(row) && !hasUnavailableStatus(row)
+      && !hasKnownFullRelease(row) && !matchReviewedCatalogueRelease(row) && isPrimaryDiscoveryGame(row);
+    return { ...row, description: undefined, eligible };
+  });
+}, ['upcoming-public-matches-v5'], {revalidate:300,tags:['public-explore']});
 // A failure throws so Next retains its last good snapshot on revalidation.
 
 // Small independently cached chunks stay below Next's 2MB cache-entry limit.
@@ -205,12 +212,11 @@ export async function loadExplore(type: RawgListType, page = 1, pageSize = 20, y
         row.release_status === 'upcoming' && row.release_date === reviewed.releaseDate &&
         row.platforms?.length === 1 && row.platforms[0] === reviewed.platform &&
         row.rawg_id == null && row.steam_app_id == null &&
-        isPublicSafeGame(row) && isPrimaryDiscoveryGame(row)) : undefined;
+        row.eligible) : undefined;
       if (nintendoCatalogue) byId.set(reviewed.previewRawgId, nintendoCatalogue);
       const eligibleUpcoming = upcoming.filter(item => {
         const local = byId.get(item.id);
-        return !local || isPublicSafeGame(local) && !hasKnownFullRelease(local)
-          && !matchReviewedCatalogueRelease(local) && isPrimaryDiscoveryGame(local)
+        return !local || local.eligible
           && (options?.calendar || !local.release_date || local.release_date > today
             || isAnticipatedCatalogueRelease(local, today));
       });
@@ -219,7 +225,6 @@ export async function loadExplore(type: RawgListType, page = 1, pageSize = 20, y
         return reviewed ? [reviewed.platform] : (item.platforms ?? []).map(p => p.platform.name);
       };
       const safeUpcoming = eligibleUpcoming.filter(item => isPrimaryDiscoveryGame({title:item.name,description:''})
-        && !['cancelled','canceled','delisted'].includes(byId.get(item.id)?.release_status || '')
         && /^[a-z0-9-]{1,100}$/i.test(byId.get(item.id)?.slug || item.slug)
         && (!platform || upcomingPlatforms(item).some(name => name === platform || platform === 'Xbox Series X|S' && name === 'Xbox Series S/X')));
       const identity = (item: typeof safeUpcoming[number]) => ({ title: item.name, igdbId: byId.get(item.id)?.igdb_id });
