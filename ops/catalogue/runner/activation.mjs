@@ -1,3 +1,4 @@
+import { verifyHydration } from './browser-gate.mjs';
 import { verifyFreshness } from './freshness.mjs';
 import { autoSource, authorizeSlot } from './trial-policy.mjs';
 import assert from 'node:assert/strict';
@@ -53,7 +54,7 @@ try {
     status = undefined;
     try {
       execFileSync(process.execPath, ['ops/catalogue/runner/remote-probe.mjs', mode], {
-        timeout: 65000, killSignal: 'SIGKILL', stdio: 'pipe', env: {
+        timeout: env.SERVICE_RUN === 'true' && mode === 'read' ? 100000 : 65000, killSignal: 'SIGKILL', stdio: 'pipe', env: {
           SERVICE_RUN: env.SERVICE_RUN ?? 'false', PATH: env.PATH, HOME: env.RUNNER_TEMP, CI: 'true', WRANGLER_SEND_METRICS: 'false',
           CLOUDFLARE_ACCOUNT_ID: accountId, CLOUDFLARE_API_TOKEN: token,
         },
@@ -146,7 +147,10 @@ try {
         await wait(12000);
         probe('read');
         ({ rows, browser, binding } = JSON.parse(readFileSync('private-rows.json')));
-        if (retain) assert.equal(binding, proof.generation);
+        if (retain) {
+          assert.equal(binding, proof.generation);
+          verifyHydration(browser.hydration,proof.generation);
+        }
         assert.equal(browser.generation, proof.generation);
         assert.equal(browser.files, receipt.client.files);
         assert.equal(browser.bytes, receipt.client.bytes);

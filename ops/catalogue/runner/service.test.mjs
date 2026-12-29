@@ -4,6 +4,11 @@ import { closed, rehearse } from './rehearse.mjs';
 import { committedService, planService, recoverBase, recoverCandidate, rollbackTarget } from './service.mjs';
 import { authorizeSlot } from './trial-policy.mjs';
 
+const browserProof = generation => ({generation,hydration:{generation, results:[
+  {path:'/game/portal-2',width:1366,control:'login',files:23},
+  {path:'/developers/wooden-crow',width:390,control:'search',files:22},
+]}});
+
 const hour = 3600000;
 const now = 10 * hour;
 const projection = 'f'.repeat(64);
@@ -48,9 +53,13 @@ test('preserve the active pointer through staging, retain only a verified replac
   const result = await rehearse(options);
   assert.equal(live,candidate);
   assert.deepEqual(writes,[candidate]);
-  const record = {...result,binding:generation,browser:{generation}};
+  const record = {...result,binding:generation,browser:browserProof(generation)};
   const source = {client:{release:proof,checked:{client:proof.current}},uploadCheck:{...proof,stamp:{digest:projection}}};
   assert.equal(committedService(source,record,env).id,candidate);
+  for (const browser of [{generation}, {...browserProof('old'),generation}, browserProof(generation)]) {
+    if (browser.hydration?.generation === generation) browser.hydration.results[1].control = 'login';
+    assert.throws(() => committedService(source,{...record,browser},env));
+  }
   for(const change of [{binding:'wrong'},{serving:false},{run:'3'},{generation:'old'},{public:true}])
     assert.throws(()=>committedService(source,{...record,...change},env));
   live=id;
@@ -100,7 +109,7 @@ test('checkpoint persistence preserves the original service deadline through sou
   const pinnedDigest=createHash('sha256').update(JSON.stringify(baseline)).digest('hex');
   const release={generation,capturedAt:at,expires:at+6*hour};
   const record={...release,run:env.GITHUB_RUN_ID,commit:env.GITHUB_SHA,current:'c'.repeat(64),
-    candidate,serving:true,restored:null,public:false,documents:[{},{}],binding:generation,browser:{generation}};
+    candidate,serving:true,restored:null,public:false,documents:[{},{}],binding:generation,browser:browserProof(generation)};
   const source={baseline,pinnedDigest,trials,client:{release,checked:{client:record.current}},
     uploadCheck:{run:record.run,commit:record.commit,generation,stamp:{digest:projection}}};
   const file=join(cwd,'source.enc');
