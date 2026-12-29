@@ -138,6 +138,11 @@ async function readBrowserObservation(slug, generation, observedAt, modulePath) 
           await response.headerValue('set-cookie') !== null)) return null;
       stage = 'observation';
       const result = await page.waitForFunction(reference => {
+        // The shared reviews/activity read starts near Live Stats. Recheck
+        // after hydration and layout shifts without relaxing identity or age.
+        const anchor = document.querySelector('main [data-game-activity]');
+        if (anchor && (anchor.getBoundingClientRect().top < 0 || anchor.getBoundingClientRect().top > innerHeight))
+          anchor.scrollIntoView({ block: 'center', behavior: 'instant' });
         for (const time of document.querySelectorAll('main time[datetime]')) {
           const row = time.parentElement?.previousElementSibling;
           if (!row) continue;

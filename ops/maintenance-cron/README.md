@@ -2,6 +2,12 @@
 
 The production dispatcher is hosted and uses a repository-scoped GitHub App. See the [live operating schedule](../../docs/operations/production.md#hosted-schedule) for current ownership and verification. The checked-in defaults start dormant so a new deployment cannot claim production slots without a reviewed configuration. The following procedure describes a rehearsal or a future ownership change.
 
+## Public health fallback
+
+The existing trigger checks the last three main runs of `public-page-health.yml` at minute 37 UTC each hour, except 03:29 instead of 03:37 to preserve discovery. This requires external cron and the repository App. Keep `PUBLIC_HEALTH_WATCHDOG` unset to disable it, use `observe` to inspect decisions, and use `enabled` for fallback dispatch. No trigger change is needed. Remove the variable to stop fallback without changing maintenance or catalogue renewal.
+
+When no recent run exists within 45 minutes and none of the three is active, the Worker may dispatch one current health check. The latest unsuccessful run imposes a three-hour cooldown. Native events stay enabled. There is no catch-up queue or retry on an ambiguous response. At most 24 ordinary fallback attempts per UTC day can occur on the hourly schedule. Check the resulting Actions run for actual observations. GitHub API or runner outages still interrupt these checks.
+
 ## Rehearsal and capacity
 
 Run `node --test ops/maintenance-cron/scheduler.test.mjs` and review the exact job map in `slots.mjs` against the existing workflow. One Cron Trigger with an explicit list of minutes covers the configured schedule expressions. Other schedules keep their native owner and job gates. The Worker dispatches at most one eligible job per matching tick and once more only after an explicit short 429 Retry-After. GitHub remains responsible for the serial runner, freshness check, pressure gate, atomic job/slot claim and provider reservations. Treat an ambiguous network result as unknown and reconcile the slot receipt without replay.
