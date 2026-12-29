@@ -43,8 +43,10 @@ export async function watchCatalogue(env, { send = fetch, now = Date.now, creden
     if (payload) return response.body?.cancel();
     return response.json();
   }
-  const { workflow_runs: runs } = await github(workflow + '/runs?branch=main&per_page=10');
-  let history = runs;
+  // GitHub embeds the repository and owner in every run. Keep the common
+  // path small but never infer recovery authority from a truncated failure list.
+  const recent = count => github(workflow + '/runs?branch=main&per_page=' + count);
+  let { workflow_runs: runs } = await recent(3);
   async function receipt(run) {
     if (!run || !Number.isSafeInteger(run.id)) return;
     const data = await github(api + '/runs/' + run.id + '/artifacts?per_page=5');
@@ -57,9 +59,19 @@ export async function watchCatalogue(env, { send = fetch, now = Date.now, creden
       clocks[0].expired === false && clocks[0].size_in_bytes > 0 && stamp;
     return { ...matches[0], serviceStarted: trusted ? Number(stamp[1]) : 0 };
   }
-  const latest = runs.find(r => r.conclusion === 'success');
-  const checkpoint = await receipt(latest);
-  let result = recoveryDecision(history, checkpoint, now());
+  let latest = runs.find(r => r.conclusion === 'success');
+  let checkpoint = await receipt(latest);
+  let result = recoveryDecision(runs, checkpoint, now());
+  if (runs.length === 3 && (result === 'missing' || result === 'recover')) {
+    // The head may change between calls. Repeat the overlap, cooldown and
+    // failure checks against the full original window before any dispatch.
+    runs = (await recent(10)).workflow_runs;
+    const success = runs.find(r => r.conclusion === 'success');
+    if (success?.id !== latest?.id) checkpoint = await receipt(success);
+    latest = success;
+    result = recoveryDecision(runs, checkpoint, now());
+  }
+  let history = runs;
   if (result === 'missing') {
     // Only on failure, check a bounded list of retained seeds. The runner
     // independently verifies ownership, success, ZIP digest and decryption.

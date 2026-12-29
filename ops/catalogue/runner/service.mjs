@@ -68,10 +68,12 @@ export async function recoverBase({ active, version, verify, deploy, prior, look
   if (id === closed) return id;
   const data = await version(id);
   assert.equal(data.id, id);
-  const run = /^isolated-live-([1-9]\d*)$/.exec(data.annotations?.['workers/tag'] ?? '')?.[1];
-  assert.ok(run);
+  const match = /^isolated-(live|check)-([1-9]\d*)$/.exec(data.annotations?.['workers/tag'] ?? '');
+  assert.ok(match);
+  const [, mode, run] = match;
   await verify(data);
   if (prior?.id === id) {
+    assert.equal(mode, 'live');
     assert.equal(prior.run, run);
     return id;
   }

@@ -119,3 +119,27 @@ test('checkpoint persistence preserves the original service deadline through sou
   commit(later,'false');
   assert.deepEqual(readFileSync(join(cwd,'service-clock.json')),readFileSync(join(later,'service-clock.json')));
 });
+
+test('requalification after checkpoint loss only retires an expired or failed owned deployment', async () => {
+  for (const mode of ['live', 'check']) {
+    let live = candidate;
+    const writes = [];
+    const info = {id:4, status:'completed', conclusion:'success', head_branch:'main',
+      head_repository:{full_name:env.GITHUB_REPOSITORY}, path:'.github/workflows/catalogue-source.yml',
+      updated_at:new Date(now - 6 * hour + 1).toISOString()};
+    const options = {active:()=>live, deploy:v=>{writes.push(v); live=v;}, prior:null,
+      version:async v=>({id:v,annotations:{'workers/tag':'isolated-'+mode+'-4'}}),
+      verify(){},lookup:async()=>info,now:()=>now};
+    await assert.rejects(recoverBase(options));
+    info.updated_at = new Date(now - 6 * hour).toISOString();
+    for (const diff of [{path:'other'},{head_repository:null},{status:'queued'},{id:12}]) {
+      await assert.rejects(recoverBase({...options,lookup:async()=>({...info,...diff})}));
+    }
+    await assert.rejects(recoverBase({...options,lookup:async()=>{live=id;return info;}}));
+    assert.deepEqual(writes,[]);
+    live=candidate;
+    assert.equal(await recoverBase(options),closed);
+    assert.equal(await recoverBase(options),closed);
+    assert.deepEqual(writes,[closed]);
+  }
+});
