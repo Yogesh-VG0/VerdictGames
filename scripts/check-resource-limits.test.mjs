@@ -4,7 +4,7 @@ import { assess, limits } from './check-resource-limits.mjs';
 
 const now = Date.parse('2026-12-29T12:00:00Z');
 const sample = Object.fromEntries(Object.entries(limits).map(([name, limit]) => [
-  name, { at: new Date(now).toISOString(), used: 0, perDay: 0, limit: limit ?? 100, until: '2026-12-30T00:00:00Z' },
+  name, { at: new Date(now).toISOString(), used: 0, perDay: 0, limit, until: '2026-12-30T00:00:00Z' },
 ]));
 const check = changes => assess({ ...sample, ...changes }, now);
 test('fresh complete receipts and stale gaps', () => {
@@ -60,4 +60,44 @@ test('project egress uses provider units, one project and a bounded cycle across
   await assert.rejects(readEgress({ ...opts, send, project: '../other' }));
   await assert.rejects(readEgress({ ...opts, send: async () => new Response('', { status: 403 }) }));
   await assert.rejects(readEgress({ ...opts, send: async () => Response.json({ data: [] }) }));
+});
+
+test('account request estimate covers UTC rollovers, traffic spikes and partial GraphQL errors', async () => {
+  const { readWorkerRequests } = await import('./lib/worker-request-usage.mjs');
+  const opts = { account: 'a'.repeat(32), token: 'test', now: Date.parse('2027-01-01T06:05Z') };
+  const result = (today, previous, errors = null) => async (url, init) => {
+    assert.equal(url, 'https://api.cloudflare.com/client/v4/graphql');
+    assert.equal(init.redirect, 'error');
+    assert.equal(init.headers.authorization, 'Bearer test');
+    const { query } = JSON.parse(init.body);
+    assert.match(query, /2026-12-31T00:00:00/);
+    assert.match(query, /2027-01-01T06:00:00/);
+    assert.doesNotMatch(query, /scriptName/);
+    const rows = requests => [{ sum: { requests } }];
+    return Response.json({ errors, data: { viewer: { accounts: [{
+      today: rows(today), previous: rows(previous),
+    }] } } });
+  };
+  const get = send => readWorkerRequests({ ...opts, send });
+  const meter = await get(result(20000, 1000));
+  assert.equal(meter.perDay, 80000);
+  assert.equal(meter.until, '2027-01-02T00:00:00.000Z');
+  assert.ok(assess({ worker_requests_daily: meter }, opts.now)
+    .includes('worker_requests_daily projected peak 80%'));
+  assert.equal((await get(result(1, 99000))).perDay, 99000);
+  await assert.rejects(get(result(0, 0, [{ message: 'partial' }])));
+  await assert.rejects(get(result(null, 0)));
+  await assert.rejects(readWorkerRequests({ ...opts, account: 'invalid', send: result(0, 0) }));
+});
+
+test('runtime cache billed units are independent of ISR and cannot use a larger allowance', () => {
+  const receipts = {
+    runtime_cache_reads: { ...sample.runtime_cache_reads, used: 800000 },
+    runtime_cache_writes: { ...sample.runtime_cache_writes, used: 160000 },
+  };
+  assert.deepEqual(check(receipts), [
+    'runtime_cache_reads projected peak 80%', 'runtime_cache_writes projected peak 80%',
+  ]);
+  assert.match(check({ runtime_cache_writes: { ...receipts.runtime_cache_writes, limit: 1e6 } })[0], /invalid/);
+  assert.match(check({ runtime_cache_reads: undefined })[0], /missing/);
 });

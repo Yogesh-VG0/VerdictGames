@@ -1,3 +1,4 @@
+import { readWorkerRequests } from './lib/worker-request-usage.mjs';
 import { readEgress } from './lib/project-egress.mjs';
 import { pathToFileURL } from 'node:url';
 
@@ -6,7 +7,8 @@ import { pathToFileURL } from 'node:url';
 export const limits = {
   fluid_cpu_duration: 4, fast_origin_transfer: 10, edge_requests: 1_000_000,
   function_invocations: 1_000_000, fluid_duration: 360, fast_data_transfer: 100,
-  isr_writes: 200_000, runtime_cache_reads: null, runtime_cache_writes: null,
+  // https://vercel.com/docs/runtime-cache#pricing ? team-wide 8 KB units, independent of ISR.
+  isr_writes: 200_000, runtime_cache_reads: 1_000_000, runtime_cache_writes: 200_000,
   supabase_egress_gb: 5, worker_requests_daily: 100_000, workers: 100,
 };
 const day = 86400000;
@@ -18,7 +20,7 @@ export function assess(receipts, now = Date.now()) {
     const r = receipts?.[metric];
     const at = Date.parse(r?.at);
     if (!Number.isFinite(at) || at > now || now - at > day ||
-        !valid(r.used) || !valid(r.limit) || !r.limit || (cap && cap !== r.limit)) {
+        !valid(r.used) || !valid(r.limit) || !r.limit || cap !== r.limit) {
       alerts.push(metric + ' missing, stale or invalid receipt');
       continue;
     }
@@ -63,6 +65,16 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     } catch {
       // Never log provider response bodies, complete URLs or credentials.
       console.error('::warning::Supabase usage read failed. Check scope and meter schema.');
+    }
+  }
+  if (process.env.WORKER_ANALYTICS_READ_TOKEN) {
+    delete receipts.worker_requests_daily;
+    try {
+      receipts.worker_requests_daily = await readWorkerRequests({
+        account: process.env.USAGE_WORKER_ACCOUNT, token: process.env.WORKER_ANALYTICS_READ_TOKEN,
+      });
+    } catch {
+      console.error('::warning::Worker request meter unavailable. Check Analytics Read and account scope.');
     }
   }
   const alerts = assess(receipts);

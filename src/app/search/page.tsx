@@ -28,14 +28,23 @@ export async function generateMetadata({ searchParams }: SearchPageProps): Promi
   const canonicalPath = buildSearchPagePath(state);
   const pageUrl = `${SITE_URL}${canonicalPath}`;
   const { title, description } = getSearchSeoCopy(state);
-  const robotsRule = getSearchRobotsRule(state);
+  // Parsing normalizes unknown, repeated and default values for users. Only
+  // the canonical ordering and spelling should qualify for indexing.
+  const requested = new URLSearchParams();
+  for (const [key, value] of Object.entries(resolvedSearchParams ?? {})) {
+    for (const item of Array.isArray(value) ? value : [value]) {
+      if (item !== undefined) requested.append(key, item);
+    }
+  }
+  const index = getSearchRobotsRule(state) === "index,follow"
+    && requested.toString() === (canonicalPath.split("?")[1] ?? "");
 
   return {
     title,
     description,
     keywords: ["search games", "game reviews", "game filter", "verdict scores", "game discovery"],
     alternates: { canonical: canonicalPath },
-    robots: robotsRule === "index,follow" ? { index: true, follow: true } : { index: false, follow: true },
+    robots: { index, follow: true },
     ...buildSocialMetadata({
       title,
       description,
