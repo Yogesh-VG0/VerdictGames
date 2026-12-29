@@ -9,6 +9,10 @@ const key = "b".repeat(64);
 const generation = "a".repeat(64);
 
 test("serves exact prepared page bytes only while the generation, expiry and visibility all verify", async t => {
+  // The live read budget closes two minutes before UTC midnight. Exercise
+  // that boundary explicitly, independent of when the hosted runner starts.
+  let clock = Date.parse("2026-12-28T23:57:59Z");
+  t.mock.method(Date, "now", () => clock);
   const db = new DatabaseSync(":memory:");
   t.after(() => db.close());
   db.exec("CREATE TABLE browse_snapshot(sort TEXT PRIMARY KEY, generation TEXT, total INTEGER, exact INTEGER, expires_at INTEGER);\n" +
@@ -47,6 +51,14 @@ test("serves exact prepared page bytes only while the generation, expiry and vis
   assert.equal((await read()).status, 503);
   assert.equal(closed, true);
   reads = 26;
+  clock += 1000;
+  assert.equal(readWindow(clock), null);
+  assert.equal((await read()).status, 503);
+  clock = Date.parse("2026-12-29T00:00:00Z");
+  assert.ok(readWindow(clock));
+  assert.equal((await read()).status, 503);
+  db.prepare("UPDATE browse_snapshot SET expires_at=?").run(Date.now() + 60_000);
+  assert.equal((await read()).status, 200);
   db.prepare("UPDATE browse_snapshot SET expires_at=?").run(Date.now() - 1);
   assert.equal((await read()).status, 503);
 });

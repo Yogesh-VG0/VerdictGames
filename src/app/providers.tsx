@@ -6,6 +6,7 @@ import { ThemeProvider } from "@/hooks/useTheme";
 import { AuthProvider, useAuth } from "@/hooks/useAuth";
 import GameLinkScroll from '@/components/GameLinkScroll';
 import { ToastProvider } from "@/components/ui/Toast";
+import { replaceAuthPage } from '@/lib/catalogue-navigation';
 import { guardCatalogueHistory } from '@/lib/catalogue-history';
 import { useEffect, useLayoutEffect, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
@@ -61,12 +62,12 @@ function AuthFlowRedirector() {
       callbackParams.set("flow", "recovery");
     }
 
-    router.replace(`/api/auth/callback?${callbackParams.toString()}`);
+    replaceAuthPage(router, `/api/auth/callback?${callbackParams.toString()}`);
   }, [code, flow, pathname, queryString, router, type]);
 
   useEffect(() => {
     if (code || pathname === "/reset-password") return;
-    if (errorCode !== "otp_expired") return;
+    if (isPasswordRecovery || errorCode !== "otp_expired") return;
 
     const params = new URLSearchParams();
     params.set("reset_error", errorCode);
@@ -74,14 +75,14 @@ function AuthFlowRedirector() {
       params.set("reset_error_description", errorDescription);
     }
 
-    router.replace(`/reset-password?${params.toString()}`);
-  }, [code, errorCode, errorDescription, pathname, router]);
+    replaceAuthPage(router, `/reset-password?${params.toString()}`);
+  }, [code, errorCode, errorDescription, isPasswordRecovery, pathname, router]);
 
   useEffect(() => {
-    if (!isPasswordRecovery || pathname === "/reset-password") return;
+    if (code || !isPasswordRecovery || pathname === "/reset-password") return;
     clearPasswordRecovery();
-    router.replace("/reset-password");
-  }, [clearPasswordRecovery, isPasswordRecovery, pathname, router]);
+    replaceAuthPage(router, "/reset-password");
+  }, [clearPasswordRecovery, code, isPasswordRecovery, pathname, router]);
 
   return null;
 }

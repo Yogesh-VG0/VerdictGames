@@ -465,7 +465,9 @@ function AuthModalContent({ isOpen, onClose, defaultTab = "login", message }: Au
             {codePurpose ? <EmailCodeForm key={`${codePurpose}:${verificationEmail}`} email={verificationEmail} purpose={codePurpose}
               onVerified={() => {
                 onClose();
-                finishAuthNavigation(router, codePurpose === 'recovery' ? 'recovery' : 'confirmed');
+                // verifyEmailCode sets recovery state. AuthFlowRedirector owns
+                // the single replacement so a second navigation cannot race it.
+                if (codePurpose !== 'recovery') finishAuthNavigation(router, 'confirmed');
               }}
               onBack={() => { setCodePurpose(null); setVerificationEmail(''); setSuccessMsg(''); setError(''); }} /> : (
             <form onSubmit={handleSubmit} className="space-y-3">
