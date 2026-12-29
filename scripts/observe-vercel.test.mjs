@@ -76,3 +76,23 @@ test('timing windows exclude partial, duplicate, missing and expired hours',()=>
   for(const invalid of [row(900,-1),[...row(901,1),'private'],[1,'invalid']])
     assert.throws(()=>history(sample,[invalid]));
 });
+
+import {dailyHealth} from './check-health-schedule.mjs';
+
+test('daily monitor flags a missed slot even after yesterday ran eight hours late',()=>{
+  const now=Date.parse('2026-12-29T17:07:00Z');
+  const run={workflow_id:442120840,path:'.github/workflows/catalogue-health.yml',event:'schedule',
+    head_branch:'main',head_repository:{full_name:'Yogesh-VG0/VerdictGames'},id:1,run_attempt:1,
+    created_at:'2026-12-29T00:17:00Z',updated_at:'2026-12-29T00:18:00Z',status:'completed',conclusion:'success'};
+  assert.equal(dailyHealth([run],now-1).status,'passed');
+  assert.equal(dailyHealth([run],now).status,'overdue');
+  const fresh={...run,id:2,created_at:'2026-12-29T16:50:00Z',updated_at:'2026-12-29T16:51:00Z'};
+  assert.equal(dailyHealth([run,fresh],now).status,'passed');
+  assert.equal(dailyHealth([{...fresh,run_attempt:2}],now).status,'overdue');
+  assert.equal(dailyHealth([{...fresh,conclusion:'failure'}],now).status,'failed');
+  const busy={...fresh,status:'queued',conclusion:null};
+  assert.equal(dailyHealth([busy],now).status,'stalled');
+  assert.equal(dailyHealth([busy],now-600000).status,'pending');
+  for(const invalid of [{event:'workflow_dispatch'},{head_branch:'other'},{workflow_id:1},{updated_at:'2030-01-01'}])
+    assert.throws(()=>dailyHealth([{...fresh,...invalid}],now));
+});
