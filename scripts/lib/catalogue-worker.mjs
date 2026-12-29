@@ -54,7 +54,6 @@ export function createCatalogueWorker(
       const picker = url.search === '?picker';
       if (
         !/^\/(game|developers)\/[a-z0-9_-]{1,150}$/.test(path) ||
-        !Object.hasOwn(table, path) ||
         withdrawnCatalogueFallback(path) ||
         Date.now() < capturedAt ||
         Date.now() >= expires ||
@@ -64,8 +63,12 @@ export function createCatalogueWorker(
       const history = req.headers.get('x-verdict-history');
       const flight = req.headers.has('rsc');
       let bytes;
-      let missing = false;
-      if (history !== null) {
+      let missing = !Object.hasOwn(table,path);
+      if (missing) {
+        if (env.PRIVATE_READBACK!==true || env.allowInventoryGap!==true ||
+            typeof env.onMissingDocument!=='function' || history!==null || flight || picker ||
+            req.method!=='GET' || url.search) return deny();
+      } else if (history !== null) {
         if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(history)) return deny();
       } else {
         const route = decodeCatalogueRoute(table[path], parts);

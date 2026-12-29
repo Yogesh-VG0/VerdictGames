@@ -104,11 +104,16 @@ export function catalogueRouter({
     // Only a canonical single selection may share the game's admission.
     const selection = cataloguePickerSlug(url.pathname, url.search);
     const path = selection ? '/game/' + selection : url.pathname;
+    // A CDN rule may outlive a slug. The private adapter can ask for a
+    // visibility check on an absent document, never a pack or Flight body.
+    const gap = env.PRIVATE_READBACK===true && env.allowInventoryGap===true &&
+      typeof env.onMissingDocument==='function' && req.method==='GET' && !url.search &&
+      !h.has('rsc') && !h.has('x-verdict-history') && !h.has('x-verdict-pilot-generation');
     const selected =
       env.PUBLIC_GENERATION === generation &&
       env.ACTIVE_GENERATION === generation &&
       env.FLIGHT_GENERATION === generation &&
-      Object.hasOwn(routes, path) && (!selection || hasPicker(path));
+      (Object.hasOwn(routes, path) || gap) && (!selection || hasPicker(path));
     const enabled = selected && Date.now() < expires;
     const history = h.has('x-verdict-pilot-generation');
     const flight = h.has('rsc');

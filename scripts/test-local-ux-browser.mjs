@@ -28,6 +28,49 @@ async function assertPhoneSelectionFits(select, label) {
   assert.ok(fits, `320px controls leave enough room to read “${label}” with active filters`);
 }
 
+async function assertCollectionFilters(page) {
+  const fixtures = {
+    '/api/gx/deals': ['Action', 'Action RPG'],
+    '/api/gx/free-to-play': ['Adventure', 'Sports'],
+    '/api/gx/top-games': ['Shooter', 'Puzzle'],
+  };
+  const match = url => Object.hasOwn(fixtures, url.pathname);
+  await page.route(match, route => {
+    const data = fixtures[new URL(route.request().url()).pathname].map(genre => ({
+      id: genre, title: genre + ' Example', genres: [genre], platforms: [], storeName: 'Fixture', serviceName: 'Fixture',
+    }));
+    return route.fulfill({ json: { success: true, data } });
+  });
+  const main = page.locator('main');
+  const click = name => main.getByRole('button', { name, exact: true }).click();
+  const visible = text => main.getByText(text, { exact: true }).first().waitFor();
+  await click('Deals');
+  await click('Action');
+  await visible('1 listing found');
+  await visible('Action Example');
+  await click('Free');
+  await visible('2 games found');
+  await click('Sports');
+  await visible('1 game found');
+  await click('Game Pass & PS Plus');
+  await visible('2 games found');
+  await click('Puzzle');
+  await visible('1 game found');
+  await click('Free Games');
+  await visible('Sports Example');
+  await visible('1 game found');
+  await click('Deals');
+  await visible('Action Example');
+  await page.waitForURL(url => url.searchParams.get('tab') === 'deals');
+  await page.goBack();
+  await visible('Sports Example');
+  await visible('1 game found');
+  await page.goForward();
+  await visible('Action Example');
+  await visible('1 listing found');
+  await page.unroute(match);
+}
+
 const stubProviderWidgets = page => page.route(url => /^\/api\/games\/[^/]+\/(news|achievements|steam-reviews|editorial|system-requirements)$/.test(url.pathname), route => {
   const endpoint = new URL(route.request().url()).pathname.split('/').at(-1);
   const data = endpoint === 'achievements' ? { title: '', achievements: [], total: 0 } : endpoint === 'news' ? { title: '', news: [] }
@@ -243,6 +286,7 @@ try {
             assert.ok(narrowFacts.length && narrowFacts.every(Boolean), 'Narrow cards keep facts below the score');
 
             await page.setViewportSize({ width, height });
+            if (theme === 'dark') await assertCollectionFilters(page);
           }
         }
         if (name === 'compare') {

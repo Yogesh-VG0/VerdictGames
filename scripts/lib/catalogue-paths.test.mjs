@@ -304,3 +304,23 @@ test('ordinary navigation requires a separate grant and tracks the active graph 
     assert.equal(calls,3);
   }
 });
+
+test('an unmarked catalogue rule set retains exact document membership and fails closed on capacity',async()=>{
+  const {cataloguePublicRoutes}=await import('./catalogue-trial-routes.mjs');
+  const pair=['/game/portal-2','/developers/wooden-crow'];
+  const paths=pair.concat(Array.from({length:11500},(_,i)=>'/game/example-game-'+i));
+  const rules=cataloguePublicRoutes(paths);
+  assert.ok(rules.length<=100);
+  assert.throws(()=>cataloguePublicRoutes(paths,rules.length-1),/capacity/);
+  assert.throws(()=>cataloguePublicRoutes(paths.slice(1)),/verified/);
+  const html=rules.slice(0,-2).map(rule=>new RegExp(rule.src));
+  for(const path of [...pair,paths.at(-1),paths[5555]])
+    assert.equal(html.filter(r=>r.test(path)).length,1);
+  for(const path of ['/game/example-game-11500','/game/portal-2/','/developers/a','/api/auth/me'])
+    assert.ok(html.every(r=>!r.test(path)));
+  for(const rule of rules) {
+    assert.ok(!rule.has.some(c=>c.key==='x-vg-catalogue-trial'));
+    for(const key of ['authorization','cookie','x-vg-origin','__vg_dynamic','rawgId'])
+      assert.ok(rule.missing.some(c=>c.key===key));
+  }
+});

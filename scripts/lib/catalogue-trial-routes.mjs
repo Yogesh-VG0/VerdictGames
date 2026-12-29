@@ -35,6 +35,13 @@ export function retainedPublicRoutes(available = 100) {
   return buildRoutes(retainedPaths, undefined, available, true, undefined, true);
 }
 
+// Only after a whole-inventory grant. Keep the exact CDN candidate
+// inventory independent of the active Worker identity and admission gate.
+export function cataloguePublicRoutes(paths, available = 100) {
+  if (!retainedPaths.every(path=>paths.includes(path))) throw Error('Missing verified document pair');
+  return buildRoutes(paths, undefined, available, false, undefined, true);
+}
+
 function buildRoutes(paths, deployment, available, retained, previous, ordinary = false) {
   if ((!ordinary && !/^vgcat-[a-f0-9]{32}$/.test(deployment)) || !Number.isSafeInteger(available) ||
       available < 1 || available > 100) throw Error('Invalid route configuration');

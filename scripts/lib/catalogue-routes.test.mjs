@@ -154,6 +154,27 @@ test('packed Worker checks the live revision after asset I/O and never falls bac
       'x-vg-origin':access,'x-vg-catalogue-trial':deployment,
     }}),{cf:{clientAcceptEncoding:'gzip'}});
     const origin = catalogueHandler(adapter,absent,{},access,probe);
+    const {trialIngress}=await import('./catalogue-ingress.mjs');
+    const client='9'.repeat(64);
+    const ordinary=(scope,url,headers={})=>trialIngress(Object.assign(new Request(catalogueIngress+url,
+      {headers:{'x-vg-origin':access,...headers}}),{cf:{clientAcceptEncoding:'gzip'}}),
+      adapter,{...env,CLIENT_SHA256:client,CATALOGUE_TRIAL_ACCESS:scope+':'+generation+':'+access},{},{...probe,client});
+    const removed=prefix+'/previously-listed';
+    assert.equal((await ordinary('retained-v1',removed)).status,404);
+    assert.equal((await ordinary('catalogue-v1',removed,{cookie:'session'})).status,404);
+    assert.deepEqual(events.splice(0),[]);
+    assert.equal((await ordinary('catalogue-v1',path)).status,200);
+    assert.deepEqual(events.splice(0),['asset','ledger']);
+    const gap=await ordinary('catalogue-v1',removed);
+    assert.equal(gap.status,307);
+    assert.equal(gap.headers.get('location'),'https://www.verdict.games'+removed+'?__vg_dynamic=1');
+    assert.deepEqual(events.splice(0),['ledger']);
+    deny=true;
+    const stale=await ordinary('catalogue-v1',removed);
+    assert.equal(stale.status,503);
+    assert.equal(stale.headers.has('location'),false);
+    assert.deepEqual(events.splice(0),['ledger']);
+    deny=false;
     const back = await origin(trial());
     assert.equal(back.status,307);
     assert.equal(back.headers.get('location'),'https://www.verdict.games'+path+'?__vg_dynamic=1');

@@ -248,8 +248,10 @@ function SearchClientPageContent({
     setInvalidLink(undefined);
   }, []);
 
-  const [gxGenre, setGxGenre] = useState<string>("All");
-  const [gxPlatform, setGxPlatform] = useState<string>("All");
+  // A hidden filter from another collection can exclude every visible item.
+  const [dealsGenre, setDealsGenre] = useState("All");
+  const [freeGenre, setFreeGenre] = useState("All");
+  const [subscriptionGenre, setSubscriptionGenre] = useState("All");
   const [gxStore, setGxStore] = useState<string>("All");
   const [dealsSortMode, setDealsSortMode] = useState<DealsSortMode>("discount");
   const [freeSubTab, setFreeSubTab] = useState<FreeSubTab>("free");
@@ -374,63 +376,28 @@ function SearchClientPageContent({
     return Array.from(set).sort();
   }, [freeData, topGamesData, freeSubTab]);
 
+  const selectedFreeGenre = freeSubTab === "free" ? freeGenre : subscriptionGenre;
+  const setSelectedFreeGenre = freeSubTab === "free" ? setFreeGenre : setSubscriptionGenre;
+
   const filteredDeals = useMemo(() => {
     if (!dealsData) return [];
-    const result = dealsData.filter((deal) => {
-      if (gxStore !== "All" && deal.storeName !== gxStore) return false;
-      if (gxGenre !== "All") {
-        const hasGenre = deal.genres.some((candidate) => candidate.toLowerCase().includes(gxGenre.toLowerCase()));
-        if (!hasGenre) return false;
-      }
-      if (gxPlatform !== "All") {
-        const hasPlatform = deal.platforms.some((candidate) => candidate.toLowerCase().includes(gxPlatform.toLowerCase()));
-        if (!hasPlatform) return false;
-      }
-      return true;
-    });
-
+    const result = dealsData.filter(deal =>
+      (gxStore === "All" || deal.storeName === gxStore) &&
+      (dealsGenre === "All" || deal.genres.includes(dealsGenre))
+    );
     return orderDeals(result, dealsSortMode);
-  }, [dealsData, gxGenre, gxPlatform, gxStore, dealsSortMode]);
+  }, [dealsData, dealsGenre, gxStore, dealsSortMode]);
   const listingSorts = dealSortOptions(filteredDeals);
   const activeListingSort = listingSorts.find(option => option.value === dealsSortMode) ?? listingSorts[0];
 
-  const filteredFreeGames = useMemo(() => {
-    if (!freeData) return [];
-    return freeData.filter((game) => {
-      if (gxGenre !== "All") {
-        const hasGenre = game.genres.some((candidate) => candidate.toLowerCase().includes(gxGenre.toLowerCase()));
-        if (!hasGenre) return false;
-      }
-      if (gxPlatform !== "All") {
-        const hasPlatform = game.platforms.some((candidate) => candidate.toLowerCase().includes(gxPlatform.toLowerCase()));
-        if (!hasPlatform) return false;
-      }
-      return true;
-    });
-  }, [freeData, gxGenre, gxPlatform]);
+  const filteredFreeGames = useMemo(() => (freeData ?? []).filter(game =>
+    freeGenre === "All" || game.genres.includes(freeGenre)
+  ), [freeData, freeGenre]);
 
-  const filteredSubscriptionGames = useMemo(() => {
-    if (!topGamesData) return [];
-    return topGamesData.filter((game) => {
-      if (gxService !== "All" && game.serviceName !== gxService) return false;
-      if (gxGenre !== "All") {
-        const hasGenre = game.genres.some((candidate) => candidate.toLowerCase().includes(gxGenre.toLowerCase()));
-        if (!hasGenre) return false;
-      }
-      if (gxPlatform !== "All") {
-        const hasPlatform = game.platforms.some((candidate) => candidate.toLowerCase().includes(gxPlatform.toLowerCase()));
-        if (!hasPlatform) return false;
-      }
-      return true;
-    });
-  }, [topGamesData, gxGenre, gxPlatform, gxService]);
-
-  const handleFreeSubTabChange = (tab: FreeSubTab) => {
-    setFreeSubTab(tab);
-    setGxGenre("All");
-    setGxPlatform("All");
-    setGxService("All");
-  };
+  const filteredSubscriptionGames = useMemo(() => (topGamesData ?? []).filter(game =>
+    (gxService === "All" || game.serviceName === gxService) &&
+    (subscriptionGenre === "All" || game.genres.includes(subscriptionGenre))
+  ), [topGamesData, subscriptionGenre, gxService]);
 
   useEffect(() => {
     const initial = !historyReady.current;
@@ -644,19 +611,16 @@ function SearchClientPageContent({
   );
 
   const resetDealsFilters = useCallback(() => {
-    setGxGenre("All");
-    setGxPlatform("All");
+    setDealsGenre("All");
     setGxStore("All");
   }, []);
 
   const resetFreeFilters = useCallback(() => {
-    setGxGenre("All");
-    setGxPlatform("All");
+    setFreeGenre("All");
   }, []);
 
   const resetSubscriptionFilters = useCallback(() => {
-    setGxGenre("All");
-    setGxPlatform("All");
+    setSubscriptionGenre("All");
     setGxService("All");
   }, []);
 
@@ -1159,10 +1123,11 @@ function SearchClientPageContent({
                     className="flex gap-2 overflow-x-auto scrollbar-hide pb-1 -mx-4 px-4 sm:mx-0 sm:px-0 sm:scroll-smooth"
                   >
                     <button
-                      onClick={() => setGxGenre("All")}
+                      onClick={() => setDealsGenre("All")}
+                      aria-pressed={dealsGenre === "All"}
                       className={cn(
                         "px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-all",
-                        gxGenre === "All"
+                        dealsGenre === "All"
                           ? "bg-accent/20 text-accent border border-accent/30"
                           : "bg-surface-2 text-secondary hover:text-foreground border border-transparent"
                       )}
@@ -1172,10 +1137,11 @@ function SearchClientPageContent({
                     {availableDealsGenres.map((candidate) => (
                       <button
                         key={candidate}
-                        onClick={() => setGxGenre(candidate)}
+                        onClick={() => setDealsGenre(candidate)}
+                        aria-pressed={dealsGenre === candidate}
                         className={cn(
                           "px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-all",
-                          gxGenre === candidate
+                          dealsGenre === candidate
                             ? "bg-accent/20 text-accent border border-accent/30"
                             : "bg-surface-2 text-secondary hover:text-foreground border border-transparent"
                         )}
@@ -1263,7 +1229,8 @@ function SearchClientPageContent({
         <div>
           <div className="flex gap-2.5 overflow-x-auto scrollbar-hide pb-1 -mx-4 px-4 sm:mx-0 sm:px-0 mb-4">
             <button
-              onClick={() => handleFreeSubTabChange("free")}
+              onClick={() => setFreeSubTab("free")}
+              aria-pressed={freeSubTab === "free"}
               className={cn(
                 "flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium whitespace-nowrap transition-all",
                 freeSubTab === "free"
@@ -1275,7 +1242,8 @@ function SearchClientPageContent({
               Free Games
             </button>
             <button
-              onClick={() => handleFreeSubTabChange("subscriptions")}
+              onClick={() => setFreeSubTab("subscriptions")}
+              aria-pressed={freeSubTab === "subscriptions"}
               className={cn(
                 "flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium whitespace-nowrap transition-all",
                 freeSubTab === "subscriptions"
@@ -1350,10 +1318,11 @@ function SearchClientPageContent({
                     className="flex gap-2 overflow-x-auto scrollbar-hide pb-1 -mx-4 px-4 sm:mx-0 sm:px-0 sm:scroll-smooth"
                   >
                     <button
-                      onClick={() => setGxGenre("All")}
+                      onClick={() => setSelectedFreeGenre("All")}
+                      aria-pressed={selectedFreeGenre === "All"}
                       className={cn(
                         "px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-all",
-                        gxGenre === "All"
+                        selectedFreeGenre === "All"
                           ? "bg-accent/20 text-accent border border-accent/30"
                           : "bg-surface-2 text-secondary hover:text-foreground border border-transparent"
                       )}
@@ -1363,10 +1332,11 @@ function SearchClientPageContent({
                     {availableFreeGenres.map((candidate) => (
                       <button
                         key={candidate}
-                        onClick={() => setGxGenre(candidate)}
+                        onClick={() => setSelectedFreeGenre(candidate)}
+                        aria-pressed={selectedFreeGenre === candidate}
                         className={cn(
                           "px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-all",
-                          gxGenre === candidate
+                          selectedFreeGenre === candidate
                             ? "bg-accent/20 text-accent border border-accent/30"
                             : "bg-surface-2 text-secondary hover:text-foreground border border-transparent"
                         )}
