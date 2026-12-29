@@ -37,7 +37,7 @@ function client({ checked, release, root, manifest }) {
     release.expires !== release.capturedAt + 21600000
   )
     throw Error('Invalid catalogue receipt');
-  return { root, manifest, sha256: checked.client };
+  return { root, manifest, sha256: checked.client, deployment: release.deployment };
 }
 
 // Stage a fresh protected Build Output directory. No public traffic is routed

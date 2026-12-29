@@ -1,4 +1,5 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { withdrawnCatalogueFallback } from '../../src/lib/catalogue-withdrawal-fallback.ts';
 import { acceptsPackedBytes } from './catalogue-router.mjs';
 
 export const catalogueSite = 'https://www.verdict.games';
@@ -19,7 +20,7 @@ const bytes = new TextEncoder();
 
 // Only the CDN injects the origin credential. Neither the probe marker nor
 // the deployment ID grants visibility. Never relay a credential to a pack.
-export function ingressRequest(req, key, release, now = Date.now()) {
+function ingressRequest(req, key, release, now = Date.now()) {
   const h = req.headers;
   const originKey = h.get('x-vg-origin');
   const url = new URL(req.url);
@@ -30,7 +31,7 @@ export function ingressRequest(req, key, release, now = Date.now()) {
       !release || !hex.test(release.generation) || !/^vgcat-[0-9a-f]{32}$/.test(release.deployment) ||
       h.get('x-vg-catalogue-trial') !== release.deployment ||
       !Number.isSafeInteger(release.capturedAt) || release.capturedAt > now ||
-      release.expires !== release.capturedAt + 21600000 || release.expires <= now ||
+      release.expires !== release.capturedAt + 21600000 ||
       !acceptsPackedBytes(req.cf?.clientAcceptEncoding) ||
       h.has('x-verdict-history') || h.has('x-verdict-pilot-generation')) return null;
   const headers = new Headers({'x-verdict-service-generation':release.generation,
@@ -45,8 +46,31 @@ export function ingressRequest(req, key, release, now = Date.now()) {
     const part = h.get('next-router-segment-prefetch');
     if (part !== null) headers.set('next-router-segment-prefetch',part);
   } else if (h.has('x-deployment-id') || flightFields.some(name=>h.has(name)) ||
-      (url.search && !(asset && url.search === '?dpl=' + release.deployment))) return null;
+      (url.search && !asset)) return null;
+  if (asset) {
+    const id = url.search ? /^\?dpl=(vgcat-[a-f0-9]{32})$/.exec(url.search)?.[1] : null;
+    if (!release.assets || (url.search && !id)) return null;
+    const listed = map => map && Object.hasOwn(map,url.pathname) && map[url.pathname] === true;
+    if (id ? !listed(release.assets[id]) : !Object.values(release.assets).some(listed)) return null;
+  }
   return new Request(catalogueSite+url.pathname,{headers,redirect:'manual',signal:AbortSignal.timeout(4000)});
+}
+
+// Only this in-process callback can signal an admitted missing pack.
+// No HTTP status, response header, exception or external request can do so.
+const admittedGap = Symbol('verified document gap');
+export const dynamicMarker = '__vg_dynamic';
+function returnToSite(input) {
+  const url = new URL(input.url);
+  if (input.headers.has('rsc') || url.pathname.startsWith('/vg-catalogue/') ||
+      withdrawnCatalogueFallback(url.pathname)) return closed();
+  // The CDN excludes this query before any rewrite. The original application
+  // still performs all of its own visibility, withdrawal and session checks.
+  url.searchParams.set(dynamicMarker,'1');
+  return new Response(null,{status:307,headers:{
+    location:url.href,'cache-control':'private, no-store','cdn-cache-control':'no-store',
+    'vercel-cdn-cache-control':'no-store','referrer-policy':'no-referrer',
+  }});
 }
 
 export function catalogueOrigin(service, key, release) {
@@ -54,7 +78,13 @@ export function catalogueOrigin(service, key, release) {
     try {
       const input = ingressRequest(req,key,release);
       if (!input) return closed(404);
+      // Stop selecting new HTML near expiry. Give its remaining browser
+      // assets and Flight requests time to finish within the original lease.
+      const doc = !input.headers.has('rsc') && !new URL(input.url).pathname.startsWith('/vg-catalogue/');
+      if (Date.now() >= release.expires || (doc && Date.now()+30000 >= release.expires))
+        return returnToSite(input);
       const res = await service.fetch(input);
+      if (res === admittedGap) return returnToSite(input);
       const h = res.headers;
       const asset = new URL(input.url).pathname.startsWith('/vg-catalogue/');
       const flight = input.headers.has('rsc');
@@ -78,21 +108,27 @@ export function catalogueOrigin(service, key, release) {
 }
 
 // Binding only. Neither handler grants a public Worker endpoint.
-export function pinnedService(worker, env, ctx, release) {
+export function pinnedService(worker, env, ctx, release, onMissingDocument) {
   return {fetch(req) {
     if (req.headers.get('x-verdict-service-generation') !== release.generation ||
         Date.now() >= release.expires) return closed();
     if (req.headers.get('x-verdict-service-format') === 'gzip')
       req = new Request(req,{cf:{clientAcceptEncoding:'gzip'}});
-    return worker.fetch(req,{...env,PRIVATE_READBACK:true},ctx);
+    return worker.fetch(req,{...env,PRIVATE_READBACK:true,onMissingDocument},ctx);
   }};
+}
+
+// Assemble inside the service Worker. An external service binding can
+// never manufacture the process-local missing-document signal.
+export function catalogueHandler(worker,env,ctx,key,release) {
+  return catalogueOrigin(pinnedService(worker,env,ctx,release,()=>admittedGap),key,release);
 }
 
 // Exercise the full origin adapter inside the existing private receipt RPC.
 // Use an ephemeral test credential, never a deployed origin secret.
 export function privateIngress(worker, env, ctx, release) {
   const key = randomBytes(32).toString('hex');
-  const read = catalogueOrigin(pinnedService(worker,env,ctx,release),key,release);
+  const read = catalogueHandler(worker,env,ctx,key,release);
   return {fetch(req) {
     return read(new Request(catalogueIngress + new URL(req.url).pathname,{
       cf:{clientAcceptEncoding:'gzip'},

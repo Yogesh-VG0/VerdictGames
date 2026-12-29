@@ -46,6 +46,17 @@ export function singleSlotDelivery(directory, tree, graphs, bundle, isolated = f
     if (hash(source) !== receipt.worker.digest) throw Error('Worker drift');
     const probe = { generation: receipt.generation, client: receipt.client.current,
       deployment: receipt.deployment, capturedAt: receipt.capturedAt, expires: receipt.expires };
+    if (service) {
+      // stageCatalogueClient already checked each manifest, file digest
+      // and cross-generation collisions. Retain no previous page bytes.
+      probe.assets = Object.fromEntries(graphs.map(graph => {
+        if (!/^vgcat-[0-9a-f]{32}$/.test(graph.deployment)) throw Error('Invalid client deployment');
+        return [graph.deployment, Object.fromEntries(JSON.parse(graph.manifest.toString('utf8'))
+          .map(([path]) => ['/vg-catalogue/_next/static/'+path,true]))];
+      }));
+      if (graphs[0].deployment !== receipt.deployment || Object.keys(probe.assets).length !== graphs.length)
+        throw Error('Client deployment drift');
+    }
     const result = bundle({
       stdin: {
         resolveDir: import.meta.dirname,

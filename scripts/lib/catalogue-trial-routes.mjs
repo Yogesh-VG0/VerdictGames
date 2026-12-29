@@ -1,5 +1,5 @@
 import { cataloguePathPatterns } from './catalogue-paths.mjs';
-import { catalogueIngress, flightFields } from './catalogue-ingress.mjs';
+import { catalogueIngress, flightFields, dynamicMarker } from './catalogue-ingress.mjs';
 
 const header = (key,value) => ({type:'header',key,...(value && {value})});
 
@@ -18,8 +18,11 @@ export function catalogueTrialRoutes(paths, deployment, available = 100) {
   const create = (src, flight = false) => ({
     src, caseSensitive:true, methods:['GET'],
     has: flight ? [...base,header('rsc','^1$'),header('x-deployment-id','^'+deployment+'$')] : base,
-    missing: [...common, {type:'query',key:'rawgId'}, ...(flight ? [] :
-      ['rsc','x-deployment-id',...flightFields].map(k=>header(k)))],
+    // A valid router prefetch also carries RSC. The origin independently
+    // rejects a stray prefetch header. Reserve one of 16 exclusions for
+    // the one-way dynamic marker, including on Flight and static requests.
+    missing: [...common, {type:'query',key:dynamicMarker}, {type:'query',key:'rawgId'}, ...(flight ? [] :
+      ['rsc','x-deployment-id',...flightFields].filter(k=>k!=='next-router-prefetch').map(k=>header(k)))],
     dest:catalogueIngress+'/$1', respectOriginCacheControl:true,
     transforms:[{type:'request.headers',op:'set',target:{key:'x-vg-origin'},
       args:'$VERDICT_CATALOGUE_ORIGIN_KEY',env:['VERDICT_CATALOGUE_ORIGIN_KEY']}],
