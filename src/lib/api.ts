@@ -502,13 +502,22 @@ export async function getOwnedListBySlug(slug: string): Promise<GameList> {
    ═══════════════════════════════════════════════════ */
 
 /** Get a user profile. */
-export async function getUserProfile(username: string): Promise<User | null> {
-  return apiFetch<User>(`/api/profile/${encodeURIComponent(username)}`);
+export async function getUserProfile(username: string, signal?: AbortSignal): Promise<User | null> {
+  const response = await fetch(`/api/profile/${encodeURIComponent(username)}`, {
+    ...publicReadOptions(), signal: boundedClientSignal(signal),
+  });
+  if (response.status === 404) return null;
+  if (!response.ok) throw new Error("Profile unavailable");
+  const body = await response.json();
+  if (!body?.success || body.data?.username !== username || !Array.isArray(body.data.recentActivity)) {
+    throw new Error("Invalid profile");
+  }
+  return body.data;
 }
 
 /** Get reviews by a specific user. */
-export async function getUserReviews(username: string): Promise<Review[]> {
-  return apiFetchOrThrow<Review[]>(`/api/profile/${encodeURIComponent(username)}/reviews`);
+export async function getUserReviews(username: string, signal?: AbortSignal): Promise<Review[]> {
+  return apiFetchOrThrow<Review[]>(`/api/profile/${encodeURIComponent(username)}/reviews`, { signal: boundedClientSignal(signal) });
 }
 
 /* ═══════════════════════════════════════════════════

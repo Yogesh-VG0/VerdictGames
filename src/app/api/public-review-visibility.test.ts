@@ -17,14 +17,14 @@ const fixture = vi.hoisted(() => {
     const game = slug && { slug, title: slug };
     return { id, game, games: game };
   });
-  const client = { from: () => {
+  const client = { from: (table: string) => {
     const chain: Record<string, unknown> = {};
-    for (const method of ['select', 'eq', 'order', 'range', 'limit']) chain[method] = () => chain;
+    for (const method of ['select', 'eq', 'order', 'range', 'limit', 'abortSignal']) chain[method] = () => chain;
     chain.maybeSingle = async () => ({ data: { id: 'fixture-user' } });
-    chain.then = (resolve: (v: unknown) => unknown) => resolve({ data: rows, count: fixture.total });
+    chain.then = (resolve: (v: unknown) => unknown) => resolve({ data: rows, count: fixture.total, error: fixture.failure === table ? "internal detail" : null });
     return chain;
   } };
-  return { client, total: rows.length, votes: vi.fn(async () => ({})) };
+  return { client, failure: "", total: rows.length, votes: vi.fn(async () => ({})) };
 });
 vi.mock('@/lib/supabase/public', () => ({ getPublicSupabase: () => fixture.client, hasPublicSupabaseEnv: () => true }));
 vi.mock('@/lib/supabase/server', () => ({ getServerSupabase: () => fixture.client }));
@@ -34,7 +34,7 @@ vi.mock('@/lib/reviewVotes', () => ({
   attachReviewVoteFields: (r: unknown) => r, getReviewVoteAggregates: fixture.votes, getUserReviewVotes: fixture.votes,
 }));
 
-afterEach(() => { fixture.total = 4; vi.unstubAllEnvs(); vi.clearAllMocks(); });
+afterEach(() => { fixture.failure = ""; fixture.total = 4; vi.unstubAllEnvs(); vi.clearAllMocks(); });
 
 it('filters unavailable joined games before exposing editorial, player or profile entries and vote IDs', async () => {
   vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', 'http://127.0.0.1:1');
@@ -66,4 +66,23 @@ it('preserves navigation to later database pages when a stale join appears on pa
   expect((await (await editorial(req)).json()).data.total).toBe(21);
   fixture.total = 13;
   expect((await (await player(req)).json()).data).toMatchObject({ total: 13, hasMore: true });
+});
+
+it.each(['lists', 'follows', 'reviews', 'user_games'])('does not disguise failed %s reads as an empty profile', async table => {
+  vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', 'http://127.0.0.1:1');
+  vi.stubEnv('NEXT_PUBLIC_SUPABASE_ANON_KEY', 'fixture');
+  fixture.failure = table;
+  const result = await profile(new NextRequest('http://localhost/api/profile/fixture'), {
+    params: Promise.resolve({ username: 'fixture' }),
+  });
+  expect(result.status).toBe(503);
+  expect(await result.text()).not.toMatch(/internal detail|recentActivity/);
+});
+
+it('reserves profile 404 for missing or invalid identities', async () => {
+  vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', '');
+  const request = new NextRequest('http://localhost/api/profile/fixture');
+  const read = (username: string) => profile(request, { params: Promise.resolve({ username }) });
+  expect((await read('invalid!')).status).toBe(404);
+  expect((await read('fixture')).status).toBe(503);
 });

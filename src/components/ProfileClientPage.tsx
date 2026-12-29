@@ -26,26 +26,30 @@ export default function ProfileClientPage({ username, initialUser }: Props) {
   const queryClient = useQueryClient();
   const [authModalOpen, setAuthModalOpen] = useState(false);
 
-  const { data: user, isLoading } = useQuery({
+  const [tab, setTab] = useState("activity");
+  const { data: user, isLoading, isError, dataUpdatedAt, refetch } = useQuery({
     queryKey: ["user", username],
-    queryFn: () => getUserProfile(username),
+    queryFn: ({ signal }) => getUserProfile(username, signal),
+    retry: false,
     initialData: initialUser,
     initialDataUpdatedAt: 0,
   });
 
   const { data: reviews, isLoading: reviewsLoading, isError: reviewsError, refetch: retryReviews } = useQuery({
     queryKey: ["userReviews", username, currentUser?.id ?? null],
-    queryFn: () => getUserReviews(username),
-    enabled: !!user,
+    queryFn: ({ signal }) => getUserReviews(username, signal),
+    retry: false,
+    enabled: !!user && tab === "reviews",
   });
 
-  const { data: allLists } = useQuery({
+  const { data: allLists, isLoading: listsLoading, isError: listsError, refetch: retryLists } = useQuery({
     queryKey: ["lists", 'owner', user?.id],
     queryFn: () => getCuratedLists(user?.id),
-    enabled: !!user,
+    enabled: !!user && tab === "lists",
+    retry: false,
   });
   const userLists = (allLists ?? []).filter(
-    (l) => l.ownerId === user?.id || l.curatedBy === user?.username
+    (l) => l.isPublic && l.ownerId === user?.id
   );
 
   const followMutation = useMutation({
@@ -97,7 +101,14 @@ export default function ProfileClientPage({ username, initialUser }: Props) {
       label: "Activity",
       content: (
         <div className="space-y-3">
-          {user.recentActivity.length > 0 ? (
+          {isError ? (
+            <p role="status" className="text-secondary text-sm text-center py-8">
+              Activity is unavailable and profile counts may be out of date.{" "}
+              <button type="button" className="text-accent underline" onClick={() => void refetch()}>Retry</button>
+            </p>
+          ) : !dataUpdatedAt ? (
+            <p role="status" className="text-secondary text-sm text-center py-8">Loading activity...</p>
+          ) : user.recentActivity.length > 0 ? (
             user.recentActivity.map((item) => (
               <div
                 key={item.id}
@@ -117,7 +128,7 @@ export default function ProfileClientPage({ username, initialUser }: Props) {
                       >
                         {item.gameTitle}
                       </Link>
-                      {item.rating && (
+                      {item.rating != null && (
                         <span className="text-secondary"> — {item.rating}/100</span>
                       )}
                     </p>
@@ -147,6 +158,15 @@ export default function ProfileClientPage({ username, initialUser }: Props) {
                       <span className="text-secondary"> — {item.rating}/100</span>
                     </p>
                   )}
+                  {item.type === "library" && (
+                    <p className="text-foreground">
+                      Added{" "}
+                      <Link href={`/game/${item.gameSlug}`} prefetch={false} className="text-accent hover:underline">
+                        {item.gameTitle}
+                      </Link>{" "}
+                      to their library
+                    </p>
+                  )}
                   <time className="text-xs text-tertiary">
                     {formatDate(item.createdAt)}
                   </time>
@@ -168,7 +188,7 @@ export default function ProfileClientPage({ username, initialUser }: Props) {
         <div className="space-y-4">
           {reviewsLoading ? (
             <p role="status" className="text-secondary text-sm text-center py-8">Loading reviews…</p>
-          ) : reviewsError && !reviews ? (
+          ) : reviewsError ? (
             <p role="status" className="text-secondary text-sm text-center py-8">
               Reviews are temporarily unavailable.{" "}
               <button type="button" className="text-accent underline" onClick={() => void retryReviews()}>Retry</button>
@@ -190,7 +210,14 @@ export default function ProfileClientPage({ username, initialUser }: Props) {
       label: "Lists",
       content: (
         <div className="space-y-3">
-          {userLists.length > 0 ? (
+          {listsLoading ? (
+            <p role="status" className="text-secondary text-sm text-center py-8">Loading lists...</p>
+          ) : listsError ? (
+            <p role="status" className="text-secondary text-sm text-center py-8">
+              Lists are temporarily unavailable.{" "}
+              <button type="button" className="text-accent underline" onClick={() => void retryLists()}>Retry</button>
+            </p>
+          ) : userLists.length > 0 ? (
             userLists.map((list) => (
               <Link
                 key={list.id}
@@ -206,7 +233,8 @@ export default function ProfileClientPage({ username, initialUser }: Props) {
                     {list.title}
                   </p>
                   <p className="text-[10px] text-tertiary">
-                    {list.gameCount} games · {list.tags.slice(0, 2).join(", ")}
+                    {list.gameCount} {list.gameCount === 1 ? "game" : "games"}
+                    {list.tags.length > 0 && ` \u00b7 ${list.tags.slice(0, 2).join(", ")}`}
                   </p>
                 </div>
               </Link>
@@ -226,7 +254,7 @@ export default function ProfileClientPage({ username, initialUser }: Props) {
       {/* Profile header */}
       <div className="flex items-start gap-4 md:gap-6">
         <UserAvatar src={user.avatar} displayName={user.displayName} size="xl" className="md:w-24 md:h-24 md:text-3xl" />
-        <div className="space-y-1.5 flex-1">
+        <div className="space-y-1.5 flex-1 min-w-0 [overflow-wrap:anywhere]">
           <div className="flex items-center gap-3 flex-wrap">
             <h1 className="text-xl md:text-2xl font-bold text-foreground">
               {user.displayName}
@@ -257,7 +285,7 @@ export default function ProfileClientPage({ username, initialUser }: Props) {
           <p className="text-xs text-tertiary">@{user.username}</p>
           <p className="text-sm text-secondary">{user.bio}</p>
           {/* Follower/Following counts */}
-          <div className="flex items-center gap-4 text-xs pt-1">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs pt-1">
             <span className="text-secondary">
               <span className="font-bold text-foreground">{user.followerCount ?? 0}</span> followers
             </span>
@@ -300,7 +328,7 @@ export default function ProfileClientPage({ username, initialUser }: Props) {
       </div>
 
       {/* Tabs */}
-      <Tabs tabs={tabs} defaultTab="activity" />
+      <Tabs tabs={tabs} active={tab} onChange={setTab} label="Player profile" />
 
       {/* Auth Modal */}
       <AuthModal isOpen={authModalOpen} onClose={() => setAuthModalOpen(false)} />
