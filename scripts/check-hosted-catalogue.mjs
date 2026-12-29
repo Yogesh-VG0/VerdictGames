@@ -81,6 +81,11 @@ try {
       console.log(JSON.stringify(trial));
     }
     single = singleSlotDelivery('delivery', catalogueDeliveryDigest('delivery'), graphs, buildSync, env.REHEARSE === 'true', env.SERVICE_RUN === 'true');
+    if (env.SERVICE_RUN === 'true' && env.RETAINED_ORIGIN === 'stage-v1') {
+      writeFileSync('retained-input.json',JSON.stringify({packs:staged.retainedPacks,
+        graphs:graphs.map(({sha256,manifest})=>({sha256,manifest:manifest.toString('base64')}))}),
+      {flag:'wx',mode:0o600});
+    }
     // Only an uploaded, independently read-back private version can become
     // the prior private client. Restore selects successful jobs exclusively.
     // An inspection upload must not detach a retained pointer from its

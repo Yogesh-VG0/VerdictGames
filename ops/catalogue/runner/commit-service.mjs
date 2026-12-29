@@ -16,6 +16,8 @@ try {
     const data = sealSource({ ...source, service }, env.SOURCE_KEY);
     assert.deepEqual(restoreSource(data, env.SOURCE_KEY).service, service);
     writeFileSync('source.enc', data);
+    if (env.RETAINED_ORIGIN === 'stage-v1')
+      writeFileSync('verified-service.json',JSON.stringify(service),{flag:'wx',mode:0o600});
   }
   if (service) {
     assert.equal(service.expires, service.capturedAt + 21600000);

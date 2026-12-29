@@ -48,6 +48,7 @@ jobs:
       APP_ACTOR: ${{ vars.CATALOGUE_EXTERNAL_CRON_ACTOR_ID }}
       SOURCE_SCHEDULE: ${{ vars.CATALOGUE_SOURCE_SCHEDULE }}
       SERVICE_POLICY: ${{ vars.CATALOGUE_CONTINUOUS_DELIVERY }}
+      RETAINED_ORIGIN: ${{ vars.CATALOGUE_RETAINED_ORIGIN }}
       REHEARSAL_SERIES: ${{ vars.CATALOGUE_PRIVATE_TRIAL }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -189,6 +190,29 @@ jobs:
           if-no-files-found: error
           retention-days: ${{ steps.checkpoint.outputs.retention }}
           compression-level: 0
+      - name: Verify the separate two-page origin upload with zero traffic
+        id: retained
+        if: env.SERVICE_RUN == 'true' && env.RETAINED_ORIGIN == 'stage-v1' && steps.service.outputs.captured != ''
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          RUN_PRIVATE: ${{ steps.trial.outputs.run }}
+          PROJECT_CONFIG: ${{ secrets.CATALOGUE_PUBLISHER_CONFIG }}
+          WORKER_TOKEN: ${{ secrets.CATALOGUE_PUBLISHER_WORKER_WRITE_TOKEN }}
+        run: node ops/catalogue/runner/private-version.mjs stage-retained
+      - name: Keep the inactive origin receipt separate from the private service
+        id: retained_receipt
+        if: steps.retained.outcome == 'success'
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: retained-upload-v1
+          path: retained-upload.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Report unverified origin staging
+        if: steps.retained.outcome == 'failure' || steps.retained_receipt.outcome == 'failure'
+        run: echo "::warning::Retained origin upload or receipt failed. Do not promote this version."
       - name: Check private rollback after cancellation or failed activation
         if: always() && (env.SERVICE_RUN != 'true' || failure() || cancelled()) && (inputs.rehearse || steps.trial.outputs.run == 'true') && hashFiles('private-upload.json') != ''
         timeout-minutes: 2
