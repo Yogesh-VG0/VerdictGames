@@ -29,7 +29,6 @@ function ingressRequest(req, key, release, now = Date.now()) {
       url.origin !== catalogueIngress || url.username || url.password || url.hash ||
       privateFields.some(name => h.has(name)) || req.method !== 'GET' || req.body ||
       !release || !hex.test(release.generation) || !/^vgcat-[0-9a-f]{32}$/.test(release.deployment) ||
-      h.get('x-vg-catalogue-trial') !== release.deployment ||
       !Number.isSafeInteger(release.capturedAt) || release.capturedAt > now ||
       release.expires !== release.capturedAt + 21600000 ||
       !acceptsPackedBytes(req.cf?.clientAcceptEncoding) ||
@@ -37,6 +36,8 @@ function ingressRequest(req, key, release, now = Date.now()) {
   const headers = new Headers({'x-verdict-service-generation':release.generation,
     'x-verdict-service-format':'gzip','accept-encoding':'gzip'});
   const asset = /^\/vg-catalogue\/_next\/static\/(?:[a-zA-Z0-9_-]+\/)+[a-zA-Z0-9_.-]+\.(?:js|css|png|ico|woff2)$/.test(url.pathname);
+  const trial = h.get('x-vg-catalogue-trial');
+  if (trial !== release.deployment && (!asset || !/^vgcat-[0-9a-f]{32}$/.test(trial ?? ''))) return null;
   if (!asset && !/^\/(?:game\/[a-z0-9_-]{1,100}|developers\/[a-z0-9_-]{1,150})$/.test(url.pathname)) return null;
   if (h.has('rsc')) {
     if (asset || h.get('rsc') !== '1' || h.get('x-deployment-id') !== release.deployment ||
@@ -51,6 +52,10 @@ function ingressRequest(req, key, release, now = Date.now()) {
     const id = url.search ? /^\?dpl=(vgcat-[a-f0-9]{32})$/.exec(url.search)?.[1] : null;
     if (!release.assets || (url.search && !id)) return null;
     const listed = map => map && Object.hasOwn(map,url.pathname) && map[url.pathname] === true;
+    // While the CDN still pins the previous trial, allow its exact files
+    // only. A shared font may lack dpl, but it must belong to that graph.
+    if (trial !== release.deployment && ((id && id !== trial) || !Object.hasOwn(release.assets,trial) ||
+        !listed(release.assets[trial]))) return null;
     if (id ? !listed(release.assets[id]) : !Object.values(release.assets).some(listed)) return null;
   }
   return new Request(catalogueSite+url.pathname,{headers,redirect:'manual',signal:AbortSignal.timeout(4000)});

@@ -135,6 +135,14 @@ test('previous deployment can fetch only its verified browser graph within the c
   const read=catalogueOrigin(service,key,{...release,assets});
   for (const path of [old+'?dpl='+prior,next+'?dpl='+release.deployment,font])
     assert.equal((await read(request(path))).status,200);
+  const previous = {'x-vg-catalogue-trial':prior};
+  for (const path of [old+'?dpl='+prior,font])
+    assert.equal((await read(request(path,previous))).status,200);
+  for (const path of [next, font+'?dpl='+release.deployment, '/game/a','/developers/b'])
+    assert.equal((await read(request(path,previous))).status,404);
+  for (const extra of [{cookie:'session=x'},{'x-vg-origin':'0'.repeat(64)},
+    {'x-vg-catalogue-trial':'vgcat-'+'e'.repeat(32)},{rsc:'1','x-deployment-id':prior}])
+    assert.equal((await read(request(old,{...previous,...extra}))).status,404);
   for (const path of [old+'?dpl='+release.deployment,next+'?dpl='+prior,old+'?dpl='+prior+'&v=1',
     old+'?dpl=vgcat-'+'e'.repeat(32),prefix+'chunks/unknown.js','/game/a?dpl='+prior])
     assert.equal((await read(request(path))).status,404);
@@ -142,7 +150,7 @@ test('previous deployment can fetch only its verified browser graph within the c
   const expires=Date.now()-1;
   const expired=catalogueOrigin(service,key,{...release,assets,expires,capturedAt:expires-21600000});
   assert.equal((await expired(request(old+'?dpl='+prior))).status,503);
-  assert.deepEqual(calls,[old,next,font].map(p=>'https://www.verdict.games'+p));
+  assert.deepEqual(calls,[old,next,font,old,font].map(p=>'https://www.verdict.games'+p));
 });
 
 test('same-slot HTTP trial needs a generation-specific grant and exact canary path', async () => {
