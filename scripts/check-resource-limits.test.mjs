@@ -27,3 +27,37 @@ test('cycle uses only time remaining and suppresses credits', () => {
   assert.deepEqual(check({ supabase_egress_gb: { ...supa, perDay: 0.1 } }), []);
   assert.match(check({ supabase_egress_gb: { ...supa, until: 'invalid' } })[0], /unavailable/);
 });
+
+test('project egress uses provider units, one project and a bounded cycle across New Year', async () => {
+  const { readEgress } = await import('./lib/project-egress.mjs');
+  const opts = { org: 'a'.repeat(20), project: 'b'.repeat(20), token: 'fixture',
+    now: Date.parse('2027-01-02T07:23Z') };
+  const calls = [];
+  const send = async (input, init) => {
+    const u = new URL(input);
+    assert.equal(u.origin, 'https://api.supabase.com');
+    assert.equal(init.redirect, 'error');
+    calls.push(u);
+    if (calls.length === 1) {
+      assert.deepEqual(init.headers, {});
+      return Response.json({ data: [{ id: 'egress', type: 'usage_meter', attributes: {
+        display_unit: 'GB', display_divisor: 1e9, cycle_aggregation: 'sum',
+      } }] });
+    }
+    assert.equal(init.headers.authorization, 'Bearer fixture');
+    assert.equal(u.searchParams.get('project_refs'), opts.project);
+    assert.equal(u.pathname, '/v2/organizations/' + opts.org + '/usage/meters/egress');
+    return Response.json({ data: { id: 'egress', type: 'organization_usage_meter', attributes: {
+      start_at: u.searchParams.get('start_at'), end_at: u.searchParams.get('end_at'),
+      aggregation: 'sum', summary: { quantity: calls.length === 2 ? 4.2e9 : 250e6 },
+    } } });
+  };
+  const sample = await readEgress({ ...opts, send });
+  assert.equal(calls[1].searchParams.get('start_at'), '2026-12-11T00:00:00.000Z');
+  assert.equal(calls[2].searchParams.get('start_at'), '2027-01-01T05:00:00.000Z');
+  assert.deepEqual(sample, { used: 4.2, limit: 5, perDay: 0.25,
+    at: '2027-01-02T05:00:00.000Z', until: '2027-01-11T00:00:00.000Z' });
+  await assert.rejects(readEgress({ ...opts, send, project: '../other' }));
+  await assert.rejects(readEgress({ ...opts, send: async () => new Response('', { status: 403 }) }));
+  await assert.rejects(readEgress({ ...opts, send: async () => Response.json({ data: [] }) }));
+});

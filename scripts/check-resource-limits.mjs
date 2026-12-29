@@ -1,3 +1,4 @@
+import { readEgress } from './lib/project-egress.mjs';
 import { pathToFileURL } from 'node:url';
 
 // Each record contains only aggregate usage. The rolling forecast charges new
@@ -51,6 +52,19 @@ export function assess(receipts, now = Date.now()) {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   let receipts;
   try { receipts = JSON.parse(process.env.USAGE_RECEIPTS ?? '{}'); } catch { receipts = {}; }
+  if (!receipts || Array.isArray(receipts) || typeof receipts !== 'object') receipts = {};
+  const token = process.env.SUPABASE_USAGE_READ_TOKEN;
+  if (token) {
+    delete receipts.supabase_egress_gb;
+    try {
+      receipts.supabase_egress_gb = await readEgress({
+        org: process.env.USAGE_ORG, project: process.env.USAGE_PROJECT, token,
+      });
+    } catch {
+      // Never log provider response bodies, complete URLs or credentials.
+      console.error('::warning::Supabase usage read failed. Check scope and meter schema.');
+    }
+  }
   const alerts = assess(receipts);
   for (const alert of alerts) console.error('::error::' + alert);
   if (alerts.length) process.exitCode = 1;
