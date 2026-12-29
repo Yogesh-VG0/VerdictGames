@@ -7,10 +7,13 @@ import { qualifyBrowser } from './qualify-browser.mjs';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import assert from 'node:assert/strict';
-import { slot } from './rehearse.mjs';
+import { slot as privateSlot } from './rehearse.mjs';
 
 const service = process.env.SERVICE_RUN === 'true';
-const remote = process.argv[2] === 'read';
+const retained = process.argv[2] === 'retained-read';
+const slot = retained ? 'verdictgames-free-opennext-poc' : privateSlot;
+if (retained) assert.ok(service);
+const remote = retained || process.argv[2] === 'read';
 assert.ok(remote || process.argv[2] === 'preflight');
 const configPath = join(mkdtempSync(join(tmpdir(), 'catalogue-binding-')), 'wrangler.json');
 writeFileSync(configPath, JSON.stringify({ name: slot, compatibility_date: '2026-11-10',
@@ -93,7 +96,7 @@ try {
       binding = receipt.generation;
     }
     mark('receipt');
-    writeFileSync('private-rows.json', JSON.stringify({ rows, browser, binding }), { flag: 'wx' });
+    writeFileSync(retained ? 'retained-rows.json' : 'private-rows.json', JSON.stringify({ rows, browser, binding }), { flag: 'wx' });
   }
 } finally {
   await platform?.dispose();
