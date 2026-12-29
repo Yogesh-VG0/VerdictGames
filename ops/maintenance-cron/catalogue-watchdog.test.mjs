@@ -142,32 +142,17 @@ test('compact history cannot authorize a repair across omitted failures or a con
 });
 
 
-test('a missed wakeup has a second check without consuming a writer slot or replaying an accepted run', async () => {
+test('retired source ticks never dispatch, even with the legacy flag enabled', async () => {
   const { dispatchScheduled } = await import('./worker.mjs');
   const { workflowCron } = await import('./slots.mjs');
-  const env = {ENABLE_EXTERNAL_CRON:'true',CATALOGUE_WATCHDOG:'enabled',GITHUB_ACTIONS_DISPATCH_TOKEN:'fixture'};
-  const posts = [];
-  let gets = 0;
-  const invoke = (date, busy=false) => {
+  const env = { ENABLE_EXTERNAL_CRON:'true', CATALOGUE_WATCHDOG:'enabled', GITHUB_ACTIONS_DISPATCH_TOKEN:'fixture' };
+  const calls = [];
+  for (const date of ['2026-12-29T03:51:00Z','2026-12-29T04:09:00Z']) {
     const time = Date.parse(date);
-    return dispatchScheduled({cron:workflowCron,scheduledTime:time,noRetry(){}}, env, {
+    await dispatchScheduled({cron:workflowCron,scheduledTime:time,noRetry(){}}, env, {
       now:()=>time,
-      async send(url, options) {
-        if (options.method === 'POST') {
-          assert.equal(url,'https://api.github.com/repos/Yogesh-VG0/VerdictGames/actions/workflows/catalogue-source.yml/dispatches');
-          posts.push(JSON.parse(options.body));
-          return new Response(null,{status:204});
-        }
-        gets++;
-        return Response.json(url.includes('/artifacts') ? {artifacts:[checkpoint]} :
-          {workflow_runs:[{...run(230),created_at:new Date(time-230*60000).toISOString(),status:busy?'queued':'completed'}]});
-      },
+      async send(url) { calls.push(url); throw Error('Unexpected dispatch'); },
     });
-  };
-  assert.equal(await invoke('2026-12-29T03:51:00Z'),'recover');
-  assert.equal(await invoke('2026-12-29T04:09:00Z', true),'busy');
-  const before = gets;
-  await invoke('2027-01-03T04:51:00Z');
-  assert.equal(gets,before);
-  assert.deepEqual(posts,[{ref:'main',inputs:{watchdog:'true'}}]);
+  }
+  assert.deepEqual(calls, []);
 });

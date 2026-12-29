@@ -1,3 +1,4 @@
+import { healthFetch } from './health-fetch.mjs';
 import { pathToFileURL } from 'node:url';
 
 const hour = 60 * 60_000;
@@ -9,7 +10,7 @@ const feeds = [
   { path: '/api/gx/deals', kind: 'deals', sources: ['provider-refresh', 'durable-cache'] },
 ];
 
-export function checkGXFeedHealth({ fetcher = fetch, clock = Date.now } = {}) {
+export function checkGXFeedHealth({ fetcher = healthFetch, clock = Date.now } = {}) {
   return Promise.all(feeds.map(async ({ path, kind, sources }) => {
     try {
       const response = await fetcher(origin + path, { redirect: 'manual', signal: AbortSignal.timeout(12_000) });

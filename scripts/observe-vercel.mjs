@@ -1,9 +1,10 @@
+import { healthFetch } from './health-fetch.mjs';
 import {countGameLinks} from './check-public-pages-health.mjs';
 import {pathToFileURL} from 'node:url';
 
 const origin = 'https://www.verdict.games';
 
-export async function observeVercel({chunk, policy, expectedBuild, send = fetch, clock = Date.now}) {
+export async function observeVercel({chunk, policy, expectedBuild, send = healthFetch, clock = Date.now}) {
   if (!/^[a-zA-Z0-9_-]{8,80}\.js$/.test(chunk) || policy || expectedBuild)
     throw Error('Invalid origin pin or concurrent Cloudflare renewal configuration');
   const result = {chunk, at:clock()};

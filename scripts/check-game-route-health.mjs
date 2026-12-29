@@ -1,3 +1,4 @@
+import { healthFetch, healthRoute } from './health-fetch.mjs';
 import { observeVercel } from './observe-vercel.mjs';
 import { pathToFileURL } from 'node:url';
 
@@ -20,7 +21,7 @@ const rotation = [
   ['infinity-nikki', 'pillars-of-eternity-ii-deadfire', 'broforce'],
 ];
 
-export async function checkGameRouteHealth({ now = Date.now(), fetcher = fetch } = {}) {
+export async function checkGameRouteHealth({ now = Date.now(), fetcher = healthFetch } = {}) {
   const slugs = rotation[Math.floor(now / 86_400_000) % rotation.length];
   const results = [];
   for (const slug of slugs) {
@@ -131,7 +132,7 @@ async function readBrowserObservation(slug, generation, observedAt, modulePath) 
         if (req.resourceType() === 'script' && url.pathname.startsWith('/_next/static/')) scriptFailed = true;
       });
       stage = 'navigation';
-      await page.route('**/*', route => allow(route.request()) ? route.continue() : route.abort());
+      await page.route('**/*', route => allow(route.request()) ? healthRoute(route) : route.abort());
       const response = await page.goto(`${origin}/game/${slug}`, { waitUntil: 'domcontentloaded', timeout: 12_000 });
       if (response?.status() !== 200 || (await response.headerValue('x-verdict-generation')) !== generation) return null;
       if (generation === null && (!await response.headerValue('x-vercel-id') ||
@@ -192,7 +193,7 @@ function selectActivityProbes(items, now) {
 
 // The configured Vercel pin is an explicit choice. A missing generation alone
 // must never move a signed check or a publication canary into this mode.
-export async function checkPublicCatalogueHealth({ now = Date.now(), fetcher = fetch, browserObservation, expectedGeneration,
+export async function checkPublicCatalogueHealth({ now = Date.now(), fetcher = healthFetch, browserObservation, expectedGeneration,
   vercelChunk, pairPolicy } = {}) {
   const vercel = vercelChunk ? await observeVercel({ chunk: vercelChunk, policy: pairPolicy,
     expectedBuild: expectedGeneration, send: fetcher }) : null;
