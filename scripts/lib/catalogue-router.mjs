@@ -107,13 +107,13 @@ export function catalogueRouter({
     // A CDN rule may outlive a slug. The private adapter can ask for a
     // visibility check on an absent document, never a pack or Flight body.
     const gap = env.PRIVATE_READBACK===true && env.allowInventoryGap===true &&
-      typeof env.onMissingDocument==='function' && req.method==='GET' && !url.search &&
+      typeof env.onMissingDocument==='function' && req.method==='GET' && (!url.search || Boolean(selection)) &&
       !h.has('rsc') && !h.has('x-verdict-history') && !h.has('x-verdict-pilot-generation');
     const selected =
       env.PUBLIC_GENERATION === generation &&
       env.ACTIVE_GENERATION === generation &&
       env.FLIGHT_GENERATION === generation &&
-      (Object.hasOwn(routes, path) || gap) && (!selection || hasPicker(path));
+      (gap || (Object.hasOwn(routes, path) && (!selection || hasPicker(path))));
     const enabled = selected && Date.now() < expires;
     const history = h.has('x-verdict-pilot-generation');
     const flight = h.has('rsc');
@@ -199,7 +199,7 @@ export function catalogueRouter({
         ctx,
       );
       if (res === admittedMissingPack) {
-        if (history || flight || selection || Date.now() >= expires) return closed();
+        if (history || flight || (selection && !gap) || Date.now() >= expires) return closed();
         if (env.PRIVATE_READBACK)
           return typeof env.onMissingDocument === 'function' ? env.onMissingDocument() : closed();
         // A single same-zone document request. The origin checks visibility

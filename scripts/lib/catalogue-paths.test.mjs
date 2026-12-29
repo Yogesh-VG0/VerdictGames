@@ -313,6 +313,10 @@ test('an unmarked catalogue rule set retains exact document membership and fails
   const compare=cataloguePublicRoutes(paths,100,['portal-2','example-game-10'])
     .find(r=>new RegExp(r.src).test('/compare'));
   const query=new RegExp(compare.has.find(c=>c.key==='g1').value);
+  const plan=retainedTrialPlan(paths,'vgcat-'+'7'.repeat(32),undefined,['/game/portal-2','/game/example-game-10']);
+  assert.equal(plan.combinedRouteCount,rules.length+1);
+  assert.equal(plan.pickerCount,2);
+  assert.throws(()=>retainedTrialPlan(paths,'vgcat-'+'7'.repeat(32),undefined,['/game/not-in-this-release']));
   assert.ok(query.test('portal-2') && query.test('example-game-10'));
   assert.ok(!query.test('portal-20') && !query.test('example-game-1'));
   assert.ok(compare.missing.length<=16);

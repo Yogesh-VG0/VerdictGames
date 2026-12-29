@@ -182,11 +182,20 @@ test('packed Worker checks the live revision after asset I/O and never falls bac
         assert.equal(dynamic.headers.get('location'),'https://www.verdict.games'+url+extra+'&__vg_dynamic=1');
       }
       assert.deepEqual(events.splice(0),[]);
+      const retired='/compare?g1=retired';
+      const returned=await ordinary('catalogue-v1',retired);
+      assert.equal(returned.status,307);
+      assert.equal(returned.headers.get('location'),'https://www.verdict.games'+retired+'&__vg_dynamic=1');
+      assert.deepEqual(events.splice(0),['ledger']);
       const picker=await ordinary('catalogue-v1',url);
       assert.equal(picker.status,200);
       assert.deepEqual(gunzipSync(await picker.arrayBuffer()),html);
       assert.deepEqual(events.splice(0),['asset','ledger']);
       deny=true;
+      const stalePicker=await ordinary('catalogue-v1',retired);
+      assert.equal(stalePicker.status,503);
+      assert.ok(!stalePicker.headers.has('location'));
+      assert.deepEqual(events.splice(0),['ledger']);
       const refused=await ordinary('catalogue-v1',url);
       assert.equal(refused.status,503);
       assert.ok(!refused.headers.has('location'));

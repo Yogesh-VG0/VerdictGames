@@ -63,11 +63,15 @@ export function createCatalogueWorker(
       const history = req.headers.get('x-verdict-history');
       const flight = req.headers.has('rsc');
       let bytes;
-      let missing = !Object.hasOwn(table,path);
+      const pickerGap = picker && env.PRIVATE_READBACK===true && env.allowInventoryGap===true &&
+        typeof env.onMissingDocument==='function' && history===null && !flight && req.method==='GET' &&
+        path.startsWith('/game/') && !req.headers.has('next-router-segment-prefetch');
+      let missing = !Object.hasOwn(table,path) ||
+        (pickerGap && decodeCatalogueRoute(table[path],parts).parts[8]!=='picker');
       if (missing) {
         if (env.PRIVATE_READBACK!==true || env.allowInventoryGap!==true ||
-            typeof env.onMissingDocument!=='function' || history!==null || flight || picker ||
-            req.method!=='GET' || url.search) return deny();
+            typeof env.onMissingDocument!=='function' || history!==null || flight ||
+            req.method!=='GET' || (url.search && !pickerGap)) return deny();
       } else if (history !== null) {
         if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(history)) return deny();
       } else {
@@ -103,7 +107,7 @@ export function createCatalogueWorker(
           res.headers.has('content-encoding')
         )
           return deny();
-        if (res.status === 404 && !flight && !picker &&
+        if (res.status === 404 && !flight && (!picker || pickerGap) &&
             (!env.PRIVATE_READBACK || typeof env.onMissingDocument === 'function')) {
           await res.body?.cancel();
           missing = true;
