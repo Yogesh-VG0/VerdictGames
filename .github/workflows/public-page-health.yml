@@ -31,7 +31,7 @@ jobs:
           VERDICT_VERCEL_HOME_CHUNK: ${{ vars.VERDICT_VERCEL_HOME_CHUNK }}
           CATALOGUE_PAIR_POLICY_ENABLED: ${{ vars.CATALOGUE_PAIR_POLICY_ENABLED }}
           EXPECTED_APPLICATION_BUILD: ${{ inputs.expected_build }}
-        run: node scripts/observe-vercel.mjs
+        run: node scripts/observe-vercel-latency.mjs
       - name: Verify public routes and prepared-page deadline
         if: vars.VERDICT_VERCEL_HOME_CHUNK == ''
         env:
