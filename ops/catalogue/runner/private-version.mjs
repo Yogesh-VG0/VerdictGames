@@ -1,7 +1,7 @@
 import { authorizeSlot } from './trial-policy.mjs';
 import { stageRetainedAssets } from '../../../scripts/lib/catalogue-retained.mjs';
 ﻿import { verifyUploadedModules } from './verify-upload.mjs';
-import { writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
@@ -16,6 +16,7 @@ const hash = data => createHash('sha256').update(data).digest('hex');
 const read = path => JSON.parse(readFileSync(path));
 const root = resolve('delivery-single');
 const dir = join(root, 'worker');
+const uploadDir = origin ? resolve('retained-worker') : dir;
 let phase = 'context';
 let status;
 try {
@@ -59,10 +60,11 @@ try {
     assert.equal(proof.generation, receipt.generation);
     assert.ok(proof.expires > Date.now() + 3 * 3600000);
     assert.ok(proof.files <= 20000 && proof.compressed < 3000000);
-    assert.equal(hash(readFileSync(join(dir,'index.mjs'))), proof.wrapper);
-    assert.equal(hash(readFileSync(join(dir,'catalogue.mjs'))), proof.catalogue);
+    const wrapper=readFileSync(join(dir,'index.mjs'));
+    const catalogue=readFileSync(join(dir,'catalogue.mjs'));
+    assert.equal(hash(wrapper), proof.wrapper);
+    assert.equal(hash(catalogue), proof.catalogue);
     assert.equal(proof.catalogue, receipt.worker.digest);
-    assert.deepEqual(readdirSync(dir).sort(), ['catalogue.mjs','index.mjs','wrangler.json']);
     assert.equal(cfg.workers_dev, false);
     assert.equal(cfg.preview_urls, false);
     assert.ok(!cfg.routes && !cfg.route && !cfg.name && !cfg.triggers && !cfg.build);
@@ -92,17 +94,22 @@ try {
       const {packs,graphs}=read('retained-input.json');
       const retained=stageRetainedAssets(join(root,'assets'),resolve('retained-assets'),packs,
         graphs.map(({sha256,manifest})=>({sha256,manifest:Buffer.from(manifest,'base64')})),receipt);
-      cfg.assets.directory='../../retained-assets';
-      writeFileSync(join(dir,'retained.json'),JSON.stringify(cfg),{flag:'wx'});
+      // The first Wrangler invocation can leave .wrangler/tmp. Do not
+      // reuse that workspace or copy arbitrary entries into this version.
+      mkdirSync(uploadDir);
+      writeFileSync(join(uploadDir,'index.mjs'),wrapper,{flag:'wx'});
+      writeFileSync(join(uploadDir,'catalogue.mjs'),catalogue,{flag:'wx'});
+      cfg.assets.directory='../retained-assets';
+      writeFileSync(join(uploadDir,'wrangler.json'),JSON.stringify(cfg),{flag:'wx'});
       proof.files=retained.files;
     }
+    assert.deepEqual(readdirSync(uploadDir).sort(), ['catalogue.mjs','index.mjs','wrangler.json']);
     const tag = (origin ? 'retained-' : 'catalogue-') + env.GITHUB_RUN_ID;
     phase = 'upload';
     // Upload only. Never call deploy or modify triggers from this job.
     const wrangler = resolve('ops/catalogue/staging/node_modules/wrangler/bin/wrangler.js');
-    execFileSync(process.execPath, [wrangler, 'versions', 'upload', '--name', slot, '--no-bundle', '--tag', tag,
-      ...(origin ? ['--config','retained.json'] : [])], {
-      cwd: dir, stdio: 'ignore', timeout: origin ? 120000 : 480000,
+    execFileSync(process.execPath, [wrangler, 'versions', 'upload', '--name', slot, '--no-bundle', '--tag', tag], {
+      cwd: uploadDir, stdio: 'ignore', timeout: origin ? 120000 : 480000,
       env: { PATH: env.PATH, HOME: env.RUNNER_TEMP, CI: 'true', WRANGLER_SEND_METRICS: 'false',
         CLOUDFLARE_ACCOUNT_ID: accountId, CLOUDFLARE_API_TOKEN: token },
     });
