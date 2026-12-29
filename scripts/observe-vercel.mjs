@@ -4,44 +4,64 @@ import {pathToFileURL} from 'node:url';
 
 const origin = 'https://www.verdict.games';
 
+// Only expose labels created here. Fetch exceptions and response bodies can
+// contain third-party text, request identifiers or sensitive headers.
+class DeliveryError extends Error {}
+export function deliveryFailure(error) {
+  return error instanceof DeliveryError ? error.message : 'unclassified';
+}
+
 export async function observeVercel({chunk, policy, expectedBuild, send = healthFetch, clock = Date.now}) {
   if (!/^[a-zA-Z0-9_-]{8,80}\.js$/.test(chunk) || policy || expectedBuild)
-    throw Error('Invalid origin pin or concurrent Cloudflare renewal configuration');
+    throw new DeliveryError('invalid configuration');
   const result = {chunk, at:clock()};
   for (const path of ['/', '/game/palworld', '/api/auth/me']) {
-    const response = await send(origin + path, {
-      redirect:'manual', signal:AbortSignal.timeout(12000),
-      headers:{'User-Agent':'VerdictGames-Health/1.0'},
-    });
+    const name = path === '/' ? 'home' : path === '/api/auth/me' ? 'anonymous' : 'detail';
+    const fail = reason => { throw new DeliveryError(name + ' ' + reason); };
+    const signal = AbortSignal.timeout(12000);
+    let response;
+    try {
+      response = await send(origin + path, {
+        redirect:'manual', signal, headers:{'User-Agent':'VerdictGames-Health/1.0'},
+      });
+    } catch {
+      fail(signal.aborted ? 'timeout' : 'transport');
+    }
     const h = response.headers;
     if (!h.has('x-vercel-id') || h.has('set-cookie') || h.has('x-verdict-generation'))
-      throw Error('Unexpected provider or cookie at ' + path);
-    if (path === '/api/auth/me') {
-      const cache = h.get('cache-control') || '';
-      if (response.status !== 401 || !cache.includes('private') || !cache.includes('no-store') ||
-          ['HIT','STALE'].includes(h.get('x-vercel-cache')) || (await response.json()).data)
-        throw Error('Anonymous account denial failed');
+      fail('provider or cookie');
+    if (response.status !== (name === 'anonymous' ? 401 : 200))
+      fail(Number.isInteger(response.status) ? 'HTTP ' + response.status : 'status');
+    if (name === 'anonymous') {
+      const cache = (h.get('cache-control') || '').toLowerCase().split(',').map(value => value.trim());
+      if (!cache.includes('private') || !cache.includes('no-store') || cache.includes('public') ||
+          ['HIT','STALE'].includes(h.get('x-vercel-cache'))) fail('cache policy');
+      let denial;
+      try { denial = await response.json(); } catch { fail('denial body'); }
+      if (denial?.success !== false || 'data' in denial) fail('denial body');
       result.denied = true;
       continue;
     }
-    if (response.status !== 200 || !h.get('content-type')?.includes('text/html') ||
-        /noindex/i.test(h.get('x-robots-tag') || '')) throw Error('Invalid public page at ' + path);
-    const body = await response.text();
-    if (!body.includes('</html>')) throw Error('Incomplete page at ' + path);
+    if (!h.get('content-type')?.includes('text/html') || /noindex/i.test(h.get('x-robots-tag') || ''))
+      fail('content or indexing');
+    let body;
+    try { body = await response.text(); } catch { fail(signal.aborted ? 'timeout' : 'body read'); }
+    if (!body.includes('</html>')) fail('incomplete HTML');
     if (path !== '/') {
-      if (!/<title>[^<]*Palworld/i.test(body)) throw Error('Wrong detail identity');
+      if (!/<title>[^<]*Palworld/i.test(body)) fail('identity');
       result.detail = true;
       continue;
     }
     result.games = await countGameLinks(new Response(body));
     const age = h.get('age');
     result.edge = h.get('x-vercel-cache');
-    if (!body.includes('src="/_next/static/immutable/chunks/' + chunk + '"') || result.games < 30 ||
-        !['HIT','MISS','PRERENDER','STALE'].includes(result.edge) || !/^\d{1,9}$/.test(age || ''))
-      throw Error('Unexpected Home assets, cache or population');
+    if (!body.includes('src="/_next/static/immutable/chunks/' + chunk + '"')) fail('asset pin');
+    if (result.games < 30) fail('population');
+    if (!['HIT','MISS','PRERENDER','STALE'].includes(result.edge) || !/^\d{1,9}$/.test(age || ''))
+      fail('cache metadata');
     result.age = Number(age);
     // A delayed refresh is a monitoring failure only. Never expire public content here.
-    if (result.age > 3600) throw Error('Home regeneration overdue');
+    if (result.age > 3600) fail('regeneration');
   }
   return result;
 }
@@ -51,8 +71,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const sample = await observeVercel({chunk:process.env.VERDICT_VERCEL_HOME_CHUNK,
       policy:process.env.CATALOGUE_PAIR_POLICY_ENABLED, expectedBuild:process.env.EXPECTED_APPLICATION_BUILD});
     console.log('Verified Vercel observation ' + JSON.stringify(sample));
-  } catch {
-    console.error('::error::Vercel delivery failed. Inspect provider, asset, Home, game and session receipts.');
+  } catch (error) {
+    console.error('::error::Vercel delivery failed during ' + deliveryFailure(error));
+
     process.exitCode = 1;
   }
 }

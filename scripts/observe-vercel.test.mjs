@@ -36,6 +36,26 @@ test('rejects mismatched origin, stale regeneration, broken details and anonymou
     await assert.rejects(run((i,r)=>{if(i===index)alter(r);}));
   }
 });
+test('diagnoses the failed probe without publishing response content or arbitrary errors', async () => {
+  const { deliveryFailure } = await import('./observe-vercel.mjs');
+  for (const [index,alter,reason] of [
+    [0,r=>r.headers.age='3601','home regeneration'],
+    [0,r=>r.body=r.body.replace(chunk,'wrong.js'),'home asset pin'],
+    [0,r=>r.headers['set-cookie']='private','home provider or cookie'],
+    [1,r=>r.status=429,'detail HTTP 429'],
+    [1,r=>r.body='<title>private</title></html>','detail identity'],
+    [2,r=>r.body='{"success":true}','anonymous denial body'],
+    [2,r=>r.body='{"success":false,"data":false}','anonymous denial body'],
+    [2,r=>r.body='private','anonymous denial body'],
+    [2,r=>r.headers['cache-control']='private, no-store-fake','anonymous cache policy'],
+  ]) {
+    await assert.rejects(run((i,r)=>{ if(i===index)alter(r); }),error => deliveryFailure(error) === reason);
+  }
+  await assert.rejects(run(undefined,{send:async()=>{throw Error('private');}}),
+    error => deliveryFailure(error) === 'home transport');
+  assert.equal(deliveryFailure(Error('private')), 'unclassified');
+});
+
 test('Vercel sampling cannot request a paired renewal',()=>{
   const workflow=readFileSync('.github/workflows/scheduled-maintenance.yml','utf8');
   const job=workflow.slice(workflow.indexOf('needs: [resolve, run, public-expiry]'),workflow.indexOf('uses: ./.github/workflows/prepare-protected-pair.yml'));
