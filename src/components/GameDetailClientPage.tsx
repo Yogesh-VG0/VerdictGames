@@ -81,7 +81,11 @@ interface GameDetailClientPageProps {
   initialSteamReviewsData?: SteamReviewsData;
 }
 
-const SteamReviews = dynamic(() => import('@/components/SteamReviews'));
+// Keep chunk loading local to excerpts. Suspending the entire route can
+// detach other active query observers and restart their reads on reveal.
+const SteamReviews = dynamic(() => import('@/components/SteamReviews'), {
+  loading: () => <Skeleton className="h-24 rounded-xl" />,
+});
 
 /** Visual stat bar component */
 function StatBar({ value, max, label, color }: { value: number; max: number; label: string; color: string }) {
@@ -144,7 +148,7 @@ function PlayerObservation({ count, observedAt }: { count: number; observedAt?: 
 // A game can have both mobile and desktop anchors for the same panel.
 // Each mounted anchor owns its observer. The first visible one admits the
 // query once for this slug, including after a responsive layout change.
-function useNearbyPanel(slug: string, enabled: boolean) {
+function useNearbyPanel(slug: string, enabled: boolean, margin = 240) {
   const [seen, setSeen] = useState<string | null>(null);
   const ready = enabled && seen === slug;
   const anchor = useCallback((node: HTMLElement | null) => {
@@ -158,10 +162,10 @@ function useNearbyPanel(slug: string, enabled: boolean) {
         observer.disconnect();
         setSeen(slug);
       }
-    }, { rootMargin: "240px 0px" });
+    }, { rootMargin: margin + "px 0px" });
     observer.observe(node);
     return () => observer.disconnect();
-  }, [enabled, ready, slug]);
+  }, [enabled, margin, ready, slug]);
   return [anchor, ready] as const;
 }
 
@@ -270,10 +274,17 @@ export default function GameDetailClientPage({
     retry: false,
   });
 
+  // This single public read supplies the editorial hint, activity and reviews.
+  // A section link can land at any of the three without passing the others.
+  const enabled = loadSecondary && !initialGame.isPreview;
+  const [editorialAnchor, loadEditorial] = useNearbyPanel(slug, enabled, 100);
+  const [activityAnchor, loadActivity] = useNearbyPanel(slug, enabled && !!game?.steamAppId, 100);
+  const [reviewsAnchor, loadReviews] = useNearbyPanel(slug, enabled);
+  const loadPublicReviews = loadEditorial || loadActivity || loadReviews;
   const publicReviews = useQuery({
     queryKey: ["publicGameReviews", slug],
     queryFn: ({ signal }) => getGameReviews(slug, { sort: "helpful", publicOnly: true, signal }),
-    enabled: !!game && loadSecondary && !initialGame.isPreview,
+    enabled: !!game && loadPublicReviews,
     initialData: initialReviewsData,
     staleTime: 60 * 1000,
     retry: false,
@@ -281,12 +292,12 @@ export default function GameDetailClientPage({
   const privateReviews = useQuery({
     queryKey: ["gameReviews", slug, user?.id ?? null],
     queryFn: ({ signal }) => getGameReviews(slug, { sort: "helpful", signal }),
-    enabled: !!game && !!user && !!publicReviews.data?.items?.length,
+    enabled: !!game && loadReviews && !!user && !!publicReviews.data?.items?.length,
     staleTime: 60 * 1000,
     retry: false,
   });
   const reviewsData = privateReviews.data ?? publicReviews.data;
-  const isReviewsLoading = publicReviews.isLoading || (!loadSecondary && !initialReviewsData);
+  const isReviewsLoading = publicReviews.isLoading || (!loadPublicReviews && !reviewsData);
 
   useEffect(() => {
     const section = relatedSection.current;
@@ -318,10 +329,7 @@ export default function GameDetailClientPage({
   // Steam-only calls cannot resolve a missing or shared listing. A fresh
   // detail response can change the mapping while the page is mounted.
   const steamApp = steamPanelApp(game);
-  // Keep the public review and activity request independent of scrolling.
-  const enabled = loadSecondary && !initialGame.isPreview;
   const steamEnabled = enabled && steamApp !== null;
-  const [editorialAnchor, loadEditorial] = useNearbyPanel(slug, enabled);
   const [requirementsAnchor, loadRequirements] = useNearbyPanel(slug, steamEnabled);
   const [achievementsAnchor, loadAchievements] = useNearbyPanel(slug, steamEnabled);
   const [newsAnchor, loadNews] = useNearbyPanel(slug, steamEnabled);
@@ -942,6 +950,30 @@ export default function GameDetailClientPage({
               </FadeInSection>
             ))}
 
+            {/* ── Overview / Description ── */}
+            <FadeInSection>
+              <section id="game-overview" className="scroll-mt-24 space-y-3 px-1">
+                <h3 className="text-xl font-bold">
+                  Overview
+                </h3>
+                <p className="max-w-[75ch] text-base leading-relaxed text-secondary">{game.description?.trim() || "A verified description is not available yet."}</p>
+
+                {/* Tags */}
+                {game.tags.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 pt-2">
+                    {game.tags.map((tag) => (
+                      <span
+                        key={tag}
+                        className="rounded-md bg-surface-2 px-2 py-1 text-xs text-secondary"
+                      >
+                        {tag}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </section>
+            </FadeInSection>
+
             {/* ── Verdict Review (Editorial) ── */}
             <div ref={editorialAnchor} aria-hidden="true" className="h-0" />
             {editorialQuery.isError && !editorialReviews &&
@@ -1029,30 +1061,6 @@ export default function GameDetailClientPage({
                 </section>
               </FadeInSection>
             )}
-
-            {/* ── Overview / Description ── */}
-            <FadeInSection>
-              <section id="game-overview" className="scroll-mt-24 space-y-3 px-1">
-                <h3 className="text-xl font-bold">
-                  Overview
-                </h3>
-                <p className="max-w-[75ch] text-base leading-relaxed text-secondary">{game.description?.trim() || "A verified description is not available yet."}</p>
-
-                {/* Tags */}
-                {game.tags.length > 0 && (
-                  <div className="flex flex-wrap gap-1.5 pt-2">
-                    {game.tags.map((tag) => (
-                      <span
-                        key={tag}
-                        className="rounded-md bg-surface-2 px-2 py-1 text-xs text-secondary"
-                      >
-                        {tag}
-                      </span>
-                    ))}
-                  </div>
-                )}
-              </section>
-            </FadeInSection>
 
             {/* ── Media ── */}
             <FadeInSection>
@@ -1380,6 +1388,7 @@ export default function GameDetailClientPage({
 
               {/* ── Live Stats ── */}
               <FadeInSection>
+                <div ref={activityAnchor} data-game-activity aria-hidden="true" className="h-0" />
                 {!isPreviewGame && (missingObservation || observedPlayerCount !== undefined || steamReviewCount > 0 || game.score > 0 || game.communityScore != null || game.criticScore != null) && (
                   <section className="rounded-2xl border border-border bg-surface p-5 space-y-4">
                     <h3 className="text-sm font-bold text-foreground uppercase tracking-wider section-title-line flex items-center gap-2">
@@ -1491,7 +1500,7 @@ export default function GameDetailClientPage({
           </div>
 
           {/* ─── MAIN CONTENT (REVIEWS & COMMENTS) ─── */}
-          <div id="game-reviews" className="order-3 min-w-0 scroll-mt-24 lg:col-span-8 space-y-8">
+          <div ref={reviewsAnchor} id="game-reviews" className="order-3 min-w-0 scroll-mt-24 lg:col-span-8 space-y-8">
 
             {/* ── Player Thoughts ── */}
             {!isPreviewGame && (

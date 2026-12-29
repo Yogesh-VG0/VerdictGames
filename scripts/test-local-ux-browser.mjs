@@ -160,6 +160,12 @@ try {
         }, { times: 1 });
       }
     }
+    const reviewRequests = [];
+    page.on('request', request => {
+      const url = new URL(request.url());
+      if (url.pathname === '/api/games/ux-fixture-hades/reviews' && url.searchParams.get('public') === '1')
+        reviewRequests.push(request);
+    });
     const steamRequests = [];
     const isSteamPanel = request => new URL(request.url()).pathname === '/api/games/ux-fixture-hades/steam-reviews';
     page.on('request', request => { if (isSteamPanel(request)) steamRequests.push(request); });
@@ -262,6 +268,7 @@ try {
           await page.waitForURL(base + '/compare');
         }
         if (name === 'game' && theme === 'light') {
+          if (width === 390) assert.equal(reviewRequests.length, 0, 'Offscreen activity and reviews stay deferred on phones');
           assert.equal(steamRequests.length, 0, 'Steam excerpts stay deferred on the first screen');
         }
         if (name === 'game' && width === 390) {
@@ -306,6 +313,9 @@ try {
               page.locator('#game-reviews').evaluate(node => node.scrollIntoView({ block: 'end', behavior: 'instant' })),
             ]);
           }
+          await page.locator('main [data-game-activity]').evaluate(node => node.scrollIntoView({ block: 'center', behavior: 'instant' }));
+          await page.getByText('8,000', { exact: true }).first().waitFor();
+          assert.equal(reviewRequests.length, 1, 'Activity, editorial presence and community reviews share one read');
           assert.equal(steamRequests.length, 1, 'Approaching player reviews loads Steam excerpts once');
         }
         if (name === 'game' && theme === 'dark' && width !== 768) {
