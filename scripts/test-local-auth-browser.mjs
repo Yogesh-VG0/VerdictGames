@@ -102,6 +102,15 @@ try {
       });
       observer.observe(document.body, { childList: true, subtree: true });
     });
+    // For the second real identity simulate a packaged page whose timing
+    // header was stripped. An inert marker never loads a remote asset.
+    if (index === 1) await page.evaluate(() => {
+      const marker = document.createElement('script');
+      marker.type = 'application/json';
+      marker.src = '/vg-catalogue/_next/static/session-fixture.js';
+      document.head.append(marker);
+      window.__catalogueDocumentFixture = true;
+    });
     await page.getByRole('button', { name: 'Sign In to Get Started' }).click();
     const dialog = page.getByRole('dialog');
     const emailInput = dialog.getByLabel('Email', { exact: true });
@@ -130,6 +139,12 @@ try {
         page.waitForRequest(request => request.method() === 'POST' && new URL(request.url()).pathname === '/auth/v1/token'),
         dialog.locator('button[type="submit"]').click(),
       ]);
+      if (index === 1) {
+        await page.waitForFunction(() => !window.__catalogueDocumentFixture);
+        assert.equal(new URL(page.url()).pathname, '/library');
+        assert.equal(await page.evaluate(() => performance.getEntriesByType('navigation')[0].type), 'reload');
+        console.log('PASS catalogue asset marker forced document re-selection during account switch');
+      }
       await page.locator('#desktop-profile-button').waitFor();
     }
     catch (error) {

@@ -171,37 +171,7 @@ try {
   await recovery.waitForURL(url => url.origin === new URL(base).origin && url.pathname === '/' && !url.search && !url.hash);
   check(true, 'completed recovery returns to the same-origin homepage without a recovery URL');
   check(updates === 1, 'password changes only after explicit update submission');
-  // Only the first document's catalogue timing marker is simulated. Use
-  // Chromium, local Auth and the real application cookie and identity endpoint.
-  const transition = await (await context()).newPage();
-  const target = base + '/library';
-  const marker = 'a'.repeat(64);
-  await transition.route(target, async route => {
-    const response = await route.fetch({maxRedirects:0});
-    await route.fulfill({response, headers:{...response.headers(), 'server-timing':'verdict-pilot;desc="' + marker + '"'}});
-  }, {times:1});
-  await transition.goto(target);
-  const marked = () => transition.evaluate(() => performance.getEntriesByType('navigation')[0]
-    .serverTiming.some(entry => entry.name === 'verdict-pilot'));
-  check(await marked(), 'anonymous test document carries the catalogue timing marker');
-  await transition.getByRole('button', {name:'Sign In to Get Started',exact:true}).click();
-  const modal = transition.getByRole('dialog');
-  await modal.locator('#auth-email').fill(a.email);
-  await modal.locator('#auth-password').fill(replacement);
-  check(await modal.locator('form').evaluate(f => f.checkValidity()), 'login form is valid after recovery');
-  const navigations = [];
-  transition.on('response', r => {
-    if (r.request().isNavigationRequest()) navigations.push({samePath:new URL(r.url()).pathname === '/library',status:r.status()});
-  });
-  const [grant] = await Promise.all([
-    transition.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname === '/auth/v1/token'),
-    modal.locator('#auth-password').press('Enter'),
-  ]);
-  check(grant.ok(), 'new password successfully logs in, grant status ' + grant.status());
-  await transition.locator('#desktop-profile-button').waitFor();
-  check(navigations.some(n => n.samePath && n.status === 200) && !await marked() && await transition.evaluate(async () =>
-    (await fetch('/api/auth/me', {cache:'no-store'})).status === 200),
-    'new password moves the marked browser to an authenticated dynamic document');
+  check(!(await publicClient().auth.signInWithPassword({ email: a.email, password: replacement })).error, 'new password successfully logs in');
   check(Boolean((await publicClient().auth.signInWithPassword({ email: a.email, password })).error), 'old password no longer logs in');
   check(Boolean((await publicClient().auth.verifyOtp({ email: a.email, token: code, type: 'recovery' })).error), 'recovery code is single-use');
 
