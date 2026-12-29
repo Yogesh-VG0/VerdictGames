@@ -215,3 +215,22 @@ test('retained trial selects only the two approved documents and their matching 
   for (const path of ['/game/portal', '/game/portal-20', '/developers/other', '/game/wooden-crow', '/api/auth/me'])
     assert.deepEqual(matches(path), []);
 });
+
+test('after rotation only the retained asset rule can forward the previous browser marker',()=>{
+  const current=release.deployment, prior='vgcat-'+'1'.repeat(32), other='vgcat-'+'2'.repeat(32);
+  const assets='/vg-catalogue/_next/static/chunks/previous.js';
+  const rules=retainedTrialRoutes(current,4,prior);
+  assert.equal(rules.length,4);
+  for (const rule of rules) {
+    const asset=new RegExp(rule.src).test(assets);
+    const matcher=new RegExp(rule.has.find(item=>item.key==='x-vg-catalogue-trial').value);
+    assert.ok(matcher.test(current));
+    assert.equal(matcher.test(prior),asset);
+    for(const id of [other,prior+'0','prefix'+prior,'']) assert.equal(matcher.test(id),false);
+    for(const key of ['cookie','authorization','x-verdict-history','x-vg-origin'])
+      assert.ok(rule.missing.some(item=>item.key===key));
+  }
+  assert.equal(rules.filter(rule=>new RegExp(rule.src).test(assets)).length,1);
+  for(const value of [current,'',null,prior+'|.*',prior+'0',123])
+    assert.throws(()=>retainedTrialRoutes(current,4,value));
+});
