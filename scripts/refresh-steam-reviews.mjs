@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { legacySharedSteamKeys, isLegacySharedSteamListing } from '../src/lib/utils/steam-identity.mjs';
 import { createHash } from 'node:crypto';
 
-import { reviewWindow, reviewOrder } from './lib/review-rotation.mjs';
+import { reviewWindow, reviewOrder, reviewCompanionSource } from './lib/review-rotation.mjs';
 import { isPublicContentAllowed } from '../src/lib/utils/public-safety.mjs';
 
 const integer = value => Math.max(0, Math.trunc(Number(value) || 0));
@@ -203,21 +203,23 @@ async function main() {
   const sql = connectDb('refresh-steam-reviews');
   let locked = false;
   let run;
+  let source = {};
   try {
     locked = await acquireLock(sql, 'refresh-steam-reviews');
     if (!locked) return;
-    run = await startRun(sql, 'refresh-steam-reviews');
+    const hosted = process.argv.includes('--hosted-bounded');
+    source = hosted ? reviewCompanionSource(process.env) : {};
+    run = await startRun(sql, 'refresh-steam-reviews', source, { strict: hosted });
     const limitArg = process.argv.find(arg => arg.startsWith('--limit='));
     const requestedLimit = limitArg ? integer(limitArg.split('=')[1]) : integer(process.env.STEAM_REVIEW_LIMIT || 25);
-    const hosted = process.argv.includes('--hosted-bounded');
     const stats = await refreshReviewBatch(sql, { limit: Math.max(1, Math.min(25, requestedLimit)), hosted });
     const error = stats.failed ? `${stats.failed} Steam refreshes failed; remaining work deferred` : null;
     await finishRun(sql, run.id, { rows_scanned: stats.scanned, rows_updated: stats.refreshed, error_message: error,
-      outcome: !error && !stats.refreshed && (hosted || stats.emptyResponses > 0) ? 'deferred' : undefined, metadata: stats, strict: hosted });
+      outcome: !error && !stats.refreshed && (hosted || stats.emptyResponses > 0) ? 'deferred' : undefined, metadata: { ...stats, ...source }, strict: hosted });
     console.log(JSON.stringify(stats));
     if (error) process.exitCode = 1;
   } catch (error) {
-    if (run) await finishRun(sql, run.id, { error_message: error.message });
+    if (run) await finishRun(sql, run.id, { error_message: error.message, metadata: source });
     throw error;
   } finally {
     if (locked) await releaseLock(sql, 'refresh-steam-reviews');
