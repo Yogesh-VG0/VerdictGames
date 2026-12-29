@@ -204,13 +204,15 @@ function LibraryContent({ account }: { account: string }) {
 }
 
 export default function LibraryPage() {
-  const { user, hasSession, loading } = useAuth();
+  const { user, hasSession, refreshUser, profileThrottled, loading } = useAuth();
   const [authOpen, setAuthOpen] = useState(false);
   if (loading) return <LibraryLoading />;
   if (!user && hasSession) return <div role="alert" className="space-y-4 px-4 py-16 text-center">
     <h1 className="text-2xl font-bold">Your library is temporarily unavailable</h1>
-    <p className="text-sm text-secondary">Your session is active, but we couldn&apos;t load your profile.</p>
-    <button onClick={() => window.location.reload()} className={action}>Try again</button>
+    <p className="text-sm text-secondary">{profileThrottled
+      ? "You are still signed in. Please wait a minute before trying again."
+      : "Your session is active, but we could not load your profile."}</p>
+    <button onClick={() => void refreshUser()} className={action}>Try again</button>
   </div>;
   if (!user) return (
     <div className="mx-auto flex max-w-md flex-col items-center gap-4 px-6 py-16 text-center">

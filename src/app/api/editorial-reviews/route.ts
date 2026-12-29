@@ -1,3 +1,4 @@
+import { visibleCatalogueGame } from "@/lib/catalogue-withdrawal-fallback";
 import { NextRequest } from "next/server";
 import { jsonBadRequest, jsonOk, jsonUnavailable } from "@/lib/api/response";
 import { getPublicSupabase } from "@/lib/supabase/public";
@@ -40,9 +41,11 @@ export async function GET(request: NextRequest) {
     if (error) throw error;
     if (!reviews || count === null) throw new Error("Incomplete editorial review result");
 
+    const visible = reviews.filter(review => visibleCatalogueGame(review.games));
     return jsonOk({
-      reviews,
-      total: count,
+      reviews: visible,
+      // Keep later database pages reachable when a stale join is hidden.
+      total: count > page * pageSize ? count : Math.max(0, count - (reviews.length - visible.length)),
       page,
       pageSize,
     });

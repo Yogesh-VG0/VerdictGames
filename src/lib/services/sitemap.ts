@@ -9,7 +9,7 @@ import { SITE_URL } from "@/lib/seo";
 import { collectSitemapRows } from "@/lib/seo/sitemap";
 import { isPublicSafeGame } from "@/lib/utils/publicSafety";
 import { buildStudioDirectory } from './studio-directory';
-import { listedStudioSlug } from '@/lib/utils/studio-display.mjs';
+import { canonicalStudioSlug, listedStudioSlug } from '@/lib/utils/studio-display.mjs';
 import { GAME_DETAIL_SLUG_REDIRECTS } from '@/lib/utils/game-slug-redirects.mjs';
 
 import { getServerSupabase } from "@/lib/supabase/server";
@@ -153,23 +153,29 @@ export async function loadSitemap(): Promise<MetadataRoute.Sitemap> {
 
   if (process.env.SITEMAP_SNAPSHOT_ENABLED === 'true') {
     const paths = await readPublishedSnapshot();
-    const catalogue = paths.filter(path => {
-      if (withdrawnCatalogueFallback(path)) return false;
-      if (path.startsWith('/game/')) return true;
-      return path.startsWith('/developers/') && listedStudioSlug(path.slice('/developers/'.length));
-    });
-    return [...staticPages, ...catalogue.map(path => ({ url: SITE_URL + path }))];
+    const catalogue = new Set<string>();
+    for (const path of paths) {
+      if (withdrawnCatalogueFallback(path)) continue;
+      if (path.startsWith('/game/')) catalogue.add(path);
+      if (!path.startsWith('/developers/')) continue;
+      const slug = path.slice('/developers/'.length);
+      if (!listedStudioSlug(slug)) continue;
+      const canonical = '/developers/' + canonicalStudioSlug(slug);
+      if (path === canonical || !withdrawnCatalogueFallback(canonical)) catalogue.add(canonical);
+    }
+    return [...staticPages, ...Array.from(catalogue, path => ({ url: SITE_URL + path }))];
   }
 
   // Dynamic game pages
   // Never return a partial catalog when a batch fails.
   const { games, studios } = await getCachedDynamicSitemapPages();
+  const canonicalStudios = new Set(studios.map(canonicalStudioSlug));
   return [
     ...staticPages,
     ...games.map(([slug, priority]) => ({
       url: SITE_URL + '/game/' + slug, changeFrequency: 'weekly' as const, priority,
     })),
-    ...studios.map(slug => ({
+    ...[...canonicalStudios].filter(slug => !withdrawnCatalogueFallback('/developers/' + slug)).map(slug => ({
       url: SITE_URL + '/developers/' + slug, changeFrequency: 'weekly' as const, priority: 0.6,
     })),
   ];

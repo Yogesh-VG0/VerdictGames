@@ -1,141 +1,98 @@
-import { NextRequest } from "next/server";
-import { jsonPrivateOk as jsonOk, jsonError } from "@/lib/api/response";
-import { getServerSupabase } from "@/lib/supabase/server";
-import { getAuthSupabase } from "@/lib/supabase/auth";
+import type { NextRequest } from 'next/server';
+import { jsonPrivateOk, jsonError, jsonUnavailable } from '@/lib/api/response';
+import { getServerSupabase } from '@/lib/supabase/server';
+import { getCurrentUser } from '@/lib/supabase/auth';
+import type { ProfileRow } from '@/lib/supabase/types';
 
-/**
- * PATCH /api/profile/settings
- * Update current user's profile (display_name, bio, avatar_url, favorite_genres)
- */
-export async function PATCH(request: NextRequest) {
-  const authClient = await getAuthSupabase();
-  const { data: { user } } = await authClient.auth.getUser();
-  if (!user) {
-    return jsonError("Unauthorized", 401);
+const fields = 'id, username, display_name, bio, avatar_url, favorite_genres';
+const unavailable = () => jsonUnavailable('Your settings are temporarily unavailable. Please try again.');
+const invalid = () => jsonError('Check your profile fields and try again.', 400);
+const imageLimit = 2 * 1024 * 1024;
+type Changes = Partial<Pick<ProfileRow, 'display_name' | 'bio' | 'favorite_genres' | 'avatar_url'>>;
+
+// Never fetch the public activity feed, counts or other accounts for the editor.
+export async function GET() {
+  try {
+    const user = await getCurrentUser({ strict:true });
+    if (!user) return jsonError('Sign in to view settings.', 401);
+    const { data, error } = await getServerSupabase().from('profiles').select(fields)
+      .eq('id', user.profileId).single();
+    if (error || !data) return unavailable();
+    return jsonPrivateOk(data);
+  } catch {
+    return unavailable();
   }
+}
 
-  const supabase = getServerSupabase();
+async function prepareAvatar(value: unknown, mime: unknown) {
+  if (typeof value !== 'string' || !value || value.length > 4 * Math.ceil(imageLimit / 3)) return null;
+  const input = Buffer.from(value, 'base64');
+  if (input.length > imageLimit || input.toString('base64') !== value) return null;
+  const format = mime === 'image/jpeg' && input[0] === 255 && input[1] === 216 && input[2] === 255 ? 'jpeg'
+    : mime === 'image/png' && input.subarray(0, 8).toString('hex') === '89504e470d0a1a0a' ? 'png'
+    : mime === 'image/webp' && input.toString('ascii', 0, 4) === 'RIFF' && input.toString('ascii', 8, 12) === 'WEBP' ? 'webp'
+    : null;
+  if (!format) return null;
+  const { default: sharp } = await import('sharp');
+  try {
+    const image = sharp(input, { limitInputPixels: 16_777_216 });
+    const meta = await image.metadata();
+    if (meta.format !== format || (meta.pages ?? 1) > 1) return null;
+    // Re-encode a bounded still image without camera or location metadata.
+    return await image.rotate().resize(512, 512, { fit:'inside', withoutEnlargement:true }).webp().toBuffer();
+  } catch {
+    return null;
+  }
+}
 
-  const body = await request.json();
-  const allowed = ["display_name", "bio", "avatar_url", "favorite_genres"];
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const updates: Record<string, any> = {};
-
-  for (const key of allowed) {
-    if (body[key] !== undefined) {
-      updates[key] = body[key];
+async function save(request: NextRequest, avatarOnly: boolean) {
+  try {
+    const user = await getCurrentUser({ strict:true });
+    if (!user) return jsonError('Sign in to change settings.', 401);
+    const body = await request.json().catch(() => null);
+    if (!body || typeof body !== 'object' || Array.isArray(body)) return invalid();
+    // This is a precondition only. The verified session selects the row and storage key.
+    if (body.expectedProfileId !== user.profileId) {
+      return jsonError('Your account changed. Reload settings before saving.', 409);
     }
+    if ('avatar_url' in body) return invalid();
+    const updates: Changes = {};
+    if (!avatarOnly) {
+      for (const key of ['display_name', 'bio'] as const) {
+        if (!(key in body)) continue;
+        const text = body[key];
+        if (typeof text !== 'string' || text.includes('\0') || text.length > (key === 'bio' ? 1000 : 100)) return invalid();
+        updates[key] = text;
+      }
+      const genres: unknown = body.favorite_genres;
+      if (genres !== undefined) {
+        if (!Array.isArray(genres) || genres.length > 20 ||
+          genres.some(g => typeof g !== 'string' || !g.trim() || g.length > 80 || g.includes('\0'))) return invalid();
+        updates.favorite_genres = genres;
+      }
+    }
+
+    const db = getServerSupabase();
+    if (avatarOnly || 'avatar' in body || 'contentType' in body) {
+      const image = await prepareAvatar(body.avatar, body.contentType);
+      if (!image) return jsonError('Choose a still JPEG, PNG or WebP image up to 2 MB and 16 megapixels.', 400);
+      const bucket = db.storage.from(process.env.SUPABASE_AVATAR_BUCKET ?? 'avatars');
+      const path = user.id + '.webp';
+      const upload = await bucket.upload(path, image, { contentType:'image/webp', upsert:true });
+      if (upload.error) return unavailable();
+      updates.avatar_url = bucket.getPublicUrl(path).data.publicUrl + '?v=' + Date.now();
+    }
+    if (!Object.keys(updates).length) return invalid();
+    const query = db.from('profiles').update(updates).eq('id', user.profileId);
+    // Recheck ownership at write time, including verified legacy profiles.
+    const own = user.profileId === user.id ? query.or('auth_id.is.null,auth_id.eq.' + user.id) : query.eq('auth_id', user.id);
+    const { data, error } = await own.select(fields).single();
+    if (error || !data) return unavailable();
+    return jsonPrivateOk({ profile:data, avatarUrl:updates.avatar_url });
+  } catch {
+    return unavailable();
   }
-
-  if (Object.keys(updates).length === 0) {
-    return jsonError("No valid fields to update", 400);
-  }
-
-  // Input length validation
-  if (updates.display_name && updates.display_name.length > 100) {
-    return jsonError("Display name must be 100 characters or less", 400);
-  }
-  if (updates.bio && updates.bio.length > 1000) {
-    return jsonError("Bio must be 1,000 characters or less", 400);
-  }
-  if (Array.isArray(updates.favorite_genres) && updates.favorite_genres.length > 20) {
-    return jsonError("Max 20 favorite genres", 400);
-  }
-
-  // Resolve profile row: try auth_id first, fallback to legacy id
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const { data: profileByAuth } = await (supabase.from("profiles") as any)
-    .select("id")
-    .eq("auth_id", user.id)
-    .maybeSingle();
-
-  const profileId = profileByAuth?.id ?? user.id;
-
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const { data: updated, error } = await (supabase.from("profiles") as any)
-    .update(updates)
-    .eq("id", profileId)
-    .select("id, username, display_name, bio, avatar_url, favorite_genres")
-    .single();
-
-  if (error) {
-    console.error("[API] /profile/settings PATCH error:", error);
-    return jsonError("Failed to update profile", 500);
-  }
-
-  return jsonOk({ message: "Profile updated", profile: updated });
 }
 
-/**
- * POST /api/profile/settings
- * Upload avatar — accepts base64 image, stores in Supabase Storage
- */
-export async function POST(request: NextRequest) {
-  const authClient = await getAuthSupabase();
-  const { data: { user } } = await authClient.auth.getUser();
-  if (!user) {
-    return jsonError("Unauthorized", 401);
-  }
-
-  const supabase = getServerSupabase();
-
-  const body = await request.json();
-  if (!body.avatar || !body.contentType) {
-    return jsonError("avatar (base64) and contentType are required", 400);
-  }
-
-  // Validate mime type server-side
-  const allowedTypes = ["image/jpeg", "image/png", "image/webp"];
-  if (!allowedTypes.includes(body.contentType)) {
-    return jsonError("Only JPEG, PNG, and WebP images are allowed", 400);
-  }
-
-  // Decode base64
-  const buffer = Buffer.from(body.avatar, "base64");
-
-  // Validate size server-side (2MB)
-  if (buffer.length > 2 * 1024 * 1024) {
-    return jsonError("Image must be under 2MB", 400);
-  }
-
-  const ext = body.contentType.split("/")[1] ?? "png";
-  const filePath = `${user.id}.${ext}`;
-
-  const AVATAR_BUCKET = process.env.SUPABASE_AVATAR_BUCKET ?? "avatars";
-
-  // Upload to storage
-  const { error: uploadErr } = await supabase.storage
-    .from(AVATAR_BUCKET)
-    .upload(filePath, buffer, {
-      contentType: body.contentType,
-      upsert: true,
-    });
-
-  if (uploadErr) {
-    return jsonError("Upload failed: " + uploadErr.message, 500);
-  }
-
-  // Get public URL
-  const { data: urlData } = supabase.storage
-    .from(AVATAR_BUCKET)
-    .getPublicUrl(filePath);
-
-  const avatarUrl = urlData.publicUrl;
-
-  // Resolve profile row: try auth_id first, fallback to legacy id
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const { data: profileByAuth } = await (supabase.from("profiles") as any)
-    .select("id")
-    .eq("auth_id", user.id)
-    .maybeSingle();
-
-  const profileId = profileByAuth?.id ?? user.id;
-
-  // Update profile
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  await (supabase.from("profiles") as any)
-    .update({ avatar_url: avatarUrl })
-    .eq("id", profileId);
-
-  return jsonOk({ avatarUrl });
-}
+export function PATCH(request: NextRequest) { return save(request, false); }
+export function POST(request: NextRequest) { return save(request, true); }

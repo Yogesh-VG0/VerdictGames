@@ -13,7 +13,7 @@ export interface ReviewVoteAggregateRow {
 }
 
 export async function getReviewVoteAggregates(
-  supabase: SupabaseClient<Database>,
+  supabase: Pick<SupabaseClient<Database>, 'from'>,
   reviewIds: string[],
   signal?: AbortSignal
 ): Promise<Record<string, ReviewVoteCounts>> {
@@ -65,7 +65,7 @@ export function getReviewVoteCounts(
 }
 
 export async function getUserReviewVotes(
-  supabase: SupabaseClient<Database>,
+  supabase: Pick<SupabaseClient<Database>, 'from'>,
   reviewIds: string[],
   currentProfileId: string | null,
   signal?: AbortSignal

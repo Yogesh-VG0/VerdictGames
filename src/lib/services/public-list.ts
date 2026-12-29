@@ -16,7 +16,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 
 const PUBLIC_DATABASE_READ_TIMEOUT_MS = 10_000;
 
-async function readListDetail(db: SupabaseClient<Database>, slug: string, ownerId?: string) {
+async function readListDetail(db: Pick<SupabaseClient<Database>, 'from'>, slug: string, ownerId?: string) {
   if (!/^[a-z0-9_-]{1,150}$/i.test(slug)) return null;
   // RLS applies at each relationship. A count alongside the bounded embed
   // distinguishes a genuinely short collection from a truncated response.

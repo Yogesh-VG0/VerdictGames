@@ -31,7 +31,7 @@ export default function NavbarTop() {
   const [signOutConfirmOpen, setSignOutConfirmOpen] = useState(false);
   const [signOutState, setSignOutState] = useState<"idle" | "pending" | "failed">("idle");
   const inputRef = useRef<HTMLInputElement>(null);
-  const { user, signOut } = useAuth();
+  const { user, signOut, hasSession, loading: authLoading } = useAuth();
   const [profileDropdownOpen, setProfileDropdownOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
   const mobileSearchButtonRef = useRef<HTMLButtonElement>(null);
@@ -297,7 +297,7 @@ export default function NavbarTop() {
             </span>
           </Link>
           <div className="flex shrink-0 items-center gap-1 sm:gap-2">
-            {!user && <button type="button" onClick={() => setAuthModalOpen(true)} className="hidden sm:block px-3 py-2 rounded-xl text-sm font-medium text-foreground border border-border">Sign In</button>}
+            {!user && !hasSession && !authLoading && <button type="button" onClick={() => setAuthModalOpen(true)} className="hidden sm:block px-3 py-2 rounded-xl text-sm font-medium text-foreground border border-border">Sign In</button>}
             <motion.button
               ref={mobileSearchButtonRef}
               type="button"
@@ -427,7 +427,14 @@ export default function NavbarTop() {
                     <ChevronDown className="w-3.5 h-3.5 text-tertiary -rotate-90 shrink-0" />
                   </div>
                 </Link>
-              ) : (
+              ) : hasSession ? (
+                <div className="flex items-center justify-between gap-3 px-4 py-3 border-b border-border">
+                  <Link href="/settings" prefetch={false} onClick={() => setSidebarOpen(false)}
+                    className="inline-flex min-h-11 items-center text-sm text-accent hover:underline">Account</Link>
+                  <button type="button" onClick={event => handleSignOut(event.currentTarget)}
+                    className="min-h-11 px-3 text-sm text-foreground">Sign Out</button>
+                </div>
+              ) : authLoading ? null : (
                 <div className="px-4 py-4 border-b border-border">
                   <button
                     onClick={() => { setSidebarOpen(false); setAuthModalOpen(true); }}
@@ -660,6 +667,14 @@ export default function NavbarTop() {
                   )}
                 </AnimatePresence>
               </div>
+            ) : hasSession ? (
+              <div className="flex items-center gap-3 text-sm">
+                <Link href="/settings" prefetch={false} className="text-accent hover:underline">Account</Link>
+                <button type="button" onClick={event => handleSignOut(event.currentTarget)}
+                  className="min-h-11 text-foreground hover:underline">Sign Out</button>
+              </div>
+            ) : authLoading ? (
+              <span className="inline-block h-8 w-16" aria-hidden="true" />
             ) : (
               <button
                 type="button"

@@ -185,17 +185,15 @@ export default function ReviewsPage() {
                     <div className="flex gap-3 sm:gap-4">
                       {/* Game Cover */}
                       <div className="w-16 sm:w-24 aspect-[3/4] self-start rounded-lg overflow-hidden bg-surface-2 shrink-0 relative">
-                        {review.games.cover_image ? (
-                          <SafeImage
-                            src={review.games.cover_image}
-                            alt=""
-                            fill
-                            className="object-cover"
-                            sizes="(min-width: 640px) 96px, 64px"
-                          />
-                        ) : (
-                          <div className="grid size-full place-items-center text-tertiary"><MessageSquare className="size-5" aria-hidden="true" /></div>
-                        )}
+                        <SafeImage
+                          src={review.games.cover_image ?? ""}
+                          alt=""
+                          fill
+                          className="object-cover"
+                          sizes="(min-width: 640px) 96px, 64px"
+                          fallback={<MessageSquare aria-hidden="true" className="size-5" />}
+                          fallbackClassName="grid place-items-center text-tertiary"
+                        />
                       </div>
 
                       {/* Content */}
@@ -366,8 +364,10 @@ export default function ReviewsPage() {
                   <div className="rounded-xl border border-border bg-surface-2 p-4">
                     <div className="flex items-center gap-4">
                       {steamReviewsQuery.data.coverImage && (
-                        <Link prefetch={false} href={`/game/${steamGameSlug}`} className="relative w-16 aspect-[2/3] self-start rounded-lg overflow-hidden shrink-0 group">
+                        <Link prefetch={false} href={`/game/${steamGameSlug}`} aria-label={steamReviewsQuery.data.gameTitle || steamGameQuery} className="relative w-16 aspect-[2/3] self-start rounded-lg overflow-hidden shrink-0 group">
                           <SafeImage
+                            fallback={<MessageSquare aria-hidden="true" className="size-5" />}
+                            fallbackClassName="grid place-items-center bg-surface text-tertiary"
                             src={steamReviewsQuery.data.coverImage}
                             alt={steamReviewsQuery.data.gameTitle ?? "Game"}
                             fill

@@ -30,7 +30,7 @@ interface Preparation {
   capture?: (fingerprint: string) => void;
 }
 
-export async function readListSummaries(client: SupabaseClient<Database>, page: number, ownerId?: string, privateScope = false, kind = 'all',
+export async function readListSummaries(client: Pick<SupabaseClient<Database>, 'from'>, page: number, ownerId?: string, privateScope = false, kind = 'all',
   visibleGame?: (game: GameRow) => boolean, preparation?: Preparation): Promise<ListSummaries> {
   let query = client.from('lists').select('id,slug,title,description,preview_text,cover_image,curated_by,created_at,tags,owner_id,is_public,is_system_managed,last_seeded_at');
   if (!privateScope) query = query.eq('is_public', true);

@@ -1,7 +1,7 @@
 "use client";
 
-import { useState } from "react";
-import { motion } from "framer-motion";
+import { useId } from "react";
+import { motion, useReducedMotion } from "framer-motion";
 import { cn } from "@/lib/utils";
 
 interface Tab {
@@ -12,30 +12,47 @@ interface Tab {
 
 interface TabsProps {
   tabs: Tab[];
-  defaultTab?: string;
+  active: string;
+  onChange: (id: string) => void;
+  label: string;
   className?: string;
 }
 
-export default function Tabs({ tabs, defaultTab, className }: TabsProps) {
-  const [active, setActive] = useState(defaultTab ?? tabs[0]?.id);
+export default function Tabs({ tabs, active, onChange, label, className }: TabsProps) {
+  const prefix = useId();
+  const reducedMotion = useReducedMotion();
 
   return (
     <div className={className}>
       {/* Tab headers */}
       <div
-        className="flex gap-1 border-b border-white/[0.06] overflow-x-auto no-scrollbar"
+        className="flex gap-1 border-b border-border overflow-x-auto no-scrollbar"
         role="tablist"
+        aria-label={label}
       >
-        {tabs.map((tab) => {
+        {tabs.map((tab, index) => {
           const isActive = tab.id === active;
           return (
             <button
               key={tab.id}
+              type="button"
               role="tab"
+              id={`${prefix}-tab-${tab.id}`}
+              aria-controls={`${prefix}-panel-${tab.id}`}
+              tabIndex={isActive ? 0 : -1}
+              onKeyDown={event => {
+                const last = tabs.length - 1;
+                const target = event.key === "Home" ? 0 : event.key === "End" ? last :
+                  event.key === "ArrowLeft" ? (index || tabs.length) - 1 :
+                  event.key === "ArrowRight" ? (index + 1) % tabs.length : null;
+                if (target === null) return;
+                event.preventDefault();
+                document.getElementById(`${prefix}-tab-${tabs[target].id}`)?.focus();
+              }}
               aria-selected={isActive}
-              onClick={() => setActive(tab.id)}
+              onClick={() => onChange(tab.id)}
               className={cn(
-                "relative px-4 py-3 text-sm font-medium whitespace-nowrap transition-colors",
+                "relative focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent px-4 py-3 text-sm font-medium whitespace-nowrap transition-colors",
                 isActive
                   ? "text-accent"
                   : "text-secondary hover:text-foreground"
@@ -44,7 +61,7 @@ export default function Tabs({ tabs, defaultTab, className }: TabsProps) {
               {tab.label}
               {isActive && (
                 <motion.div
-                  layoutId="tab-indicator"
+                  layoutId={reducedMotion ? undefined : `${prefix}-indicator`}
                   className="absolute bottom-0 left-0 right-0 h-[2px] bg-accent"
                   transition={{ type: "spring", stiffness: 500, damping: 35 }}
                 />
@@ -54,17 +71,19 @@ export default function Tabs({ tabs, defaultTab, className }: TabsProps) {
         })}
       </div>
 
-      {/* Tab content */}
-      <motion.div
-        key={active}
-        initial={false}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.2 }}
-        role="tabpanel"
-        className="pt-4"
-      >
-        {tabs.find((t) => t.id === active)?.content}
-      </motion.div>
+      {tabs.map(tab => (
+        <div
+          key={tab.id}
+          id={`${prefix}-panel-${tab.id}`}
+          role="tabpanel"
+          aria-labelledby={`${prefix}-tab-${tab.id}`}
+          hidden={active !== tab.id}
+          tabIndex={0}
+          className="pt-4"
+        >
+          {active === tab.id && tab.content}
+        </div>
+      ))}
     </div>
   );
 }
