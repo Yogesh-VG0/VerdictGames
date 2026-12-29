@@ -46,5 +46,5 @@ export async function readEgress({ org, project, token, now = Date.now(), send =
   const used = await sample(start);
   const daily = await sample(end - 24 * hour);
   return { at: new Date(end).toISOString(), until: new Date(until).toISOString(),
-    used, perDay: Math.max(daily, used * 24 * hour / (end - start)), limit: 5 };
+    used, trailingDay: daily, perDay: Math.max(daily, used * 24 * hour / (end - start)), limit: 5 };
 }

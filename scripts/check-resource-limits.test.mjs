@@ -55,7 +55,7 @@ test('project egress uses provider units, one project and a bounded cycle across
   const sample = await readEgress({ ...opts, send });
   assert.equal(calls[1].searchParams.get('start_at'), '2026-12-11T00:00:00.000Z');
   assert.equal(calls[2].searchParams.get('start_at'), '2027-01-01T05:00:00.000Z');
-  assert.deepEqual(sample, { used: 4.2, limit: 5, perDay: 0.25,
+  assert.deepEqual(sample, { used: 4.2, limit: 5, trailingDay: 0.25, perDay: 0.25,
     at: '2027-01-02T05:00:00.000Z', until: '2027-01-11T00:00:00.000Z' });
   await assert.rejects(readEgress({ ...opts, send, project: '../other' }));
   await assert.rejects(readEgress({ ...opts, send: async () => new Response('', { status: 403 }) }));
@@ -100,4 +100,52 @@ test('runtime cache billed units are independent of ISR and cannot use a larger 
   ]);
   assert.match(check({ runtime_cache_writes: { ...receipts.runtime_cache_writes, limit: 1e6 } })[0], /invalid/);
   assert.match(check({ runtime_cache_reads: undefined })[0], /missing/);
+});
+
+test('scheduled notifications suppress only repeated gaps and repeat weekly, never a projected breach', async () => {
+  const { notify, marker } = await import('./lib/resource-alerts.mjs');
+  const gap = ['fluid_cpu_duration missing receipt'];
+  const same = marker(gap);
+  assert.equal(notify(gap, null, now), true);
+  assert.equal(notify(gap, same, now), false);
+  assert.equal(notify(gap, same, Date.parse('2027-01-04T00:01Z')), true);
+  assert.equal(notify([...gap, 'workers missing receipt'], same, now), true);
+  const breach = [...gap, 'isr_writes projected peak 80%'];
+  assert.equal(notify(breach, marker(breach), now), true);
+  assert.equal(notify([], same, now), false);
+});
+
+test('meter history only trusts the preceding scheduled main run and never follows provider URLs', async () => {
+  const { lastMarker, marker } = await import('./lib/resource-alerts.mjs');
+  const previous = marker(['worker_requests_daily missing receipt']);
+  const opts = { token: 'fixture', run: '99', now };
+  const run = { id: 98, created_at: new Date(now - 86400000).toISOString(), conclusion: 'failure' };
+  const send = async (url, init) => {
+    assert.ok(url.startsWith('https://api.github.com/repos/Yogesh-VG0/VerdictGames/'));
+    assert.equal(init.redirect, 'error');
+    assert.equal(init.headers.authorization, 'Bearer fixture');
+    if (url.includes('/resource-limits.yml/runs?')) {
+      assert.match(url, /event=schedule&branch=main/);
+      return Response.json({ workflow_runs: [run] });
+    }
+    if (url.endsWith('/runs/98/jobs')) return Response.json({ jobs: [{ name: 'forecast',
+      check_run_url: 'https://invalid.test/check-runs/61' }] });
+    assert.ok(url.endsWith('/check-runs/61/annotations'));
+    return Response.json([{ message: previous }]);
+  };
+  assert.equal(await lastMarker({ ...opts, send }), previous);
+  run.created_at = new Date(now - 2 * 86400000).toISOString();
+  assert.equal(await lastMarker({ ...opts, send }), null);
+  assert.equal(await lastMarker({ ...opts, send: async () => new Response('', { status: 403 }) }), null);
+  assert.equal(await lastMarker({ ...opts, send: async () => { throw Error('offline'); } }), null);
+});
+
+test('protects the ISR reserve and December egress budget independently of the cycle average', () => {
+  const egress = { ...sample.supabase_egress_gb, perDay: 0.25, trailingDay: 0.045 };
+  assert.deepEqual(check({ supabase_egress_gb: egress }), []);
+  assert.match(check({ supabase_egress_gb: { ...egress, trailingDay: 0.046 } })[0], /45 MB/);
+  assert.match(check({ isr_writes: { ...sample.isr_writes, used: 190001 } })[0], /reserve/);
+  assert.doesNotMatch(check({ isr_writes: { ...sample.isr_writes, used: 190000 } })[0], /reserve/);
+  const later = { ...egress, at: '2027-01-11T00:00Z', until: '2027-01-12T00:00Z', trailingDay: 0.06 };
+  assert.equal(assess({ supabase_egress_gb: later }, Date.parse(later.at)).some(a => a.includes('45 MB')), false);
 });
