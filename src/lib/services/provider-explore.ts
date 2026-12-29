@@ -1,3 +1,4 @@
+import { withdrawnCatalogueFallback } from '@/lib/catalogue-withdrawal-fallback';
 import { editionPlatforms } from '@/lib/utils/reviewed-nintendo-release.mjs';
 import { getPublicSupabase } from '@/lib/supabase/public';
 import { readCommunityRanking } from './community-ranking';
@@ -22,6 +23,10 @@ export async function loadProviderRanking(type:'all-time'|'popular-in-year',year
   const seenIds=new Set<number>();
   const eligible=raw.filter(({item})=>{
     const local=byId.get(item.id);
+    // Stored RAWG cohorts can predate a withdrawal or use an older slug.
+    // Check both identities before deduplication, counts and pagination.
+    if(withdrawnCatalogueFallback('/game/'+item.slug) ||
+      (local?.slug && local.slug!==item.slug && withdrawnCatalogueFallback('/game/'+local.slug)))return false;
     if(local && (!isPublicSafeGame(local) || hasEarlyAccessSignal(local) || hasUnreleasedStatus(local)))return false;
     // A bad historical Steam mapping must not collapse two distinct RAWG
     // games. Merge only matching title identities within a shared mapping.
