@@ -78,3 +78,39 @@ test('only adds fields to the existing bounded request when enabled',async()=>{
     else process.env.VERDICT_CALENDAR_EVENTS=before;
   }
 });
+
+test('spare Calendar sweep rotates three weeks and never spends the storefront budget', async () => {
+  const {readCalendarWindow} = await import('./calendar-snapshot.mjs');
+  const start = Date.parse('2026-12-29T14:53Z');
+  const windows = new Set();
+  let calls = 0;
+  for (let day = 0; day < 3; day++) {
+    const at = start + day * 86400000;
+    const slot = new Date(at).toISOString();
+    const env = {AUTOMATIC_SLOT: slot, VERDICT_CALENDAR_EVENTS: 'igdb-v1'};
+    const capacity = (url, attempts) => url === 'https://api.igdb.com' && attempts === 2;
+    const query = async (endpoint, body) => {
+      ++calls;
+      assert.equal(endpoint, 'games');
+      assert.match(body, /release_dates.release_region.region/);
+      assert.match(body, /limit 40;$/);
+      const [, lo, hi] = body.match(/first_release_date >= (\d+) & first_release_date < (\d+)/);
+      assert.equal(hi-lo, 7*86400);
+      windows.add(lo/86400 - Math.floor(at/86400000));
+      return [{...game, first_release_date:Number(lo)}];
+    };
+    const result = await readCalendarWindow(slot, at+60000, capacity, query, env);
+    assert.equal(result.games.length, 1);
+    assert.equal(result.observed, at+60000);
+    for (const diff of [{AUTOMATIC_SLOT:'other'}, {VERDICT_CALENDAR_EVENTS:''}])
+      assert.equal(await readCalendarWindow(slot, at, capacity, query, {...env,...diff}), undefined);
+    for (const t of [at-1, at+600000]) assert.equal(await readCalendarWindow(slot,t,capacity,query,env),undefined);
+    assert.equal(await readCalendarWindow(slot,at,()=>false,query,env),undefined);
+    const other = new Date(at-21600000).toISOString();
+    assert.equal(await readCalendarWindow(other,at-21600000,capacity,query,{...env,AUTOMATIC_SLOT:other}),undefined);
+    for (const wrong of [null, [game], [{first_release_date:0}], Array(41).fill(game)])
+      await assert.rejects(readCalendarWindow(slot,at,capacity,async()=>wrong,env),/Invalid Calendar/);
+  }
+  assert.deepEqual(windows, new Set([0,7,14]));
+  assert.equal(calls, 3);
+});

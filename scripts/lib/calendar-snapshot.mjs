@@ -43,6 +43,31 @@ export function calendarCandidates(previous, games, now) {
     (row.slug === other.slug || row.title === other.title || row.steam && row.steam === other.steam)));
 }
 
+// The 14:53 slot has no scheduled IGDB storefront sweep. After the
+// primary receipt, use spare capacity for a dated Calendar-only sample.
+// Rotate near-term windows so the first page does not monopolize the feed.
+export async function readCalendarWindow(slot, now, capacity, query, env = process.env) {
+  const at = Date.parse(slot);
+  if (env.VERDICT_CALENDAR_EVENTS !== 'igdb-v1' || env.AUTOMATIC_SLOT !== slot ||
+      !Number.isSafeInteger(now) || !Number.isFinite(at) || now < at || now - at >= 600000 ||
+      new Date(at).toISOString().slice(11) !== '14:53:00.000Z' ||
+      !capacity('https://api.igdb.com', 2)) return;
+  const day = Math.floor(at / 86400000);
+  const start = (day + (day % 3) * 7) * 86400;
+  const end = start + 7 * 86400;
+  const games = await query('games', 'fields id,name,slug,summary,storyline,game_type,game_status.status,' +
+    'cover.image_id,first_release_date,themes.name,genres.name,websites.url,' +
+    'external_games.uid,external_games.external_game_source.name,' +
+    'release_dates.date,release_dates.date_format.format,release_dates.status.name,' +
+    'release_dates.platform.name,release_dates.release_region.region; ' +
+    'where game_type = 0 & cover != null & release_dates != null & first_release_date >= ' +
+    start + ' & first_release_date < ' + end + '; sort hypes desc; limit 40;');
+  if (!Array.isArray(games) || games.length > 40 || games.some(game =>
+    !Number.isSafeInteger(game?.first_release_date) || game.first_release_date < start ||
+    game.first_release_date >= end)) throw Error('Invalid Calendar window response');
+  return { games, observed: now };
+}
+
 // Call only after a successful scheduled feed receipt, outside all admission
 // transactions. Recheck retained identities as well as the new cohort.
 export async function publishCalendarSnapshot(sql, games, observed, slot, env = process.env) {

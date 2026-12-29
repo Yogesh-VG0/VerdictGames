@@ -1,3 +1,5 @@
+import { currentHomepageSignal } from './homepage-budget';
+import { sharePending } from './saved-snapshot';
 import { getServerSupabase } from '@/lib/supabase/server';
 import { activeCalendarRows, calendarFeedKey } from '@/lib/external/calendar-snapshot.mjs';
 import { normalizeTitle } from '@/lib/utils/slugify';
@@ -9,12 +11,21 @@ type CalendarObservation = {
   date: string; kind: 'early' | 'full'; shot: string | null; cover: string; seen: number;
 };
 
+// A week or 30-day window can span multiple months. The public event
+// feed is identical across months. Only share the in-flight transport,
+// never caller deadlines, freshness checks or month-specific results.
+async function fetchCalendarFeed() {
+  return getServerSupabase().from('gx_cache').select('payload,fetched_at')
+    .eq('feed_key', calendarFeedKey).abortSignal(AbortSignal.timeout(1000)).maybeSingle();
+}
+const pendingFeed = sharePending<Awaited<ReturnType<typeof fetchCalendarFeed>>>(1);
+
 export async function readCalendarSnapshot(month: string, now = Date.now()) {
   if (process.env.VERDICT_CALENDAR_EVENTS !== 'igdb-v1' ||
       month < new Date(now - 31 * 86400000).toISOString().slice(0,7) ||
       month > new Date(now + 90 * 86400000).toISOString().slice(0,7)) return;
-  const {data, error} = await getServerSupabase().from('gx_cache').select('payload,fetched_at')
-    .eq('feed_key', calendarFeedKey).abortSignal(AbortSignal.timeout(1000)).maybeSingle();
+  const {data, error} = await (currentHomepageSignal()
+    ? fetchCalendarFeed() : pendingFeed(calendarFeedKey, fetchCalendarFeed));
   const fetched = Date.parse(data?.fetched_at ?? '');
   if (error || !(fetched <= now && now - fetched <= 36 * 3600000)) throw Error('IGDB calendar expired');
   const payload = data?.payload as {capped: boolean};
