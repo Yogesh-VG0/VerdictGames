@@ -626,7 +626,20 @@ test('PostgreSQL renewal preserves byte parity through RLS removal, insertion an
   const bound = { ...updated, inventory: [...updated.inventory.filter(x => x.id !== id(100)), ...extra] };
   const grouped = await read(tx => refreshPublicDocuments(tx, bound));
   const usage = { limit: 1000000, bytes: 0 };
-  await read(tx => checkPublicDocuments(measured(tx, usage), bound, grouped.stamp));
+  const ranges = [];
+  await read(tx => {
+    const metered = measured(tx, usage);
+    return checkPublicDocuments({ unsafe(sql, args) {
+      if (sql.includes('FROM public.games')) {
+        assert.equal(sql.match(/FROM public.games/g).length, 1);
+        ranges.push(Number(/LIMIT (\d+)/.exec(sql)[1]));
+      }
+      return metered.unsafe(sql,args);
+    } }, bound, grouped.stamp);
+  });
+  // Exactly 750 records includes the final empty sentinel. The expanded
+  // inventory below also checks insertion after that sentinel.
+  assert.deepEqual(ranges,[250,500,250]);
   assert.ok(usage.bytes > 0 && usage.bytes < 1000);
   await db.query("UPDATE games SET developer='true'::jsonb WHERE id=$1", [id(504)]);
   await assert.rejects(read(tx => checkPublicDocuments(tx, bound, grouped.stamp)), /changed/);
@@ -636,6 +649,17 @@ test('PostgreSQL renewal preserves byte parity through RLS removal, insertion an
   const expanded = { ...bound, inventory: [...bound.inventory, { id: id(900), slug: 'last' }] };
   const admitted = await read(tx => refreshPublicDocuments(tx, expanded));
   await read(tx => checkPublicDocuments(tx, expanded, admitted.stamp));
+  // An exact multiple can also place the terminal empty page inside a pair.
+  const tail = Array.from({length:249}, (_, i) => ({id:id(901+i),slug:'tail-'+i}));
+  await db.query("INSERT INTO games (id,slug,title,is_adult) SELECT id,slug,'Tail',false " +
+    'FROM jsonb_to_recordset($1::jsonb) AS r(id uuid,slug text)', [JSON.stringify(tail)]);
+  const paired = {...expanded, inventory:[...expanded.inventory,...tail]};
+  assert.equal(paired.inventory.length,1000);
+  const atLimit = await read(tx => refreshPublicDocuments(tx,paired));
+  await read(tx => checkPublicDocuments(tx,paired,atLimit.stamp));
+  await db.query("INSERT INTO games(id,slug,title,is_adult) VALUES($1,'after','After',false)",[id(2000)]);
+  await assert.rejects(read(tx => checkPublicDocuments(tx,paired,atLimit.stamp)), /changed/);
+  await db.query('DELETE FROM games WHERE id>$1',[id(900)]);
   await db.query('UPDATE games SET visible=false WHERE id=$1', [id(249)]);
   await assert.rejects(read(tx => checkPublicDocuments(tx, expanded, admitted.stamp)), /changed/);
 });
