@@ -1,6 +1,7 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { withdrawnCatalogueFallback } from '../../src/lib/catalogue-withdrawal-fallback.ts';
 import { acceptsPackedBytes } from './catalogue-router.mjs';
+import { cataloguePickerSlug } from '../../src/lib/catalogue-picker.mjs';
 
 export const catalogueSite = 'https://www.verdict.games';
 // This hostname is an origin identity only. No DNS or public HTTP endpoint
@@ -40,7 +41,8 @@ function ingressRequest(req, key, release, ordinary, now = Date.now()) {
       url.searchParams.has('rawgId'))) return null;
   const trial = ordinary ? release.deployment : h.get('x-vg-catalogue-trial');
   if (trial !== release.deployment && (!asset || !/^vgcat-[0-9a-f]{32}$/.test(trial ?? ''))) return null;
-  if (!asset && !/^\/(?:game\/[a-z0-9_-]{1,100}|developers\/[a-z0-9_-]{1,150})$/.test(url.pathname)) return null;
+  const compare = ordinary && url.pathname==='/compare' && !h.has('rsc') && url.searchParams.has('g1');
+  if (!asset && !compare && !/^\/(?:game\/[a-z0-9_-]{1,100}|developers\/[a-z0-9_-]{1,150})$/.test(url.pathname)) return null;
   if (h.has('rsc')) {
     if (asset || h.get('rsc') !== '1' || h.get('x-deployment-id') !== release.deployment ||
         (url.search && !/^\?_rsc=[A-Za-z0-9_-]{1,96}$/.test(url.search))) return null;
@@ -50,6 +52,9 @@ function ingressRequest(req, key, release, ordinary, now = Date.now()) {
     if (part !== null) headers.set('next-router-segment-prefetch',part);
   } else if (h.has('x-deployment-id') || flightFields.some(name=>h.has(name)) ||
       (url.search && !asset && !ordinary)) return null;
+  // A single literal g1 has a separate HTML part inside its game's pack.
+  if (compare && cataloguePickerSlug(url.pathname,url.search))
+    return new Request(catalogueSite+url.pathname+url.search,{headers,redirect:'manual',signal:AbortSignal.timeout(4000)});
   // Never serve a query variant from a canonical pack. Preserve the
   // original query for the dynamic application and exclude the second hop.
   if (ordinary && !asset && !h.has('rsc') && url.search)
@@ -73,8 +78,9 @@ const admittedGap = Symbol('verified document gap');
 export const dynamicMarker = '__vg_dynamic';
 function returnToSite(input) {
   const url = new URL(input.url);
+  const picker = cataloguePickerSlug(url.pathname,url.search);
   if (input.headers.has('rsc') || url.pathname.startsWith('/vg-catalogue/') ||
-      withdrawnCatalogueFallback(url.pathname)) return closed();
+      withdrawnCatalogueFallback(picker ? '/game/'+picker : url.pathname)) return closed();
   // The CDN excludes this query before any rewrite. The original application
   // still performs all of its own visibility, withdrawal and session checks.
   url.searchParams.set(dynamicMarker,'1');
@@ -92,7 +98,8 @@ export function catalogueOrigin(service, key, release, ordinary = false) {
       // Stop selecting new HTML near expiry. Give its remaining browser
       // assets and Flight requests time to finish within the original lease.
       const doc = !input.headers.has('rsc') && !new URL(input.url).pathname.startsWith('/vg-catalogue/');
-      if (doc && new URL(input.url).search) return returnToSite(input);
+      const url = new URL(input.url);
+      if (doc && url.search && !cataloguePickerSlug(url.pathname,url.search)) return returnToSite(input);
       if (Date.now() >= release.expires || (doc && Date.now()+30000 >= release.expires))
         return returnToSite(input);
       const res = await service.fetch(input);

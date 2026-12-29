@@ -113,9 +113,12 @@ try {
         assert.equal(privateUpload[field],proof[field]);
       assert.equal(privateUpload.run,env.GITHUB_RUN_ID);
       assert.equal(privateUpload.commit,env.GITHUB_SHA);
-      const {packs,graphs}=read('retained-input.json');
+      const {packs,graphs,inventory}=read('retained-input.json');
+      assert.ok(!env.RETAINED_PACKS || env.RETAINED_PACKS==='inventory-v1');
+      assert.equal(inventory!==undefined,env.RETAINED_PACKS==='inventory-v1');
       const retained=stageRetainedAssets(join(root,'assets'),resolve('retained-assets'),packs,
-        graphs.map(({sha256,manifest})=>({sha256,manifest:Buffer.from(manifest,'base64')})),receipt);
+        graphs.map(({sha256,manifest})=>({sha256,manifest:Buffer.from(manifest,'base64')})),receipt,inventory);
+      if (inventory) assert.equal(retained.files,privateUpload.files);
       // The first Wrangler invocation can leave .wrangler/tmp. Do not
       // reuse that workspace or copy arbitrary entries into this version.
       mkdirSync(uploadDir);

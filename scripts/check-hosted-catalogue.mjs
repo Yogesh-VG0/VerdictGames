@@ -72,17 +72,20 @@ try {
     const { catalogueDeliveryDigest } = await import('./lib/catalogue-schedule.mjs');
     const { inspectTrial } = await import('./lib/catalogue-preview.mjs');
     const { graphs, paths, deployment } = inspectTrial(staged.current, previous);
-    if (env.SERVICE_RUN === 'true') {
+    if (env.RUN_PRIVATE === 'true') {
       const { retainedTrialPlan } = await import('./lib/catalogue-trial-routes.mjs');
       const trial = retainedTrialPlan(paths, deployment, graphs[1]?.deployment);
+      console.log(JSON.stringify({...trial,pathDigest:staged.current.checked.pathDigest}));
+    }
+    if (env.SERVICE_RUN === 'true') {
       // Only the current graph may hydrate a new document. Keep this manifest
       // local to the runner, outside both the upload and checkpoint artifacts.
       writeFileSync('service-client.json', graphs[0].manifest, {flag:'wx', mode:0o600});
-      console.log(JSON.stringify(trial));
     }
     single = singleSlotDelivery('delivery', catalogueDeliveryDigest('delivery'), graphs, buildSync, env.REHEARSE === 'true', env.SERVICE_RUN === 'true');
     if (env.SERVICE_RUN === 'true' && ['stage-v1','paired-v1'].includes(env.RETAINED_ORIGIN)) {
       writeFileSync('retained-input.json',JSON.stringify({packs:staged.retainedPacks,
+        inventory:env.RETAINED_PACKS==='inventory-v1' ? staged.inventoryPacks : undefined,
         graphs:graphs.map(({sha256,manifest})=>({sha256,manifest:manifest.toString('base64')}))}),
       {flag:'wx',mode:0o600});
     }

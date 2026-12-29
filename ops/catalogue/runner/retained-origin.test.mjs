@@ -19,6 +19,15 @@ const browser={generation,digest:'d'.repeat(64),bytes:123456,files:91,history:{c
 const receipt={...shared,id:primary.id,candidate:service.id,serving:true,public:false,restored:null,binding:generation,
   documents,browser,freshness};
 const input={primary,origin,freshness,service,receipt,delivery};
+test('inventory staging requires the entire primary file set and explicit scope',()=>{
+  const opted={...env,RETAINED_PACKS:'inventory-v1'};
+  const full={...input,origin:{...origin,files:primary.files},
+    delivery:{...delivery,worker:{files:primary.files-delivery.client.files}}};
+  assert.equal(verifiedOriginInput(opted,full,5000).upload,origin.id);
+  assert.throws(()=>verifiedOriginInput(env,full,5000));
+  assert.throws(()=>verifiedOriginInput(opted,{...full,origin},5000));
+  assert.throws(()=>verifiedOriginInput({...env,RETAINED_PACKS:'typo'},input,5000));
+});
 test('a separate bounded upload needs a matching sealed service after joint readback',()=>{
   assert.equal(verifiedOriginInput(env,input,5000).upload,origin.id);
   for(const key of Object.keys(env))assert.throws(()=>verifiedOriginInput({...env,[key]:'wrong'},input,5000));
