@@ -1,5 +1,5 @@
 import { watchCatalogue } from './catalogue-watchdog.mjs';
-import { externalOwns, matchesSlot, parsePlan, workflowCron } from "./slots.mjs";
+import { slots, externalOwns, matchesSlot, parsePlan, workflowCron } from "./slots.mjs";
 import { dispatchCredential } from "./dispatch-credential.mjs";
 
 const dispatchUrl = "https://api.github.com/repos/Yogesh-VG0/VerdictGames/actions/workflows/317757346/dispatches";
@@ -17,8 +17,11 @@ export async function dispatchScheduled(controller, env, {
   const time = Math.floor(scheduledTime / 60_000) * 60_000;
   const age = now() - time;
   if (age < 0 || age > maxDispatchAgeMs) return;
-  // Minute nine is reserved in the existing trigger and owns no writer.
-  if (new Date(time).getUTCMinutes() === 9 && ['observe', 'enabled'].includes(env.CATALOGUE_WATCHDOG)) {
+  // Use an existing idle trigger for a second observation, never for
+  // replay. Reserved maintenance slots keep priority even if disabled.
+  const minute = new Date(time).getUTCMinutes();
+  if ((minute === 9 || minute === 51) && ['observe', 'enabled'].includes(env.CATALOGUE_WATCHDOG) &&
+      !Object.keys(slots).some(cron => matchesSlot(cron, time))) {
     return watchCatalogue(env, { send, now });
   }
   const plan = parsePlan(env.CATALOGUE_EXTERNAL_CRON_PLAN);

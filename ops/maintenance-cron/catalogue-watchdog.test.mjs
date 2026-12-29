@@ -33,7 +33,7 @@ test('watchdog dispatches only incremental repair and never bootstraps or render
     };
     const out = await watchCatalogue({ CATALOGUE_WATCHDOG: mode }, { send, now: () => now, credential: async () => 'test' });
     assert.equal(out, 'recover');
-    assert.deepEqual(posts, mode === 'observe' ? [] : [{ref:'main',inputs:{watchdog:true}}]);
+    assert.deepEqual(posts, mode === 'observe' ? [] : [{ref:'main',inputs:{watchdog:'true'}}]);
   }
 });
 
@@ -55,7 +55,7 @@ test('missing latest artifact uses a retained successful source, with cooldown a
     };
     const result = await watchCatalogue({CATALOGUE_WATCHDOG:'enabled'}, {send, now:()=>now, credential:async ()=>'test'});
     assert.equal(result, problem ? 'cooldown' : 'recover');
-    assert.deepEqual(posts,problem ? [] : [{ref:'main',inputs:{watchdog:true}}]);
+    assert.deepEqual(posts,problem ? [] : [{ref:'main',inputs:{watchdog:'true'}}]);
   }
 });
 
@@ -91,7 +91,7 @@ test('long scheduler outage with proven expiry can request recovery but never an
     if (['expired','empty','observed'].includes(scenario)) assert.equal(await result,'expired');
     else if (scenario === 'queued') assert.equal(await result,'busy');
     else await assert.rejects(result,/requires recovery/);
-    assert.deepEqual(posts, ['expired','empty'].includes(scenario) ? [{ref:'main',inputs:{watchdog:true}}] : []);
+    assert.deepEqual(posts, ['expired','empty'].includes(scenario) ? [{ref:'main',inputs:{watchdog:'true'}}] : []);
   }
 });
 
@@ -139,4 +139,35 @@ test('compact history cannot authorize a repair across omitted failures or a con
     assert.deepEqual(pages, mode === 'current' ? [3] : [3,10]);
     assert.equal(posts,mode === 'recover' ? 1 : 0);
   }
+});
+
+
+test('a missed wakeup has a second check without consuming a writer slot or replaying an accepted run', async () => {
+  const { dispatchScheduled } = await import('./worker.mjs');
+  const { workflowCron } = await import('./slots.mjs');
+  const env = {ENABLE_EXTERNAL_CRON:'true',CATALOGUE_WATCHDOG:'enabled',GITHUB_ACTIONS_DISPATCH_TOKEN:'fixture'};
+  const posts = [];
+  let gets = 0;
+  const invoke = (date, busy=false) => {
+    const time = Date.parse(date);
+    return dispatchScheduled({cron:workflowCron,scheduledTime:time,noRetry(){}}, env, {
+      now:()=>time,
+      async send(url, options) {
+        if (options.method === 'POST') {
+          assert.equal(url,'https://api.github.com/repos/Yogesh-VG0/VerdictGames/actions/workflows/catalogue-source.yml/dispatches');
+          posts.push(JSON.parse(options.body));
+          return new Response(null,{status:204});
+        }
+        gets++;
+        return Response.json(url.includes('/artifacts') ? {artifacts:[checkpoint]} :
+          {workflow_runs:[{...run(230),created_at:new Date(time-230*60000).toISOString(),status:busy?'queued':'completed'}]});
+      },
+    });
+  };
+  assert.equal(await invoke('2026-12-29T03:51:00Z'),'recover');
+  assert.equal(await invoke('2026-12-29T04:09:00Z', true),'busy');
+  const before = gets;
+  await invoke('2027-01-03T04:51:00Z');
+  assert.equal(gets,before);
+  assert.deepEqual(posts,[{ref:'main',inputs:{watchdog:'true'}}]);
 });
