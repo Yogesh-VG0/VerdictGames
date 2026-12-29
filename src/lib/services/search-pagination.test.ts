@@ -31,6 +31,23 @@ vi.mock('@/lib/supabase/public',()=>({hasPublicSupabaseEnv:()=>true,getPublicSup
 import {loadSearchResults} from './search';
 describe('stable public Browse pagination and compact cohort cache',()=>{
  beforeEach(()=>{state.cache.clear();state.depth=0;state.wideReads=0;state.cardReads=0;state.ranges=[];state.columns=[];prepared.mockReset().mockResolvedValue(null);});
+ it('shares simultaneous identical keyword misses without retaining results or mixing pages',async()=>{
+  // Simulate independent Next misses by bypassing the fixture's own cache.
+  state.depth=1;
+  const search={query:'Game',platform:'All',genre:'',year:'',monetization:'All',sort:'relevance',page:1} as const;
+  const [first,second,next]=await Promise.all([
+   loadSearchResults({...search}),loadSearchResults({...search}),loadSearchResults({...search,page:2}),
+  ]);
+  expect(first.items).toEqual(second.items);
+  expect(first.items).toHaveLength(25);
+  expect(next.items).toHaveLength(25);
+  expect(next.items.some(item=>first.items.some(other=>other.id===item.id))).toBe(false);
+  expect(state.wideReads).toBe(2);
+  expect(state.cardReads).toBe(4);
+  await loadSearchResults({...search});
+  expect(state.wideReads).toBe(3);
+  expect(state.cardReads).toBe(6);
+ });
  it('reads only ordered IDs before hydrating typed results in bounded batches',async()=>{
   const result=await loadSearchResults({query:'Game',platform:'All',genre:'',year:'',monetization:'All',sort:'relevance',page:1});
   expect(state.columns[0]).toBe('id');
