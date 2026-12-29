@@ -20,6 +20,29 @@ describe('bounded complete RAWG cohorts',()=>{
     });
     expect(value.results.map(row=>row.id)).toEqual(Array.from({length:250},(_,i)=>i+1));expect(max).toBe(2);
   });
+  it.each([1,2,3,4])('stops after the first invalid batch on page %i',async invalid=>{
+    const calls:number[]=[];
+    await expect(collectRawgPages(async page=>{
+      calls.push(page);
+      const size=Math.min(40,250-(page-1)*40);
+      return {count:250,results:Array.from({length:page===invalid?size-1:size},(_,i)=>game(40*(page-1)+i+1))};
+    })).rejects.toThrow('Incomplete discovery ranking');
+    expect(calls.length).toBe(invalid===1?1:invalid===4?5:3);
+  });
+  it('rejects extra rows instead of silently shifting the provider order',async()=>{
+    await expect(collectRawgPages(async page=>({
+      count:41,results:Array.from({length:page===1?41:1},(_,i)=>game(41*(page-1)+i+1)),
+    }))).rejects.toThrow('Incomplete discovery ranking');
+  });
+  it('avoids fetching an unpublishable oversized cohort',async()=>{
+    const calls:number[]=[];
+    const result=await collectRawgPages(async page=>{
+      calls.push(page);
+      return {count:1001,results:Array.from({length:40},(_,i)=>game(40*(page-1)+i+1))};
+    },1000);
+    expect(result).toEqual({complete:false,count:1001,results:[]});
+    expect(calls).toEqual([1]);
+  });
   it.each(['truncated','duplicate','changed count','failure'])('rejects %s later pages instead of caching a partial ranking',async mode=>{
     await expect(collectRawgPages(async page=>{
       if(page===2 && mode==='failure')throw new Error('provider failed');
