@@ -1,4 +1,5 @@
 import { disputedSteamEdition } from '../utils/steam-identity.mjs';
+import { createRelatedReadCoalescer } from './related-read';
 import { compactPublicCache } from './compact-public-cache';
 import { editionPlatforms } from '@/lib/utils/reviewed-nintendo-release.mjs';
 import { previewVerdict } from '@/lib/utils/preview-evidence';
@@ -731,6 +732,11 @@ export async function readAuthoritativePreparedBrowse(state: SearchGamesState): 
   }
 }
 
+// The per-filter cache below is constructed per request. Coalesce misses
+// at module scope, inside the loader, so every render still sees Next's
+// lifecycle and a later request always rechecks the cache.
+const shareFilteredRead = createRelatedReadCoalescer<PaginatedResponse<Game>>();
+
 export async function loadSearchResults(state: SearchGamesState): Promise<PaginatedResponse<Game>> {
   if (hasDiscoveryScope(state)) {
     if (state.discoveryError || discoveryScopeError(state)) throw new Error('Unsupported Browse filters.');
@@ -757,7 +763,7 @@ export async function loadSearchResults(state: SearchGamesState): Promise<Pagina
     const {loadUpcomingSearch}=await import('./upcoming-search');
     const scoped = state.query || state.platform !== 'All' || state.genre || state.year || state.monetization !== 'All';
     const current = await measureBrowsePhase('browse_upcoming', () =>
-      loadUpcomingSearch(state, scoped ? fetchSearchResults(state, true) : readRankedBrowsePool('upcoming')));
+      loadUpcomingSearch(state, scoped ? readSharedBrowsePool(state) : readRankedBrowsePool('upcoming')));
     if (current.total || current.totalIsExact || !usesEdgePreparedBrowse(state)) return current;
     const saved = await readAuthoritativePreparedBrowse(state);
     return saved?.total ? { ...saved, totalIsExact: false, notice: 'Upcoming discovery is temporarily unavailable. Showing saved catalogue games.' } : current;
@@ -774,7 +780,7 @@ export async function loadSearchResults(state: SearchGamesState): Promise<Pagina
     }
     const cacheKey = JSON.stringify(searchGamesStateToFilters(state));
     return compactPublicCache(
-      (() => fetchSearchResults(state)).bind(null),
+      (() => shareFilteredRead(cacheKey, () => fetchSearchResults(state))).bind(null),
       [SEARCH_RESULTS_CACHE_NAMESPACE, evidenceRevision, cacheKey],
       { revalidate: SEARCH_REVALIDATE_SECONDS }
     )();

@@ -987,6 +987,11 @@ input.vg-select {
   font: 700 .9375rem/1.35 var(--font-space-grotesk), sans-serif;
   font-variant-numeric: tabular-nums;
 }
+/* Align year and genre across narrow grid and rail cards regardless of score width. */
+.catalogue-card-facts { container-type: inline-size; }
+@container (max-width: 8.5rem) {
+  .catalogue-card-facts > span:last-child:not(:first-child) { flex-basis: 100%; }
+}
 .catalogue-card-title, .discovery-title {
   min-height: 2lh;
   overflow-wrap: anywhere;
