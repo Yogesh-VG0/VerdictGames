@@ -97,10 +97,13 @@ jobs:
           sparse-checkout: scripts
       - id: sample
         if: vars.VERDICT_VERCEL_HOME_CHUNK == ''
+        env:
+          VERDICT_HEALTH_KEY: ${{ secrets.VERDICT_HEALTH_KEY }}
         run: node scripts/public-expiry.mjs
       - name: Verify public Vercel delivery
         if: vars.VERDICT_VERCEL_HOME_CHUNK != ''
         env:
+          VERDICT_HEALTH_KEY: ${{ secrets.VERDICT_HEALTH_KEY }}
           VERDICT_VERCEL_HOME_CHUNK: ${{ vars.VERDICT_VERCEL_HOME_CHUNK }}
           CATALOGUE_PAIR_POLICY_ENABLED: ${{ vars.CATALOGUE_PAIR_POLICY_ENABLED }}
         run: node scripts/observe-vercel.mjs
@@ -557,6 +560,7 @@ jobs:
         continue-on-error: true
         timeout-minutes: 2
         env:
+          VERDICT_HEALTH_KEY: ${{ secrets.VERDICT_HEALTH_KEY }}
           PUBLIC_REFRESH_JOB: ${{ needs.resolve.outputs.job }}
         run: node scripts/warm-public-pages.mjs
 
@@ -669,6 +673,7 @@ jobs:
       - run: npm install --ignore-scripts --no-save --package-lock=false --prefix "$RUNNER_TEMP/catalogue-health" playwright@1.65.1
       - name: Check successor HTML, hydrated observations and scoped reviews
         env:
+          VERDICT_HEALTH_KEY: ${{ secrets.VERDICT_HEALTH_KEY }}
           EXPECTED_CATALOGUE_GENERATION: ${{ needs.catalogue-serving-activation.outputs.accepted_generation }}
           PLAYWRIGHT_MODULE_PATH: ${{ runner.temp }}/catalogue-health/node_modules/playwright/index.mjs
         run: xvfb-run -a node scripts/check-game-route-health.mjs

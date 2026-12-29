@@ -28,6 +28,7 @@ jobs:
       - name: Verify Vercel delivery, regeneration age and anonymous denial
         if: vars.VERDICT_VERCEL_HOME_CHUNK != ''
         env:
+          VERDICT_HEALTH_KEY: ${{ secrets.VERDICT_HEALTH_KEY }}
           RECORD_TIMING: '1'
           VERDICT_VERCEL_HOME_CHUNK: ${{ vars.VERDICT_VERCEL_HOME_CHUNK }}
           CATALOGUE_PAIR_POLICY_ENABLED: ${{ vars.CATALOGUE_PAIR_POLICY_ENABLED }}
@@ -36,6 +37,7 @@ jobs:
       - name: Verify public routes and prepared-page deadline
         if: vars.VERDICT_VERCEL_HOME_CHUNK == ''
         env:
+          VERDICT_HEALTH_KEY: ${{ secrets.VERDICT_HEALTH_KEY }}
           EXPECTED_APPLICATION_BUILD: ${{ inputs.expected_build }}
         run: node scripts/check-public-pages-health.mjs
       - name: Correlate accepted rotations with independent public samples

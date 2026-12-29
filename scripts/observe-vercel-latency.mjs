@@ -1,10 +1,11 @@
+import { healthFetch } from './health-fetch.mjs';
 import { writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { observeVercel } from './observe-vercel.mjs';
 
 // Time the existing three probes. Never record a request path, response header,
 // body, credential or provider trace ID in this public repository's logs.
-export async function measuredObservation(options, send = fetch, now = () => performance.now()) {
+export async function measuredObservation(options, send = healthFetch, now = () => performance.now()) {
   const names = ['home','detail','anonymous'];
   const headersMs = {};
   let i = 0;

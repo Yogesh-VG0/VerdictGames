@@ -1,9 +1,10 @@
+import { healthFetch } from './health-fetch.mjs';
 // Independent of publication ownership and the private write freeze.
 // Only fixed anonymous URLs. Do not log remote text or follow redirects.
 import {appendFileSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
 import {countGameLinks} from './check-public-pages-health.mjs';
-export async function checkPublicExpiry({send=fetch,clock=Date.now,observe=()=>{},receipt}={}) {
+export async function checkPublicExpiry({send=healthFetch,clock=Date.now,observe=()=>{},receipt}={}) {
   const checks=[['/',['pages','runtime']],['/game/valheim',['catalogue']]];
   const failures=[];
   const sample={};
