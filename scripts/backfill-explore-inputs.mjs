@@ -1,3 +1,4 @@
+import { localDatabaseContainer } from './lib/local-database-container.mjs';
 // Copies only public ranking inputs; never updates a source game. Every source
 // batch is locked before upsert so an older snapshot cannot overwrite a newer
 // trigger result. Until full validation succeeds, RPC uses its original query.
@@ -36,7 +37,7 @@ const sql=dockerLocal?null:postgres(address.href,{max:1,prepare:false,connect_ti
 async function transaction(statement,readOnly=false){
  if(dockerLocal){
   const input=`BEGIN ${readOnly?'READ ONLY':''}; SET LOCAL lock_timeout='500ms'; SET LOCAL statement_timeout='3s'; ${statement}; COMMIT;`;
-  const run=spawnSync('docker',['exec','-i','supabase_db_Verdict_Games','psql','-X','-qAt','-v','ON_ERROR_STOP=1','-U','postgres','-d',address.pathname.slice(1)],{input,encoding:'utf8',maxBuffer:4*1024*1024,timeout:15000});
+  const run=spawnSync('docker',['exec','-i',localDatabaseContainer(),'psql','-X','-qAt','-v','ON_ERROR_STOP=1','-U','postgres','-d',address.pathname.slice(1)],{input,encoding:'utf8',maxBuffer:4*1024*1024,timeout:15000});
   if(run.status!==0){const error=new Error('Local Docker SQL failed');error.code=/ERROR:\s+([^\n]+)/.test(run.stderr)?'LOCAL_SQL':'LOCAL_TRANSPORT';throw error;}
   const rows=run.stdout.split('\n').filter(x=>x.startsWith('{'));assert.equal(rows.length,1);return JSON.parse(rows[0]);
  }

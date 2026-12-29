@@ -1,3 +1,4 @@
+import { localDatabaseContainer } from './lib/local-database-container.mjs';
 // Runs only against the newly created migration-replay database. No hosted
 // connection, credentials, fixture or production permission changes.
 import assert from 'node:assert/strict';
@@ -7,7 +8,7 @@ import {createHash} from 'node:crypto';
 import {exploreInputFields as fields} from './lib/explore-input-fields.mjs';
 assert.ok(/^(npipe:|unix:)/.test(execFileSync('docker',['context','inspect','--format','{{.Endpoints.docker.Host}}'],{encoding:'utf8'}).trim()));
 const db=process.argv.find(x=>x.startsWith('--database='))?.slice('--database='.length);assert.match(db||'',/^verdict_replay_[a-f0-9]{12}$/);
-const container='supabase_db_Verdict_Games';
+const container=localDatabaseContainer();
 function query(database,input){const run=spawnSync('docker',['exec','-i',container,'psql','-X','-qAt','-v','ON_ERROR_STOP=1','-U','postgres','-d',database],{input,encoding:'utf8',maxBuffer:5*1024*1024,timeout:30000});if(run.status!==0)throw new Error(run.stderr.slice(0,1000));return run.stdout;}
 const checks=[];
  for(const flags of [['--hosted-readonly','--publish-approved'],['--hosted-readonly','--hosted-approved','--publish-approved']]){
