@@ -42,8 +42,15 @@ test('hosted readback requires every current and rollback asset plus all transit
       return result;
     },
     async history(mode) {
-      return {mode, generation, revision: mode === 'offline' ? null : catalogueRevision,
+      const record = {mode, generation, revision: mode === 'offline' ? null : catalogueRevision,
         status: mode === failure ? 200 : mode === 'current' ? 204 : mode === 'offline' ? 503 : 409 };
+      if (failure === 'extra') record.extra = true;
+      if (failure === 'mode') record.mode = 'prior';
+      if (failure === 'generation') record.generation = '2'.repeat(64);
+      if (failure === 'revision') record.revision = null;
+      if (failure === 'offline-revision' && mode === 'offline') record.revision = catalogueRevision;
+      if (failure === 'status-type') record.status = String(record.status);
+      return new Proxy(Object.assign(Object.create(null), record), {});
     },
   };
   const steps=[];
@@ -55,7 +62,7 @@ test('hosted readback requires every current and rollback asset plus all transit
   await assert.rejects(qualifyBrowser(remote,receipt,root,step=>failed.push(step)));
   assert.equal(failed.at(-1),'history-result-session');
   assert.ok(!failed.includes('assets-0'));
-  for (failure of ['missing','corrupt','partial','swapped','type','session','offline','prior','current'])
+  for (failure of ['extra','mode','generation','revision','offline-revision','status-type','missing','corrupt','partial','swapped','type','session','offline','prior','current'])
     await assert.rejects(qualifyBrowser(remote, receipt, root), undefined, failure);
   for (const batch of [-1,1.5,2,'other']) await assert.rejects(remote.browser(batch));
   await assert.rejects(readHistoryCheck(worker, env, {}, expected, '/other', () => 1), /Unknown transition/);
