@@ -15,7 +15,8 @@ import PlatformIcon, {
 } from "@/components/ui/PlatformIcon";
 import { getCalendarGames } from "@/lib/api";
 import { observeUtcDay } from "@/lib/utils/utc-day";
-import { buildCalendarMonthOptions, getCalendarSeoCopy, isValidCalendarMonthKey } from "@/lib/utils/gx-calendar";
+import { syncCalendarMetadata } from "@/lib/utils/calendar-metadata";
+import { buildCalendarMonthOptions, isValidCalendarMonthKey } from "@/lib/utils/gx-calendar";
 import { type CalendarView, calendarView, calendarDestination, calendarFilters, getCalendarStatus, matchesCalendarEntry } from "@/lib/utils/calendar-filters";
 import { type EventSelection, type EventKind, eventKind, eventKinds, eventSelection, isNotableRelease } from "@/lib/utils/calendar-filters";
 import type { CalendarGame, CalendarMonthResponse, Platform } from "@/lib/types";
@@ -53,6 +54,7 @@ function CalendarArtwork({ game, priority }: { game: CalendarGame; priority: boo
 
 interface CalendarClientPageProps {
   range?: ReleaseRange;
+  serverFacet?: boolean;
   initialMonth: string;
   initialPlatform?: Platform | "All";
   initialFuture?: boolean;
@@ -206,7 +208,7 @@ const allEvents: EventSelection = { notable: false, kind: 'all' };
 const pageSize = 36;
 
 export default function CalendarClientPage({ initialMonth, initialMonthData, today: initialToday,
-  range, initialSelection = allEvents, initialView = 'All', initialPlatform = 'All', initialFuture = false }: CalendarClientPageProps) {
+  range, serverFacet = false, initialSelection = allEvents, initialView = 'All', initialPlatform = 'All', initialFuture = false }: CalendarClientPageProps) {
 
   const [today, setToday] = useState(initialToday);
   const span = range && releaseWindow(range, new Date(today));
@@ -381,10 +383,10 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
     }
   }), [today, range, selectedMonth, loadMonth]);
 
+  // Native history avoids another server render on every filter change.
   useEffect(() => {
-    // Month controls use native history so Next does not rerun metadata.
-    if (!range) document.title = getCalendarSeoCopy(selectedMonth).title + " | Verdict Games";
-  }, [range, selectedMonth]);
+    if (!range) return syncCalendarMetadata(document, selectedMonth, serverFacet);
+  }, [range, selectedMonth, selectedPlatform, future, view, selection, serverFacet]);
 
   const handleMonthChange = useCallback((month: string) => {
     if (month === selectedMonth) {

@@ -1,3 +1,4 @@
+import { calendarFacet } from "@/lib/utils/calendar-metadata";
 import {releaseRange,loadReleaseWindow} from '@/lib/utils/release-window';
 import type { Metadata } from "next";
 import { calendarFilters, calendarView, eventSelection } from "@/lib/utils/calendar-filters";
@@ -29,7 +30,7 @@ export async function generateMetadata({ searchParams }: CalendarPageProps): Pro
   return {
     title,
     description,
-    robots: resolvedSearchParams?.status || resolvedSearchParams?.platform || resolvedSearchParams?.from || resolvedSearchParams?.show || resolvedSearchParams?.event || state.hadInvalidMonth
+    robots: calendarFacet(resolvedSearchParams) || state.hadInvalidMonth
       ? {index:false,follow:true} : undefined,
     keywords: ["game release calendar", "upcoming games", "game launch dates", "new game releases"],
     alternates: { canonical: canonicalPath },
@@ -58,6 +59,6 @@ export default async function CalendarPage({ searchParams }: CalendarPageProps) 
     if (typeof value === 'string') params.set(key, value);
   }
   const { platform, future } = calendarFilters(params);
-  return <CalendarClientPage range={range} initialMonth={range ? currentMonth : state.month} initialPlatform={platform} initialFuture={range==='last30' ? false : future}
+  return <CalendarClientPage serverFacet={calendarFacet(resolvedSearchParams) || state.hadInvalidMonth} range={range} initialMonth={range ? currentMonth : state.month} initialPlatform={platform} initialFuture={range==='last30' ? false : future}
     initialSelection={eventSelection(params)} initialView={calendarView(resolvedSearchParams?.status)} initialMonthData={initialMonthData} today={today} currentMonth={currentMonth} />;
 }
