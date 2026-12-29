@@ -1,6 +1,7 @@
 import type { GameRow } from "@/lib/supabase/types";
 import { dedupePublicCanonicalRows } from "@/lib/utils/publicCanonical";
 import { confidenceWeightedScore } from "@/lib/utils/quality";
+import { hasDisputedSteamEdition } from '../utils/steam-identity.mjs';
 
 type Candidate = Parameters<typeof dedupePublicCanonicalRows>[0][number] &
   Pick<GameRow, "id" | "cover_image">;
@@ -28,9 +29,10 @@ export function rankCatalogueMatches<T extends Candidate>(rows: T[], query: stri
   return rankCanonicalMatches(dedupePublicCanonicalRows(rows, { query, observedNow: now }), query, now);
 }
 
-export function catalogueRankingTerms(row: Candidate, now: number) {
-  const quality = Math.min(1, confidenceWeightedScore(row) / 100);
-  const volume = Math.min(1, Math.log10((row.review_count ?? 0) + 1) / 6);
+export function catalogueRankingTerms(row: Candidate & { slug?: string }, now: number) {
+  const disputed = hasDisputedSteamEdition(row.slug, row.steam_app_id, row.id);
+  const quality = disputed ? 0 : Math.min(1, confidenceWeightedScore(row) / 100);
+  const volume = disputed ? 0 : Math.min(1, Math.log10((row.review_count ?? 0) + 1) / 6);
   const ageDays = row.release_date ? (now - Date.parse(row.release_date)) / 86400000 : Infinity;
   const recency = ageDays < 365 ? 1 : ageDays < 730 ? 0.8 : ageDays < 1825 ? 0.6 : 0.3;
   const readiness = row.cover_image && row.title ? 0.05 : 0;

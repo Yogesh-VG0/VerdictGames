@@ -1,3 +1,4 @@
+import { disputedSteamEdition } from '../utils/steam-identity.mjs';
 import { compactPublicCache } from './compact-public-cache';
 import { editionPlatforms } from '@/lib/utils/reviewed-nintendo-release.mjs';
 import { previewVerdict } from '@/lib/utils/preview-evidence';
@@ -177,6 +178,9 @@ function createSearchQueryFactory(state: SearchGamesState, filterOnly = false) {
 
     if (monetization && monetization !== "All") {
       const reviewed = reviewedPaidIds.join(',');
+      const { slug, app } = disputedSteamEdition;
+      if (monetization !== 'Unknown')
+        query = query.or(`slug.neq.${slug},steam_app_id.is.null,steam_app_id.neq.${app}`);
       if (monetization === 'Free') {
         query = query.eq('monetization', 'Free').or(`id.not.in.(${reviewed}),is_free.not.is.false`)
           .not('id', 'in', `(${reviewedExpiredFreeIds.join(',')})`);
@@ -185,6 +189,7 @@ function createSearchQueryFactory(state: SearchGamesState, filterOnly = false) {
       } else if (monetization === 'Unknown') {
         const conflicts = reviewedDelistedOffers.map(({id, slug, app}) =>
           `and(id.eq.${id},slug.eq.${slug},steam_app_id.eq.${app},monetization.eq.Free,is_free.is.false)`);
+        conflicts.push(`and(slug.eq.${slug},steam_app_id.eq.${app})`);
         query = query.or(['monetization.eq.Unknown', ...conflicts].join(','));
       } else if (monetization === 'Paid') {
         query = query.or(`monetization.eq.Paid,and(monetization.eq.Free,is_free.is.false,id.in.(${reviewed})),and(monetization.eq.Free,id.in.(${reviewedExpiredFreeIds.join(',')}))`);

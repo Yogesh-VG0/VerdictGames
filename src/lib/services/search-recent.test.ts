@@ -237,6 +237,16 @@ describe('bounded Recently Added cohort',()=>{
       expect.stringContaining(`and(id.eq.${id},slug.eq.half-life-2-lost-coast,steam_app_id.eq.340,monetization.eq.Free,is_free.is.false)`)]);
   });
 
+  it('keeps the disputed itch listing out of Paid and available through Unknown',async()=>{
+    await loadSearchResults({...request,monetization:'Paid'});
+    expect(state.calls[0].filters).toContainEqual(['or',
+      'slug.neq.deltarune-itch,steam_app_id.is.null,steam_app_id.neq.1671210']);
+    const before=state.calls.length;
+    await loadSearchResults({...request,monetization:'Unknown'});
+    expect(state.calls[before].filters).toContainEqual(['or',
+      expect.stringContaining('and(slug.eq.deltarune-itch,steam_app_id.eq.1671210)')]);
+  });
+
   it('shares a ranked filtered cohort across pages while hydrating only each page',async()=>{
     const filtered = {...request,platform:'PC',year:'2025',genre:'Action',monetization:'Paid'} as const;
     const first = await loadSearchResults(filtered);

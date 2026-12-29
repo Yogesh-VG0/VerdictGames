@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { GameRow } from "@/lib/supabase/types";
+import { catalogueRankingTerms } from './catalogue-search-ranking';
 import { getCatalogueUpcomingTiming, rankCatalogueCohort } from "./catalogue-discovery-ranking";
 
 function game(overrides: Partial<GameRow> = {}): GameRow {
@@ -25,6 +26,20 @@ function game(overrides: Partial<GameRow> = {}): GameRow {
     ...overrides,
   } as GameRow;
 }
+
+it('allows text lookup of the itch record without ranking it by commercial reviews',()=>{
+  const row={...game({slug:'deltarune-itch',title:'Deltarune (itch)',steam_app_id:1671210,
+    release_date:'2018-10-30',review_count:96223}),explore_primary_safe:true};
+  const compact = { ...row, slug: undefined, id: 'eb9802ad-b53e-4a0b-8cff-c811ab200fe5' };
+  expect(catalogueRankingTerms(compact, observedNow).slice(0, 2)).toEqual([0, 0]);
+  expect(catalogueRankingTerms({ ...compact, id: 'separate' }, observedNow)[0]).toBeGreaterThan(0);
+  expect(catalogueRankingTerms({ ...compact, steam_app_id: 1690940 }, observedNow)[0]).toBeGreaterThan(0);
+  expect(catalogueRankingTerms(row,observedNow).slice(0,2)).toEqual([0,0]);
+  expect(catalogueRankingTerms({...row,slug:'deltarune'},observedNow)[0]).toBeGreaterThan(0);
+  expect(rankCatalogueCohort([row],{query:'deltarune',sort:'relevance'},true,observedNow)).toHaveLength(1);
+  for(const sort of ['relevance','top-rated','trending'] as const)
+    expect(rankCatalogueCohort([row],{query:'',sort},true,observedNow)).toEqual([]);
+});
 
 it("keeps reviewed software out even with a stale primary classification", () => {
   const row = { ...game({ title: "Wallpaper Engine", steam_app_id: 431960 }), explore_primary_safe: true };

@@ -9,6 +9,32 @@ import type { GameRow } from "../supabase/types";
 import { hasConflictingIgdbIdentity } from '../utils/reviewed-game-metadata.mjs';
 import { isLegacySharedSteamListing } from '../utils/steam-identity.mjs';
 
+it('keeps the DELTARUNE itch record addressable without inheriting the commercial Steam evidence', () => {
+  const row=makeGameRow({slug:'deltarune-itch',title:'Deltarune (itch)',rawg_id:667350,
+    release_date:'2018-10-30', steam_app_id:1671210,steam_url:'https://store.steampowered.com/app/1671210/',
+    review_count:96223,steam_total_count:98151,steam_positive_count:95261,score_source:'steam',
+    score:93,verdict_score:93,critic_score:81,user_score:99,community_score:98,current_players:400,
+    price_current:2499,price_lowest:1999,price_currency:'USD',price_deal_url:'https://example.org/',
+    monetization:'Paid',is_free:false,trending:true,enrichment_sources:['rawg','steam','cheapshark']});
+  const game=mapGameRow(row);
+  expect(game.enrichmentSources).toEqual(['rawg']);
+  expect(game.trending).toBe(false);
+  expect(game).toMatchObject({id:row.id,slug:row.slug,title:row.title,releaseDate:'2018-10-30',
+    verdictLabel:'NOT YET RATED',score:0,reviewCount:0,monetization:'Unknown'});
+  for(const field of [game.verdictScore,game.confidence,game.communityScore,game.userScore,game.criticScore,
+    game.steamAppId,game.steamUrl,game.steamReviewCount,game.currentPlayers,game.priceCurrent,game.priceLowest,
+    game.priceDealUrl,game.priceCurrency,game.isFree,game.scoreSource,game.trendingReason]) expect(field).toBeUndefined();
+  expect(mapGameRow({...row,score_source:''}).score).toBe(0);
+  expect(mapGameRow({...row,slug:'deltarune'})).toMatchObject({score:93,steamAppId:1671210,priceCurrent:2499});
+  expect(isLegacySharedSteamListing('deltarune-itch',1690940)).toBe(false);
+  expect(row.steam_app_id).toBe(1671210);
+  const stale={...row,website_url:'',description:'Here to download the game? Download Chapter 1 & 2 for free. Chapters 3-5 are now in development'};
+  expect(mapGameRow(stale)).toMatchObject({websiteUrl:'https://tobyfox.itch.io/deltarune',
+    description:expect.stringContaining('Chapters 1 and 2')});
+  expect(mapGameRow({...stale,is_featured_manual:true}).description).toContain('Here to download');
+  expect(mapGameRow({...stale,description:'Updated overview.'}).description).toBe('Updated overview.');
+});
+
 it('fences the unavailable Lunistice Steam mapping while leaving the verified app eligible', () => {
   expect(isLegacySharedSteamListing('lunistice', 1327120)).toBe(true);
   expect(isLegacySharedSteamListing('lunistice', 1701800)).toBe(false);

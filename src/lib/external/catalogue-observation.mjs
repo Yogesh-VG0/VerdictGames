@@ -1,4 +1,5 @@
 import { editionMarker } from '../utils/provider-title.mjs';
+import { disputedSteamEdition } from '../utils/steam-identity.mjs';
 import { isPublicRawgContentAllowed, hasSteamAdultOnlyDescriptor } from '../utils/public-safety.mjs';
 import { igdbVerifiedReleaseFields } from './igdb-record.mjs';
 import { matchedIgdbArtwork } from '../utils/artwork-policy.mjs';
@@ -47,7 +48,8 @@ export function admissionFailure(rawg, appId, steam) {
   if (steam?.steam_appid !== appId || steam.type !== 'game' || steam.fullgame?.appid)
     return 'Steam did not confirm a standalone game with this AppID.';
   // An itch.io page or demo must not claim the commercial app's evidence.
-  if (editionMarker(rawg.name) && editionMarker(rawg.name) !== editionMarker(steam.name))
+  if ((rawg.id===disputedSteamEdition.rawg && appId===disputedSteamEdition.app) ||
+      (editionMarker(rawg.name) && editionMarker(rawg.name) !== editionMarker(steam.name)))
     return 'This provider entry is a separate edition from the linked Steam game.';
   if (hasSteamAdultOnlyDescriptor(steam, appId)) return 'Steam classifies this title as adult-only.';
   return null;
