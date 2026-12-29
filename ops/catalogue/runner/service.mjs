@@ -1,3 +1,4 @@
+import { verifyHydration } from './browser-gate.mjs';
 import assert from 'node:assert/strict';
 import { closed } from './rehearse.mjs';
 import { nextTrial } from './trial-policy.mjs';
@@ -45,6 +46,7 @@ export function committedService(source, receipt, env) {
   assert.equal(receipt.serving, true);
   assert.equal(receipt.restored, null);
   assert.equal(receipt.browser.generation, receipt.generation);
+  verifyHydration(receipt.browser.hydration,receipt.generation);
   assert.equal(receipt.documents.length, 2);
   assert.equal(receipt.binding, receipt.generation);
   assert.match(receipt.candidate, /^[a-f0-9-]{36}$/);

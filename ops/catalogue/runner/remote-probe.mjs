@@ -1,3 +1,5 @@
+import { execFileSync } from 'node:child_process';
+import { verifyHydration } from './browser-gate.mjs';
 import { createRequire } from 'node:module';
 import { gunzipSync } from 'node:zlib';
 import { join } from 'node:path';
@@ -35,6 +37,7 @@ try {
     const browser = await qualifyBrowser(platform.env.RECEIPT, receipt);
     let binding;
     if (service) {
+      const pages = [];
       for (const current of [false, true]) {
         const nonce = crypto.randomUUID();
         const r = await platform.env.SERVICE.fetch('https://www.verdict.games/game/portal-2', {
@@ -63,7 +66,20 @@ try {
         const body = bytes[0] === 31 && bytes[1] === 139 ? gunzipSync(bytes, {maxOutputLength:2000000}) : bytes;
         assert.equal(body.length, row.length);
         assert.ok(body.includes('rel="canonical" href="' + url + '"') && body.includes('</html>'));
+        pages.push({path:row.path,html:body.toString('utf8'),headers:{
+          'server-timing':response.headers.get('server-timing'),
+          'content-security-policy':response.headers.get('content-security-policy'),
+          'x-nextjs-deployment-id':receipt.deployment,
+        }});
       }
+      const directory = 'delivery/client/public/vg-catalogue/_next/static';
+      const bytes = execFileSync(process.execPath, ['ops/catalogue/runner/browser-runner.mjs'], {
+        env:{PATH:process.env.PATH, HOME:process.env.HOME, CI:'true'},
+        input:JSON.stringify({pages,receipt,directory}), timeout:30000, killSignal:'SIGKILL',
+        maxBuffer:16384, stdio:'pipe',
+      });
+      browser.hydration = JSON.parse(bytes);
+      verifyHydration(browser.hydration,receipt.generation);
       binding = receipt.generation;
     }
     writeFileSync('private-rows.json', JSON.stringify({ rows, browser, binding }), { flag: 'wx' });
