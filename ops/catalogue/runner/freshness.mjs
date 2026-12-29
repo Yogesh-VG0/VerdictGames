@@ -17,3 +17,20 @@ export function verifyFreshness(proof, record, now = Date.now()) {
   assert.ok(Number.isSafeInteger(record.bytes) && record.bytes > 0 && record.bytes <= 1000000);
   return record;
 }
+
+// A single database observation can attest to both disabled copies only
+// when the two immutable uploads were already read back before it began.
+export function verifyPair(primary, origin, record, now = Date.now()) {
+  verifyFreshness(primary,record,now);
+  assert.equal(origin.closedVersion,'61242eff-12a8-4e43-a25a-84615a9ee2c1');
+  assert.equal(primary.closedVersion,'683e0161-ae45-4c1c-a01d-d1a633ac833b');
+  for (const field of ['wrapper','catalogue','current','generation'])
+    assert.match(primary[field],/^[a-f0-9]{64}$/);
+  for (const field of ['wrapper','catalogue','current','previous','generation','capturedAt','expires','run','commit'])
+    assert.equal(primary[field],origin[field]);
+  assert.notEqual(origin.id,primary.id);
+  assert.equal(record.retainedUpload,origin.id);
+  assert.match(origin.id,/^[a-f0-9-]{36}$/);
+  assert.ok(Number.isSafeInteger(origin.files) && origin.files>=3 && origin.files<=primary.files);
+  return verifyFreshness(origin,{...record,upload:origin.id},now);
+}

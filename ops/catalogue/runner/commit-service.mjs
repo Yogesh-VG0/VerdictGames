@@ -16,7 +16,7 @@ try {
     const data = sealSource({ ...source, service }, env.SOURCE_KEY);
     assert.deepEqual(restoreSource(data, env.SOURCE_KEY).service, service);
     writeFileSync('source.enc', data);
-    if (env.RETAINED_ORIGIN === 'stage-v1')
+    if (['stage-v1','paired-v1'].includes(env.RETAINED_ORIGIN))
       writeFileSync('verified-service.json',JSON.stringify(service),{flag:'wx',mode:0o600});
   }
   if (service) {

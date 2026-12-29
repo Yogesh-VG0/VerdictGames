@@ -76,17 +76,25 @@ try {
     if (origin) {
       phase = 'retained proof';
       assert.equal(env.SERVICE_RUN,'true');
-      assert.equal(env.RETAINED_ORIGIN,'stage-v1');
-      const service=read('verified-service.json');
-      assert.equal(service.run,env.GITHUB_RUN_ID);
-      assert.equal(service.commit,env.GITHUB_SHA);
-      assert.equal(service.id,read('private-rehearsal.json').candidate);
-      const serving=(await get('/deployments',base.replace(slot,'verdictgames-catalogue-browser-qa'))).deployments[0].versions;
-      assert.deepEqual(serving.map(v=>[v.version_id,v.percentage]),[[service.id,100]]);
-      assert.equal(service.generation,proof.generation);
-      assert.equal(service.current,receipt.client.current);
-      assert.equal(service.expires,proof.expires);
+      if (env.RETAINED_ORIGIN==='stage-v1') {
+        const service=read('verified-service.json');
+        assert.equal(service.run,env.GITHUB_RUN_ID);
+        assert.equal(service.commit,env.GITHUB_SHA);
+        assert.equal(service.id,read('private-rehearsal.json').candidate);
+        const serving=(await get('/deployments',base.replace(slot,'verdictgames-catalogue-browser-qa'))).deployments[0].versions;
+        assert.deepEqual(serving.map(v=>[v.version_id,v.percentage]),[[service.id,100]]);
+        assert.equal(service.generation,proof.generation);
+        assert.equal(service.current,receipt.client.current);
+        assert.equal(service.expires,proof.expires);
+      } else {
+        // Upload both disabled versions before one shared source check.
+        // Neither upload authorizes traffic or a service pointer.
+        assert.equal(env.RETAINED_ORIGIN,'paired-v1');
+        assert.equal(env.RETAINED_PHASE,'before-recheck');
+      }
       const privateUpload=read('private-upload.json');
+      assert.equal(privateUpload.active,false);
+      assert.equal(privateUpload.status,'verified-private-upload');
       for (const field of ['generation','wrapper','catalogue','expires'])
         assert.equal(privateUpload[field],proof[field]);
       assert.equal(privateUpload.run,env.GITHUB_RUN_ID);

@@ -81,7 +81,7 @@ try {
       console.log(JSON.stringify(trial));
     }
     single = singleSlotDelivery('delivery', catalogueDeliveryDigest('delivery'), graphs, buildSync, env.REHEARSE === 'true', env.SERVICE_RUN === 'true');
-    if (env.SERVICE_RUN === 'true' && env.RETAINED_ORIGIN === 'stage-v1') {
+    if (env.SERVICE_RUN === 'true' && ['stage-v1','paired-v1'].includes(env.RETAINED_ORIGIN)) {
       writeFileSync('retained-input.json',JSON.stringify({packs:staged.retainedPacks,
         graphs:graphs.map(({sha256,manifest})=>({sha256,manifest:manifest.toString('base64')}))}),
       {flag:'wx',mode:0o600});
