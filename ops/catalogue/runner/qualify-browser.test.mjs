@@ -77,3 +77,28 @@ test('a rollback cannot replace or expose the private readback failure',()=>{
   assert.equal(probeFailure({stdout:'secret',stderr:'code: 12345'}),'startup failed');
   assert.equal(probeFailure({stdout:'probe-step developers\n',stderr:'does not implement'}),'developers binding-unavailable');
 });
+
+test('only a missing receipt method reconnects once under the same live candidate',async()=>{
+  const {readCandidate}=await import('./probe-failure.mjs');
+  for(const scenario of ['ok','missing','repeated','drift','timeout','assertion','denied','late']){
+    const events=[];
+    let attempts=0;
+    const result=readCandidate({
+      wait(ms){events.push(ms)},
+      confirm(){events.push('verify'); if(scenario==='drift')throw Error('changed')},
+      read(){
+        events.push('read');
+        if(scenario==='ok'||(++attempts===2 && scenario!=='repeated'))return 'complete';
+        throw Object.assign(Error('synthetic'),{
+          stdout:'probe-step '+(scenario==='late'?'assets-3':'history-current'),
+          stderr:scenario==='denied'?'unsafe':(scenario==='assertion'?'ERR_ASSERTION ':'')+'does not implement',
+          code:scenario==='timeout'?'ETIMEDOUT':1,
+        });
+      },
+    });
+    if(['ok','missing'].includes(scenario))assert.equal(await result,'complete');
+    else await assert.rejects(result);
+    assert.deepEqual(events,['missing','repeated'].includes(scenario)?['read',12000,'verify','read']:
+      scenario==='drift'?['read',12000,'verify']:['read']);
+  }
+});
