@@ -25,7 +25,7 @@ test('a separately verified origin can share only a later observation of identic
   const {verifyPair}=await import('./freshness.mjs');
   const qa={...proof,wrapper:'e'.repeat(64),catalogue:'f'.repeat(64),current:'a'.repeat(64),
     previous:null,capturedAt:0,files:12000,closedVersion:'683e0161-ae45-4c1c-a01d-d1a633ac833b'};
-  const copy={...qa,id:'b'.repeat(36),files:93,closedVersion:'61242eff-12a8-4e43-a25a-84615a9ee2c1'};
+  const copy={...qa,id:'b'.repeat(36),files:93,closedVersion:'654ab290-0bd9-4e09-a088-950b1b247ee2'};
   const binding={...record,retainedUpload:copy.id};
   assert.equal(verifyPair(qa,copy,binding,3000).upload,copy.id);
   assert.equal(binding.upload,qa.id);

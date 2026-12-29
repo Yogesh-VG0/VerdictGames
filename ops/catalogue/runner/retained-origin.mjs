@@ -3,8 +3,8 @@ import {verifyPair} from './freshness.mjs';
 import {verifyHydration} from './browser-gate.mjs';
 import {authorizeSlot} from './trial-policy.mjs';
 
-export const originSlot='verdictgames-free-opennext-poc';
-export const originalVersion='61242eff-12a8-4e43-a25a-84615a9ee2c1';
+export const originSlot='verdictgames-catalogue-origin';
+export const originalVersion='654ab290-0bd9-4e09-a088-950b1b247ee2';
 
 // This qualification has no public route. It must not race another update,
 // reuse an older source check, or promote on a successful upload alone.

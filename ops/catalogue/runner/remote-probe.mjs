@@ -1,3 +1,4 @@
+import { originSlot } from './retained-origin.mjs';
 import { execFileSync } from 'node:child_process';
 import { verifyHydration } from './browser-gate.mjs';
 import { createRequire } from 'node:module';
@@ -11,7 +12,7 @@ import { slot as privateSlot } from './rehearse.mjs';
 
 const service = process.env.SERVICE_RUN === 'true';
 const retained = process.argv[2] === 'retained-read';
-const slot = retained ? 'verdictgames-free-opennext-poc' : privateSlot;
+const slot = retained ? originSlot : privateSlot;
 if (retained) assert.ok(service);
 const remote = retained || process.argv[2] === 'read';
 assert.ok(remote || process.argv[2] === 'preflight');

@@ -1,6 +1,6 @@
 import { authorizeSlot } from './trial-policy.mjs';
 import { stageRetainedAssets } from '../../../scripts/lib/catalogue-retained.mjs';
-import { originBase } from './retained-origin.mjs';
+import { originBase, originSlot, originalVersion } from './retained-origin.mjs';
 ﻿import { verifyUploadedModules } from './verify-upload.mjs';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
@@ -10,8 +10,8 @@ import { join, resolve } from 'node:path';
 import assert from 'node:assert/strict';
 
 const origin = process.argv[2] === 'stage-retained';
-const slot = origin ? 'verdictgames-free-opennext-poc' : 'verdictgames-catalogue-browser-qa';
-const closedVersion = origin ? '61242eff-12a8-4e43-a25a-84615a9ee2c1' : '683e0161-ae45-4c1c-a01d-d1a633ac833b';
+const slot = origin ? originSlot : 'verdictgames-catalogue-browser-qa';
+const closedVersion = origin ? originalVersion : '683e0161-ae45-4c1c-a01d-d1a633ac833b';
 const env = process.env;
 const hash = data => createHash('sha256').update(data).digest('hex');
 const read = path => JSON.parse(readFileSync(path));
