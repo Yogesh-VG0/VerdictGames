@@ -43,3 +43,6 @@ jobs:
           EXTERNAL_CRON_ACTOR_ID: ${{ vars.CATALOGUE_EXTERNAL_CRON_ACTOR_ID }}
           GH_TOKEN: ${{ github.token }}
         run: node scripts/observe-renewal-history.mjs
+      - name: Check both public TLS renewal deadlines
+        if: ${{ !cancelled() }}
+        run: node scripts/check-public-tls.mjs
