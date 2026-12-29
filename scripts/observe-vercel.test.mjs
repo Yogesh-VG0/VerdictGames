@@ -41,3 +41,20 @@ test('Vercel sampling cannot request a paired renewal',()=>{
   const job=workflow.slice(workflow.indexOf('needs: [resolve, run, public-expiry]'),workflow.indexOf('uses: ./.github/workflows/prepare-protected-pair.yml'));
   assert.match(job,/if: >-\s+vars\.VERDICT_VERCEL_HOME_CHUNK == '' &&/);
 });
+import { measuredObservation } from './observe-vercel-latency.mjs';
+
+test('latency uses the three existing reads without logging sensitive response material', async () => {
+  const ticks=[0,123.2,130,501.9,510,2090];
+  let count=0;
+  const sample=await measuredObservation({chunk},async()=>{
+    const i=count++;
+    return new Response(pages[i],{status:i===2?401:200,headers:{
+      'x-vercel-id':'hidden-trace','content-type':'text/html','age':'45',
+      'x-vercel-cache':i===2?'MISS':'HIT','cache-control':i===2?'private, no-store':'public',
+    }});
+  },()=>ticks.shift());
+  assert.equal(count,3);
+  assert.deepEqual(sample.headersMs,{home:123,detail:372,anonymous:1580});
+  assert.ok(!JSON.stringify(sample).includes('hidden-trace'));
+  await assert.rejects(measuredObservation({chunk},async()=>new Response('offline',{status:503})));
+});
