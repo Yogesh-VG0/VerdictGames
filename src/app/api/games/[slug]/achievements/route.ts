@@ -1,3 +1,4 @@
+import { withdrawnCatalogueFallback } from '@/lib/catalogue-withdrawal-fallback';
 /**
  * GET /api/games/[slug]/achievements
  *
@@ -16,6 +17,8 @@ export async function GET(
   { params }: { params: Promise<{ slug: string }> }
 ) {
   const { slug } = await params;
+  const withdrawal = withdrawnCatalogueFallback('/game/' + slug);
+  if (withdrawal) return withdrawal;
 
   try {
     if (!hasPublicSupabaseEnv()) {

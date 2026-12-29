@@ -1,10 +1,11 @@
+import { healthFetch } from './health-fetch.mjs';
 // Keep the first visit after a successful refresh bounded to affected surfaces.
 import { pathToFileURL } from 'node:url';
 
 const origin = 'https://www.verdict.games';
 const upcomingPaths = ['/', '/explore?sort=upcoming', '/calendar', '/sitemap.xml'];
 
-export async function warmPublicPages(send = fetch, job, completed) {
+export async function warmPublicPages(send = healthFetch, job, completed) {
   const results = [];
   if (!job || job !== completed) return results;
   const paths = job === 'refresh-upcoming-snapshot' ? upcomingPaths
@@ -25,7 +26,7 @@ export async function warmPublicPages(send = fetch, job, completed) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const results = await warmPublicPages(fetch, process.env.PUBLIC_REFRESH_JOB, process.env.VERDICT_COMPLETED_REFRESH);
+  const results = await warmPublicPages(healthFetch, process.env.PUBLIC_REFRESH_JOB, process.env.VERDICT_COMPLETED_REFRESH);
   console.log(JSON.stringify(results));
   if (results.some(row => row.status !== 200)) console.log('::warning title=Page refresh incomplete::Some public pages did not refresh.');
 }

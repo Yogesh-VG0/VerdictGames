@@ -1,3 +1,4 @@
+import { withdrawnCatalogueFallback } from '@/lib/catalogue-withdrawal-fallback';
 import { compactPublicCache } from './compact-public-cache';
 import { REVIEWED_CARD_COLUMNS_WITH_DESC } from "@/lib/db/columns";
 import { mapGameRowAt } from "@/lib/db/mappers";
@@ -505,5 +506,7 @@ export async function getRelatedGamesForGame(game: RelatedGameTarget, limit = 4)
   // Ranking inputs invalidate previously scored lists for the same identity
   // after the shorter tracked target refresh has observed their update.
   const rankings = await readCachedRelatedRankings(game);
-  return (rankings.quality.length >= safeLimit ? rankings.quality : rankings.all).slice(0, safeLimit);
+  const visible = (item: Game) => !withdrawnCatalogueFallback('/game/' + item.slug);
+  const quality = rankings.quality.filter(visible);
+  return (quality.length >= safeLimit ? quality : rankings.all.filter(visible)).slice(0, safeLimit);
 }

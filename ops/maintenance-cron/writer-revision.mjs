@@ -35,8 +35,14 @@ export function checkWriter(env, run=git) {
   return pin;
 }
 
+export function writerReceipt(job) {
+  if (job === 're-enrich') return 'VERIFIED_ENRICHMENT_CHECKOUT';
+  if (job === 'refresh-upcoming-snapshot') return 'VERIFIED_STOREFRONT_CHECKOUT';
+  throw Error('Unknown writer job');
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const pin=checkWriter(process.env);
-  appendFileSync(process.env.GITHUB_ENV,'VERIFIED_ENRICHMENT_CHECKOUT='+pin+'\n');
-  console.log('Verified enrichment checkout '+pin+' on controller '+process.env.GITHUB_SHA);
+  appendFileSync(process.env.GITHUB_ENV,writerReceipt(process.env.WRITER_JOB)+'='+pin+'\n');
+  console.log('Verified writer checkout '+pin+' on controller '+process.env.GITHUB_SHA);
 }

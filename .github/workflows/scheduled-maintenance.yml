@@ -97,10 +97,13 @@ jobs:
           sparse-checkout: scripts
       - id: sample
         if: vars.VERDICT_VERCEL_HOME_CHUNK == ''
+        env:
+          VERDICT_HEALTH_KEY: ${{ secrets.VERDICT_HEALTH_KEY }}
         run: node scripts/public-expiry.mjs
       - name: Verify public Vercel delivery
         if: vars.VERDICT_VERCEL_HOME_CHUNK != ''
         env:
+          VERDICT_HEALTH_KEY: ${{ secrets.VERDICT_HEALTH_KEY }}
           VERDICT_VERCEL_HOME_CHUNK: ${{ vars.VERDICT_VERCEL_HOME_CHUNK }}
           CATALOGUE_PAIR_POLICY_ENABLED: ${{ vars.CATALOGUE_PAIR_POLICY_ENABLED }}
         run: node scripts/observe-vercel.mjs
@@ -219,6 +222,7 @@ jobs:
           CATALOGUE_MANUAL_OPERATOR_IDS: ${{ vars.CATALOGUE_MANUAL_OPERATOR_IDS }}
           CATALOGUE_CRON_ENABLED: ${{ vars.CATALOGUE_CRON_ENABLED }}
           VERDICT_VERCEL_HOME_CHUNK: ${{ vars.VERDICT_VERCEL_HOME_CHUNK }}
+          VERDICT_STOREFRONT_ADMISSION: ${{ vars.VERDICT_STOREFRONT_ADMISSION }}
           CATALOGUE_VERCEL_ROTATION: ${{ vars.CATALOGUE_VERCEL_ROTATION }}
           CATALOGUE_PAIR_POLICY_ENABLED: ${{ vars.CATALOGUE_PAIR_POLICY_ENABLED }}
           CATALOGUE_ROTATION_CAPACITY: ${{ vars.CATALOGUE_ROTATION_CAPACITY }}
@@ -270,9 +274,10 @@ jobs:
           node-version: 24
           cache: npm
 
-      - name: Verify approved enrichment checkout before database access
-        if: needs.resolve.outputs.job == 're-enrich' && (needs.resolve.outputs.writer != '' || vars.CATALOGUE_VERCEL_ROTATION != '')
+      - name: Verify approved writer checkout before database access
+        if: needs.resolve.outputs.writer != '' || (needs.resolve.outputs.job == 're-enrich' && vars.CATALOGUE_VERCEL_ROTATION != '')
         env:
+          WRITER_JOB: ${{ needs.resolve.outputs.job }}
           EXPECTED_WRITER: ${{ needs.resolve.outputs.writer }}
           VERDICT_VERCEL_HOME_CHUNK: ${{ vars.VERDICT_VERCEL_HOME_CHUNK }}
           CATALOGUE_VERCEL_ROTATION: ${{ vars.CATALOGUE_VERCEL_ROTATION }}
@@ -555,6 +560,7 @@ jobs:
         continue-on-error: true
         timeout-minutes: 2
         env:
+          VERDICT_HEALTH_KEY: ${{ secrets.VERDICT_HEALTH_KEY }}
           PUBLIC_REFRESH_JOB: ${{ needs.resolve.outputs.job }}
         run: node scripts/warm-public-pages.mjs
 
@@ -667,6 +673,7 @@ jobs:
       - run: npm install --ignore-scripts --no-save --package-lock=false --prefix "$RUNNER_TEMP/catalogue-health" playwright@1.65.1
       - name: Check successor HTML, hydrated observations and scoped reviews
         env:
+          VERDICT_HEALTH_KEY: ${{ secrets.VERDICT_HEALTH_KEY }}
           EXPECTED_CATALOGUE_GENERATION: ${{ needs.catalogue-serving-activation.outputs.accepted_generation }}
           PLAYWRIGHT_MODULE_PATH: ${{ runner.temp }}/catalogue-health/node_modules/playwright/index.mjs
         run: xvfb-run -a node scripts/check-game-route-health.mjs

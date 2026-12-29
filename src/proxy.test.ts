@@ -47,81 +47,23 @@ test('full stores keep live limits, recycle expired windows and move renewed ent
   expect((await read(0)).headers.get('x-ratelimit-remaining')).toBe('8');
 });
 
-test('only the exact robots path skips the catalogue proxy among these routes', async () => {
+test('only API routes run the rate limiter, including nested writes', async () => {
   const { unstable_doesMiddlewareMatch: matches } = await import('next/experimental/testing/server');
   const { config } = await import('./middleware');
-  for (const url of ['/robots.txt', '/robots.txt?check=1']) {
+  for (const url of ['/', '/search', '/compare', '/library', '/apiary', '/sitemap.xml',
+    '/game/example?_rsc=1', '/developers/example', '/_next/static/chunks/main.js'])
     expect(matches({ config, url }), url).toBe(false);
-  }
-  for (const url of [
-    '/manifest.json', '/manifest.json?v=2', '/robotsXtxt', '/robots.txt/child', '/manifest.json.bak', '/manifest.json/child',
-    '/sitemap.xml', '/sitemap-community.xml', '/game/robots.txt', '/developers/manifest.json',
-    '/game/portal-2?_rsc=test', '/api/games/portal-2', '/api/auth/me', '/api/admin', '/search', '/',
-  ]) {
+  for (const url of ['/api', '/api/auth/me', '/api/admin', '/api/games/example/reviews'])
     expect(matches({ config, url }), url).toBe(true);
-  }
 });
 
-test('catalogue client assets skip middleware while documents and data require admission', async () => {
-  const { unstable_doesMiddlewareMatch: matches } = await import('next/experimental/testing/server');
-  const { config } = await import('./middleware');
-  const base = '/vg-catalogue/_next/static/';
-  for (const path of ['chunks/abc-1.js?dpl=test', 'chunks/abc_2.css', 'media/ui.abc.woff2',
-    'media/a.png', 'media/favicon.1.ico', 'a'.repeat(40) + '/_buildManifest.js']) {
-    expect(matches({ config, url: base + path }), path).toBe(false);
-  }
-  for (const path of ['game/a.html', 'a.bin', 'page.rsc', 'chunks/private.json', 'chunks/a.js.map',
-    'chunks/a.js/child', 'chunks/a.rsc', 'media/a.html', 'unknown/a.js', 'chunks/a.js.bin']) {
-    expect(matches({ config, url: base + path }), path).toBe(true);
-  }
-});
-
-test('history checks bind the revision and never substitute for the packaged pilot', async () => {
+test('API reads make no ledger requests and ignore obsolete history headers', async () => {
   const { middleware } = await import('./middleware');
-  const { catalogueRevision } = await import('./lib/catalogue-revision.mjs');
-  const id = crypto.randomUUID();
-  const check = (extra = {}) => middleware(new NextRequest('https://example.org/game/portal-2', {
-    method: 'HEAD', headers: { 'x-verdict-history': id, ...extra },
+  const spy = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('unexpected network'));
+  const response = await middleware(new NextRequest('https://www.verdict.games/api/games/example', {
+    method:'HEAD', headers:{'x-verdict-history':crypto.randomUUID()},
   }));
-  const response = await check();
-  expect(response.status).toBe(204);
-  expect(response.headers.get('x-verdict-revision')).toBe(catalogueRevision);
-  expect(response.headers.get('x-verdict-history')).toBe(id);
-  expect(response.headers.get('cache-control')).toContain('no-store');
-  expect((await check({ 'x-verdict-pilot-generation': 'a'.repeat(64) })).status).toBe(503);
-  expect((await check({ 'x-verdict-history': 'invalid' })).status).toBe(400);
-  vi.stubEnv('VERDICT_VISIBILITY_TRIAL', '1');
-  try {
-    expect((await check()).status).toBe(503);
-  } finally {
-    vi.unstubAllEnvs();
-  }
-});
-
-test('origin rollback can request a guarded reload but never restore a package', async () => {
-  const { middleware } = await import('./middleware');
-  const id = crypto.randomUUID();
-  const generation = 'b'.repeat(64);
-  const check = (path: string, extra = {}) => middleware(new NextRequest('https://www.verdict.games' + path, {
-    method: 'HEAD', headers: { 'x-verdict-history': id, 'x-verdict-pilot-generation': generation,
-      cookie: 'session=changed', ...extra },
-  }));
-  for (const path of ['/game/example', '/developers/example', '/compare?g1=example']) {
-    const response = await check(path);
-    expect(response.status).toBe(409);
-    expect(response.headers.get('x-verdict-history')).toBe(id);
-    expect(response.headers.get('x-verdict-reload')).toBe(generation);
-    expect(response.headers.get('cache-control')).toBe('private, no-store');
-  }
-  for (const path of ['/compare?g1=a&g1=b', '/game/example?q=1', '/admin', '/'])
-    expect((await check(path)).status).toBe(503);
-  for (const key of ['authorization', 'rsc', 'sec-fetch-site', 'x-verdict-pilot-generation'])
-    expect((await check('/game/example', { [key]: 'invalid' })).status).toBe(503);
-  vi.stubEnv('VERDICT_VISIBILITY_TRIAL', '1');
-  vi.stubEnv('VERDICT_VISIBILITY_ACCESS', '');
-  try {
-    expect((await check('/compare?g1=example')).status).toBe(503);
-  } finally {
-    vi.unstubAllEnvs();
-  }
+  expect(response.headers.get('x-middleware-next')).toBe('1');
+  expect(response.headers.has('x-verdict-history')).toBe(false);
+  expect(spy).not.toHaveBeenCalled();
 });

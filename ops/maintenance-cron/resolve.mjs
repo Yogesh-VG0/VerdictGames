@@ -141,6 +141,10 @@ async function githubRunCreatedAt(env) {
   return Date.parse((await response.json()).created_at);
 }
 
+export function storefrontWriterSlot(job,slot) {
+  return job === 'refresh-upcoming-snapshot' && /^\d{4}-\d\d-\d\dT(08|20):53:00[.]000Z$/.test(slot);
+}
+
 async function main() {
   const event = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, "utf8"));
   const env = process.env;
@@ -154,7 +158,12 @@ async function main() {
     writer = resolveWriter(env);
   }
   const { job, slot, recoverySlot, reason } = await resolveMaintenance(env,event,Date.now(),githubRunCreatedAt,writer ? verifiedController : false);
-  if (job === 're-enrich' && env.CATALOGUE_VERCEL_ROTATION) {
+  const storefront = storefrontWriterSlot(job,slot) && env.VERDICT_STOREFRONT_ADMISSION;
+  if ((job === 're-enrich' || storefront) && env.CATALOGUE_VERCEL_ROTATION) {
+    if (storefront) {
+      const { resolveWriter } = await import('./writer-revision.mjs');
+      writer = resolveWriter(env);
+    }
     if (!writer) throw Error('Writer checkout unresolved');
     appendFileSync(env.GITHUB_OUTPUT, 'writer='+writer+'\n');
   }

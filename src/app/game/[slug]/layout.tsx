@@ -1,8 +1,12 @@
-﻿interface Props {
-  children: React.ReactNode;
-}
+import { notFound } from 'next/navigation';
+import { withdrawnCatalogueFallback } from '@/lib/catalogue-withdrawal-fallback';
 
-export default function GameLayout({ children }: Props) {
+// Resolve before the page's loading boundary can stream a successful response.
+export default async function PublicDetailLayout({ children, params }: {
+  children: React.ReactNode;
+  params: Promise<{ slug: string }>;
+}) {
+  const { slug } = await params;
+  if (withdrawnCatalogueFallback('/game/' + slug)) notFound();
   return children;
 }
-

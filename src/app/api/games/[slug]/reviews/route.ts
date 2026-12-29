@@ -1,3 +1,4 @@
+import { withdrawnCatalogueFallback } from '@/lib/catalogue-withdrawal-fallback';
 /**
  * GET /api/games/[slug]/reviews
  *
@@ -37,6 +38,8 @@ export async function GET(
 
 async function readReviews(request: NextRequest, params: Promise<{ slug: string }>) {
   const { slug } = await params;
+  const withdrawal = withdrawnCatalogueFallback('/game/' + slug);
+  if (withdrawal) return withdrawal;
   const searchParams = request.nextUrl.searchParams;
   const sort = searchParams.get("sort") ?? "newest";
   const page = Math.min(100, Math.max(1, Number.parseInt(searchParams.get("page") ?? "1", 10) || 1));

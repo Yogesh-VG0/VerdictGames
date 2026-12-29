@@ -1,3 +1,4 @@
+import { withdrawnCatalogueFallback } from '@/lib/catalogue-withdrawal-fallback';
 import { unstable_cache } from 'next/cache';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { getPublicSupabase } from '@/lib/supabase/public';
@@ -71,7 +72,7 @@ export async function readListSummaries(client: SupabaseClient<Database>, page: 
     for(const result of results) {
       if (result.error) throw result.error;
       for (const row of (result.data ?? []) as unknown as GameRow[]) {
-        if ((!visibleGame || visibleGame(row)) && isPublicSafeGame(row) && hasUsableCardImage(row)) games.set(row.id, row);
+        if ((!visibleGame || visibleGame(row)) && isPublicSafeGame(row) && !withdrawnCatalogueFallback('/game/' + row.slug) && hasUsableCardImage(row)) games.set(row.id, row);
       }
     }
   }

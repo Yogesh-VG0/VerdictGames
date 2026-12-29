@@ -1,3 +1,4 @@
+import { withdrawnCatalogueFallback } from '@/lib/catalogue-withdrawal-fallback';
 import type { NextRequest } from 'next/server';
 import { jsonPrivateOk, jsonNotFound, jsonError } from '@/lib/api/response';
 import { isLegacySharedSteamListing } from '@/lib/utils/steam-identity.mjs';
@@ -7,6 +8,8 @@ import { readPCPrices } from '@/lib/services/pc-prices';
 
 export async function GET(_request: NextRequest, { params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params;
+  const withdrawal = withdrawnCatalogueFallback('/game/' + slug);
+  if (withdrawal) return withdrawal;
   if (!/^[a-z0-9-]{1,100}$/i.test(slug)) return jsonNotFound('Game');
   try {
     const { getPublicSupabase } = await import('@/lib/supabase/public');

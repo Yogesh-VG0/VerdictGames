@@ -111,9 +111,7 @@ test('stages just the new release and retains earlier immutable assets for open 
   assert(
     proxy.indexOf('if (denial) return denial;') < proxy.indexOf('await catalogueTrial(request)'),
   );
-  assert(
-    proxy.indexOf('await catalogueTrial(request)') < proxy.indexOf('await catalogueAdmission('),
-  );
+  assert(!proxy.includes('catalogueAdmission('));
   assert(
     readFileSync(join(overlay, 'next.config.ts'), 'utf8').includes('skipProxyUrlNormalize: true'),
   );

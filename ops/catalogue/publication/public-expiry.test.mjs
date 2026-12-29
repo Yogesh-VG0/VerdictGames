@@ -48,7 +48,12 @@ test('the independent expiry probe runs on native and authorized external hourly
   for(const check of ["github.event_name == 'schedule'","github.event.inputs.mode == 'external_cron'",
     "github.actor_id == vars.CATALOGUE_EXTERNAL_CRON_ACTOR_ID","':13:'","':17:'","node scripts/public-expiry.mjs"])
     assert.ok(job.includes(check),check);
-  assert.doesNotMatch(job,/needs:|secrets\.|PUBLISHER_ENABLED/);
+  // The only credential in this job authenticates anonymous health GETs.
+  // It is scoped to the individual probe steps, never checkout or setup.
+  const binding = '          VERDICT_HEALTH_KEY: ${{ secrets.VERDICT_HEALTH_KEY }}';
+  assert.equal(job.split(binding).length, 3);
+  assert.doesNotMatch(job.replaceAll(binding, ''), /needs:|secrets\b|PUBLISHER_ENABLED/);
+  assert.ok(job.indexOf(binding) > job.indexOf('- id: sample'));
 });
 
 test('only validated live deadlines enter the scheduler log',async()=>{

@@ -10,10 +10,10 @@ const env = {
   VERDICT_VISIBILITY_ACCESS:'a'.repeat(64),
 };
 const expected = '3ff64dd26d28c7feaf9fdca238c067f79858da9a2ade44ff323e39e13942b04d';
-test('covers aggregate pages, aliases, RSC, panels, sitemap and nested paths before routing',()=>{
+test('API panels alone require middleware, including equivalent document and RSC URLs',()=>{
   for (const url of ['/','/search','/explore','/game/demo.rsc','/profile/a','/lists/a','/developers/a',
     '/sitemap.xml','/sitemap-community.xml','/api/games/demo/achievements','/game/demo?_rsc=abcdef','/trending','/reviews']) {
-    expect(unstable_doesMiddlewareMatch({config,url}),url).toBe(true);
+    expect(unstable_doesMiddlewareMatch({config,url}),url).toBe(url.startsWith('/api/'));
   }
   expect(unstable_doesMiddlewareMatch({config,url:'/_next/static/a.js'})).toBe(false);
 });
@@ -72,57 +72,32 @@ test('rejects missing configuration, outages and untrusted endpoints, keeps auth
   expect((await catalogueAdmission('/calendar',env,send))?.status).toBe(503);
 });
 
-test('the proxy enforces admission before passing HTML, RSC, metadata and APIs to Next caches', async () => {
-  const send = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
-    const challenge = new Headers(init?.headers).get('x-visibility-challenge')!;
-    return new Response(null, { status: 204, headers: {
-      'X-Visibility-Challenge': challenge, 'X-Visibility-Epoch': '5',
-      'X-Visibility-Exclusions': expected, 'Cache-Control': 'private, no-store',
-    } });
-  });
+test('the API proxy enforces settled withdrawals without relying on a live ledger', async () => {
+  const send = vi.fn(async () => { throw Error('No remote authorization expected'); });
   try {
-    for (const [k,v] of Object.entries(env)) if (k !== 'NODE_ENV') vi.stubEnv(k,v);
+    for (const [key,value] of Object.entries(env)) if (key !== 'NODE_ENV') vi.stubEnv(key,value);
     vi.stubGlobal('fetch',send);
-    const paths = ['/', '/game/demo', '/game/demo?_rsc=1', '/developers/demo', '/game/demo.rsc',
-      '/api/games/demo/reviews', '/search', '/explore', '/lists/a', '/sitemap.xml', '/sitemap-community.xml'];
-    for (const path of paths) {
-      const req = new NextRequest('https://www.verdict.games' + path, {
-        method: path === '/game/demo' ? 'HEAD' : 'GET',
-        headers: path.includes('_rsc=') ? { RSC: '1' } : {},
-      });
-      const response = await proxy(req);
-      expect(response.status, path).toBe(503);
-      expect(response.headers.has('x-middleware-next')).toBe(false);
-      for (const key of ['cache-control', 'cdn-cache-control', 'vercel-cdn-cache-control']) {
-        expect(response.headers.get(key)).toContain('no-store');
-      }
+    for (const path of ['/api/games/demo/reviews', '/api/developers/example', '/api/auth/me']) {
+      const response = await proxy(new NextRequest('https://www.verdict.games' + path));
+      expect(response.headers.get('x-middleware-next')).toBe('1');
     }
-    expect(send).toHaveBeenCalledTimes(paths.length);
-    for (const path of ['/about', '/api/auth/me', '/privacy']) {
-      const r = await proxy(new NextRequest('https://www.verdict.games' + path));
-      expect(r.headers.get('x-middleware-next')).toBe('1');
+    for (const path of ['/api/games/demo%2Fother/news','/api/developers/demo%2Fother']) {
+      const response = await proxy(new NextRequest('https://www.verdict.games' + path));
+      expect(response.status).toBe(404);
+      expect(response.headers.get('cache-control')).toContain('no-store');
     }
-    expect(send).toHaveBeenCalledTimes(paths.length);
-    send.mockImplementationOnce(async (_url, init) => new Response(null, {
-      status: 204, headers: {
-        'X-Visibility-Challenge': new Headers(init?.headers).get('X-Visibility-Challenge')!,
-        'X-Visibility-Epoch': '4', 'X-Visibility-Exclusions': expected, 'Cache-Control': 'private, no-store',
-      },
-    }));
-    const approved = await proxy(new NextRequest('https://www.verdict.games/'));
-    expect(approved.headers.get('x-middleware-next')).toBe('1');
-    expect(send).toHaveBeenCalledTimes(paths.length + 1);
+    expect(send).not.toHaveBeenCalled();
   } finally {
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();
   }
 });
 
-test('only exact public brand files bypass the visibility lookup',()=>{
+test('brand filenames never exempt an API request from rate limits',()=>{
   for(const url of ['/icon-32.png','/icon-192.png','/icon-512.png','/icon-maskable-512.png','/VERDICT_LOGO_main.png','/og-default.png'])
     expect(unstable_doesMiddlewareMatch({config,url}),url).toBe(false);
   for(const url of ['/icon-32.png/private','/og-default.png.json','/game/icon-32.png','/api/icon-192.png','/sitemap.xml'])
-    expect(unstable_doesMiddlewareMatch({config,url}),url).toBe(true);
+    expect(unstable_doesMiddlewareMatch({config,url}),url).toBe(url.startsWith('/api/'));
 });
 
 test('production failures emit bounded categories without identities, headers, paths or exception messages',async()=>{

@@ -238,7 +238,34 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
     });
 
-    return () => {active = false;subscription.unsubscribe();};
+    // A frozen signed-in document can miss sign-out or account switching
+    // in another tab. Never expose its old DOM before the SDK reconciles.
+    let frozenIdentity: string | null = null;
+    const hidePrivate = (event: PageTransitionEvent) => {
+      if (!event.persisted || !activeAuthId.current) return;
+      frozenIdentity = activeAuthId.current;
+      document.documentElement.hidden = true;
+    };
+    const restorePrivate = async (event: PageTransitionEvent) => {
+      if (!event.persisted || !frozenIdentity) return;
+      try {
+        const { data, error } = await supabase.auth.getSession();
+        if (!error && data.session?.user.id === frozenIdentity && activeAuthId.current === frozenIdentity) {
+          frozenIdentity = null;
+          document.documentElement.hidden = false;
+          return;
+        }
+      } catch { /* Reload into a clean client if the persisted session is unavailable. */ }
+      window.location.reload();
+    };
+    window.addEventListener('pagehide', hidePrivate);
+    window.addEventListener('pageshow', restorePrivate);
+    return () => {
+      active = false;
+      subscription.unsubscribe();
+      window.removeEventListener('pagehide', hidePrivate);
+      window.removeEventListener('pageshow', restorePrivate);
+    };
   }, [supabase, fetchProfile, activateIdentity]);
 
   const signInWithEmail = async (email: string, password: string) => {
