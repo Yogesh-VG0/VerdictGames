@@ -51,7 +51,8 @@ async function readReviews(request: NextRequest, params: Promise<{ slug: string 
       return jsonUnavailable("Community reviews temporarily unavailable");
     }
 
-    const supabase = includeUserVotes ? await getAuthSupabase() : getPublicSupabase();
+    const authenticated = includeUserVotes ? await getAuthSupabase() : null;
+    const supabase = authenticated ?? getPublicSupabase();
 
     const games = supabase.from("games");
     // An empty public page needs only this read. Keep the shared 5.5s deadline
@@ -68,7 +69,7 @@ async function readReviews(request: NextRequest, params: Promise<{ slug: string 
           .then(({data, error}) => ({data: data && {id: data.id, activity: data}, error}));
     const [{ data: gameData, error: gameError }, user] = await Promise.all([
       gameLookup,
-      includeUserVotes ? getCurrentUser({ strict: true }, supabase) : null,
+      authenticated ? getCurrentUser({ strict: true }, authenticated) : null,
     ]);
 
     if (gameError) {
