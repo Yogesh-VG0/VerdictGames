@@ -4,7 +4,7 @@ import { useState } from "react";
 import type { User } from "@/lib/types";
 import Link from "next/link";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { getUserProfile, getUserReviews, toggleFollow, getCuratedLists } from "@/lib/api";
+import { getUserProfile, getUserReviews, readFollow, toggleFollow, getCuratedLists } from "@/lib/api";
 import { useAuth } from "@/hooks/useAuth";
 import { formatDate } from "@/lib/utils";
 import ReviewCard from "@/components/ReviewCard";
@@ -52,14 +52,25 @@ export default function ProfileClientPage({ username, initialUser }: Props) {
     (l) => l.isPublic && l.ownerId === user?.id
   );
 
-  const followMutation = useMutation({
-    mutationFn: (action: "follow" | "unfollow") => toggleFollow(user?.id ?? "", action),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["user", username] });
-    },
+  const viewer = currentUser?.profileId;
+  const target = user?.id;
+  const isOwnProfile = !!viewer && viewer === target;
+  const followKey = ["follow", viewer, target] as const;
+  const relationship = useQuery({
+    queryKey: followKey,
+    queryFn: ({ signal }) => readFollow(target!, viewer!, signal),
+    enabled: !!viewer && !!target && !isOwnProfile,
+    retry: false,
+    gcTime: 0,
   });
-
-  const isOwnProfile = currentUser?.username === username;
+  const followMutation = useMutation({
+    mutationKey: followKey,
+    mutationFn: (action: "follow" | "unfollow") => toggleFollow(target!, viewer!, action),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["user", username] });
+    },
+    onSettled: () => queryClient.invalidateQueries({ queryKey: followKey }),
+  });
 
   if (isLoading) {
     return (
@@ -273,21 +284,30 @@ export default function ProfileClientPage({ username, initialUser }: Props) {
                     setAuthModalOpen(true);
                     return;
                   }
-                  followMutation.mutate("follow");
+                  if (relationship.isError) {
+                    void relationship.refetch();
+                    return;
+                  }
+                  followMutation.mutate(relationship.data ? "unfollow" : "follow");
                 }}
-                disabled={followMutation.isPending}
+                disabled={followMutation.isPending || (!!viewer && relationship.isFetching)}
                 className="px-3 py-1 rounded-lg text-xs font-medium bg-accent/10 border border-accent/30 text-accent hover:bg-accent/20 transition-all disabled:opacity-50"
               >
-                {followMutation.isPending ? "..." : "Follow"}
+                {followMutation.isPending ? "Saving..." : !viewer ? "Follow" :
+                  relationship.isFetching ? "Checking..." : relationship.isError ? "Retry follow status" :
+                  relationship.data ? "Unfollow" : "Follow"}
               </button>
             )}
           </div>
+          {followMutation.isError && (
+            <p role="alert" className="text-sm text-secondary">Could not confirm the change. Check your account and try again.</p>
+          )}
           <p className="text-xs text-tertiary">@{user.username}</p>
           <p className="text-sm text-secondary">{user.bio}</p>
           {/* Follower/Following counts */}
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs pt-1">
             <span className="text-secondary">
-              <span className="font-bold text-foreground">{user.followerCount ?? 0}</span> followers
+              <span className="font-bold text-foreground">{user.followerCount ?? 0}</span> {user.followerCount === 1 ? "follower" : "followers"}
             </span>
             <span className="text-secondary">
               <span className="font-bold text-foreground">{user.followingCount ?? 0}</span> following

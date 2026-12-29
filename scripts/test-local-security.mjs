@@ -27,8 +27,8 @@ function privateHeaders(response) {
     check(response.headers.get(name)?.includes('no-store'), `${name} prohibits shared storage`);
   }
 }
-async function api(path, user) {
-  const response = await fetch(`${app}${path}`, { headers: { 'x-forwarded-for': localClientIp, ...(user ? { cookie: user.cookie } : {}) } });
+async function api(path, user, extraHeaders = {}) {
+  const response = await fetch(`${app}${path}`, { headers: { ...extraHeaders, 'x-forwarded-for': localClientIp, ...(user ? { cookie: user.cookie } : {}) } });
   assert.ok(response.headers.get('content-type')?.includes('application/json'), 'Expected application JSON');
   return { response, body: await response.json() };
 }
@@ -265,10 +265,20 @@ try {
   const profileAfter = (await api(`/api/profile/${a.username}`)).body.data;
   check(profileAfter.gamesReviewed === 0 && !profileAfter.recentActivity.some(item => item.id === `review-${review.id}`),
     'profile count and rating activity reflect deletion');
-  const following = await mutate('/api/follow', b, { targetProfileId: a.profileId, action: 'follow', follower_id: a.profileId });
+  const relationship = (caller, target) => api('/api/follow?target=' + target.profileId, caller,
+    { 'x-expected-profile-id': caller?.profileId ?? '' });
+  check((await relationship(null, a)).response.status === 401, 'follow status requires authentication');
+  const staleFollow = await mutate('/api/follow', b, { expectedProfileId: a.profileId, targetProfileId: a.profileId, action: 'follow' });
+  check(staleFollow.response.status === 409 && (await relationship(b, a)).body.data.following === false, 'stale follow rejected');
+  const following = await mutate('/api/follow', b, { expectedProfileId: b.profileId, targetProfileId: a.profileId, action: 'follow', follower_id: a.profileId });
   check(following.response.ok && following.body.data.following, 'follow mutation uses verified caller');
   const persistedFollow = await admin.from('follows').select('follower_id').eq('following_id', a.profileId).eq('follower_id', b.profileId).single();
   check(persistedFollow.data?.follower_id === b.profileId, 'spoofed follower ID is ignored');
+  const status = await relationship(b, a);
+  check(status.body.data.following && status.response.headers.get('cache-control').includes('no-store'), 'private follow status');
+  check((await relationship(a, b)).body.data.following === false, 'follow status is directional');
+  const removed = await mutate('/api/follow', b, { expectedProfileId: b.profileId, targetProfileId: a.profileId, action: 'unfollow' });
+  check(removed.response.ok && (await relationship(b, a)).body.data.following === false, 'unfollow persisted');
   const settings = '/api/profile/settings';
   const signedOut = await api(settings);
   check(signedOut.response.status === 401, 'anonymous settings are denied');

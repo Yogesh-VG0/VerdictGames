@@ -641,12 +641,21 @@ export async function addReviewComment(reviewId: string, body: string, parentId?
    ═══════════════════════════════════════════════════ */
 
 /** Follow or unfollow a user. */
-export async function toggleFollow(profileId: string, action: "follow" | "unfollow"): Promise<boolean> {
-  const result = await apiFetch<{ following: boolean }>("/api/follow", {
-    method: "POST",
-    body: JSON.stringify({ targetProfileId: profileId, action }),
+export async function readFollow(profileId: string, viewer: string, signal: AbortSignal): Promise<boolean> {
+  const result = await apiFetchOrThrow<{ following: boolean }>(`/api/follow?target=${encodeURIComponent(profileId)}`, {
+    headers: { "x-expected-profile-id": viewer }, signal: boundedClientSignal(signal), cache: "no-store",
   });
-  return result?.following ?? false;
+  if (typeof result.following !== "boolean") throw new Error("Follow status unavailable");
+  return result.following;
+}
+
+export async function toggleFollow(profileId: string, expectedProfileId: string, action: "follow" | "unfollow"): Promise<boolean> {
+  const result = await apiFetchOrThrow<{ following: boolean }>("/api/follow", {
+    method: "POST",
+    body: JSON.stringify({ targetProfileId: profileId, expectedProfileId, action }),
+  });
+  if (result.following !== (action === "follow")) throw new Error("Follow update failed");
+  return result.following;
 }
 
 /* ═══════════════════════════════════════════════════
