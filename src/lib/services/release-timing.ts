@@ -16,7 +16,8 @@ export async function readReleaseTimings(games: Identity[], calendar = false, on
   const ids = [...new Set(games.flatMap(game => game.igdbId ? [game.igdbId] : []))].sort((a, b) => a - b);
   // A single alphabetical prefix loses late-sorting titles in dense months.
   // Keep the existing non-calendar budget and the same overall deadline.
-  const records = new Map<number, Awaited<ReturnType<typeof readDates>>[number]>();
+  type ReleaseRow = Awaited<ReturnType<typeof readDates>>[number];
+  const records = new Map<number, ReleaseRow>();
   await boundedHomepageRead(1000, async () => {
     const batches = calendar ? Math.ceil(Math.max(names.length, ids.length) / 100) : 1;
     for (let i = 0; i < batches; i++) {
@@ -27,11 +28,16 @@ export async function readReleaseTimings(games: Identity[], calendar = false, on
       for (const row of page) records.set(row.id, row);
     }
   }).catch(() => onIncomplete?.());
-  const rows = [...records.values()];
+  // Build the title index once per response. Keep ambiguous names unresolved
+  // even when one of the matching editions has no release evidence.
+  const titles = new Map<string, ReleaseRow | null>();
+  for (const row of records.values()) {
+    const key = normalizeTitle(row.name);
+    if (key) titles.set(key, titles.has(key) ? null : row);
+  }
   return (game: Identity, date?: string | null): ReleaseTiming | undefined => {
-    const matches = rows.filter(row => game.igdbId ? row.id === game.igdbId : normalizeTitle(row.name) === normalizeTitle(game.title));
-    if (matches.length !== 1) return undefined;
-    return selectIgdbTiming(matches[0].release_dates ?? [], date);
+    const row = game.igdbId ? records.get(game.igdbId) : titles.get(normalizeTitle(game.title));
+    return row ? selectIgdbTiming(row.release_dates ?? [], date) : undefined;
   };
 }
 
