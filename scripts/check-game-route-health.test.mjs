@@ -26,7 +26,7 @@ const ranked = {
 };
 
 function publicFixture({ observation = ranked, detail = ranked, pageGeneration = activeGeneration,
-  signedCount = '1,200', signedAt = ranked.playersUpdatedAt, signedTotal = '5,000', titleScore = 85 } = {}) {
+  reviewId = '7ccd3c11-2d98-482d-a313-09827119f2fc', summary = {}, signedCount = '1,200', signedAt = ranked.playersUpdatedAt, signedTotal = '5,000', titleScore = 85 } = {}) {
   return async (value, options) => {
     const { pathname } = new URL(value);
     assert.equal(options.redirect, 'manual');
@@ -38,8 +38,9 @@ function publicFixture({ observation = ranked, detail = ranked, pageGeneration =
     if (pathname === '/api/search') return Response.json({ success: true, data: { items: [observation] } });
     if (pathname === '/api/games/valheim') return Response.json({ success: true, data: detail });
     if (pathname === '/api/games/age-of-empires-iii-definitive-edition') return Response.json({ success: true,
-      data: { slug: 'age-of-empires-iii-definitive-edition', steamAppId: 933110, verdictScore: 85,
-        steamReviewSummary: { appId: 933110, purchase: 'steam', scope: 'all-languages', positive: 4000, negative: 1000, total: 5000 } } });
+      data: { id: reviewId, slug: 'age-of-empires-iii-definitive-edition', steamAppId: 933110, verdictScore: 85,
+        steamReviewSummary: { appId: 933110, purchase: 'steam', scope: 'all-languages', positive: 4000, negative: 1000, total: 5000,
+          label: 'Very Positive', observedAt: now - 1000, ...summary } } });
     assert.ok(pathname.startsWith('/game/'));
     return new Response(`<link rel="canonical" href="${value}"><title>A game — ${titleScore}/100 Verdict</title><main>
       <div><span>Last Steam observation</span><span>${signedCount}</span></div>
@@ -301,4 +302,67 @@ test('health credentials stay on canonical read requests and cannot follow redir
     globalThis.fetch = async (_,init) => init.redirect;
     assert.equal(await healthFetch(url,{redirect:'follow'}),'manual');
   } finally { globalThis.fetch = previous; }
+});
+
+test('review evidence belongs to the exact listing, purchaser scope and retained observation', async () => {
+  for (const bad of [{ reviewId: 'other' }, ...[
+    { appId: 730 }, { scope: 'english' }, { purchase: 'all' }, { label: '' },
+    { observedAt: now + 60_000 }, { observedAt: now - 86_400_001 }, { observedAt: undefined },
+    { positive: 0, negative: 0, total: 0 }, { negative: 999 },
+  ].map(summary => ({ summary }))]) {
+    const result = await checkPublicCatalogueHealth({ now, fetcher: publicFixture(bad) });
+    assert.equal(result.review.state, 'invalid-reference');
+    assert.equal(catalogueHealthAccepted(result), false);
+  }
+});
+
+test('a newer zero is valid on detail, but cannot be the ranked popular baseline', async () => {
+  const zero = { ...ranked, currentPlayers: 0, playersUpdatedAt: new Date(now - 1000).toISOString() };
+  for (const observation of [ranked, zero]) {
+    const fetcher = publicFixture({ observation, detail: zero, signedCount: '0', signedAt: zero.playersUpdatedAt });
+    const result = await checkPublicCatalogueHealth({ now, fetcher });
+    assert.equal(catalogueHealthAccepted(result), observation === ranked);
+  }
+});
+
+test('a newer server count must agree with one new identity-bound observation', async () => {
+  const newer = { ...ranked, playersUpdatedAt: new Date(now - 1000).toISOString(), currentPlayers: 11 };
+  for (const response of [newer, { ...newer, id: 'other' }, { ...newer, currentPlayers: 12 }, ranked]) {
+    const fixture = publicFixture({ signedAt: newer.playersUpdatedAt, signedCount: '11' });
+    let reads = 0;
+    const result = await checkPublicCatalogueHealth({ now, fetcher: (url, opts) =>
+      url.endsWith('/api/games/valheim') && ++reads === 2
+        ? Response.json({ success: true, data: response }) : fixture(url, opts) });
+    assert.equal(catalogueHealthAccepted(result), response === newer);
+    assert.equal(reads, 2);
+  }
+});
+
+test('script payloads cannot substitute for rendered counts and reviews', async () => {
+  const fixture = publicFixture();
+  const result = await checkPublicCatalogueHealth({ now, fetcher: async (url, opts) => {
+    const response = await fixture(url, opts);
+    return new URL(url).pathname.startsWith('/game/')
+      ? new Response((await response.text()).replace('<main>', '<main><script>').replace('</main>', '</script></main>'),
+        { headers: response.headers }) : response;
+  } });
+  assert.equal(result.review.state, 'missing');
+  assert.equal(result.activity.signedHtml, 'missing');
+  assert.equal(catalogueHealthAccepted(result), false);
+});
+
+test('missing browser fields cannot be supplied by spreading the reference over them', async () => {
+  const fetcher = publicFixture({ signedCount: 'unavailable' });
+  for (const actual of [{}, { currentPlayers: 1200 }, { playersUpdatedAt: ranked.playersUpdatedAt }]) {
+    const result = await checkPublicCatalogueHealth({ now, fetcher, browserObservation: async () => actual });
+    assert.equal(result.activity.browser, 'missing');
+    assert.equal(catalogueHealthAccepted(result), false);
+  }
+});
+
+test('a different purchaser label is a mismatch even when the totals agree', async () => {
+  const fetcher = publicFixture({ summary: { label: 'Mixed' } });
+  const result = await checkPublicCatalogueHealth({ now, fetcher });
+  assert.equal(result.review.state, 'mismatch');
+  assert.equal(catalogueHealthAccepted(result), false);
 });

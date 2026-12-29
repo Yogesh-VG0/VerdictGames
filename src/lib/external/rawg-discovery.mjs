@@ -15,23 +15,27 @@ export function compactRawgGame(row) {
 export async function collectRawgPages(readPage, limit = 250) {
   const first=await readPage(1);
   if(!Number.isSafeInteger(first?.count)||first.count<0||!Array.isArray(first.results))throw new Error('Invalid discovery page');
-  const target=Math.min(first.count,limit);
-  const pages=Math.ceil(target/40);
-  const batches=[first];
-  for(let page=2;page<=pages;page+=2) {
-    batches.push(...await Promise.all(Array.from({length:Math.min(2,pages-page+1)},(_,offset)=>readPage(page+offset))));
-  }
+  // A complete cohort is required by every publisher and public reader.
+  // Don't spend the remainder of the shared slot on an unusable result.
+  if(first.count>limit)return {results:[],count:first.count,complete:false};
+  const pages=Math.ceil(first.count/40);
   const seen=new Set();
   const results=[];
-  for(let index=0;index<batches.length;index++) {
-    const batch=batches[index];
+  function append(batch,page) {
     if(!Array.isArray(batch?.results)||batch.count!==first.count
-      ||batch.results.length<Math.min(40,first.count-index*40))throw new Error('Incomplete discovery ranking');
+      ||batch.results.length!==Math.min(40,first.count-(page-1)*40))throw new Error('Incomplete discovery ranking');
     for(const row of batch.results) {
       if(!Number.isSafeInteger(row?.id)||row.id<=0||typeof row.name!=='string'||typeof row.slug!=='string')throw new Error('Invalid discovery record');
       if(seen.has(row.id))throw new Error('Unstable discovery pagination');
-      seen.add(row.id); if(results.length<target)results.push(compactRawgGame(row));
+      seen.add(row.id);
+      results.push(compactRawgGame(row));
     }
+  }
+  append(first,1);
+  // Validate each pair in provider order before requesting another pair.
+  for(let page=2;page<=pages;page+=2) {
+    const pair=await Promise.all(Array.from({length:Math.min(2,pages-page+1)},(_,offset)=>readPage(page+offset)));
+    pair.forEach((batch,offset)=>append(batch,page+offset));
   }
   return {results,count:first.count,complete:results.length===first.count};
 }

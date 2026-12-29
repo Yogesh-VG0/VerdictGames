@@ -1,5 +1,8 @@
 import {beforeEach,describe,expect,it,vi} from 'vitest';
 const state=vi.hoisted(()=>({snapshot:vi.fn(),rows:[] as Record<string,unknown>[],error:null as unknown}));
+vi.mock('@/lib/catalogue-withdrawal-fallback',()=>({
+  withdrawnCatalogueFallback:(path:string)=>path==='/game/withdrawn-test' ? new Response(null,{status:404}) : null,
+}));
 vi.mock('./community-ranking',()=>({readCommunityRanking:state.snapshot}));
 vi.mock('@/lib/supabase/public',()=>({getPublicSupabase:()=>({from:()=>{
   const query:Record<string,unknown>={};for(const name of ['select','in','abortSignal'])query[name]=()=>query;
@@ -9,6 +12,18 @@ import {loadProviderRanking} from './provider-explore';
 const game=(id:number)=>({id,name:`Game ${id}`,slug:`game-${id}`,released:'2025-01-01',tba:false,added:100-id,rating:4,ratings_count:200,background_image:'https://media.rawg.io/image.jpg',added_by_status:{},tags:[],genres:[],platforms:[{platform:{name:id%2?'PC':'PlayStation 5'}}]});
 describe('RAWG default ranking and public boundaries',()=>{
   beforeEach(()=>{state.rows=[];state.error=null;state.snapshot.mockReset();state.snapshot.mockResolvedValue({results:Array.from({length:250},(_,i)=>game(i+1)),fetchedAt:new Date().toISOString()});});
+  it.each(['all-time','popular-in-year'] as const)('excludes withdrawn provider and canonical paths before paging %s',async type=>{
+    state.snapshot.mockResolvedValue({results:[{...game(1),slug:'withdrawn-test'},game(2),game(3),game(4)],fetchedAt:new Date().toISOString()});
+    state.rows=[{rawg_id:2,slug:'withdrawn-test',title:'Game 2',release_status:'released'}];
+    const page=await loadProviderRanking(type,2025,1,1,'','2026-11-18');
+    expect(page.count).toBe(2);
+    expect(page.items.map(row=>row.slug)).toEqual(['game-3']);
+    expect(page.hasNext).toBe(true);
+    if(type==='all-time')expect(page.items[0].rank).toBe(3);
+    const filtered=await loadProviderRanking(type,2025,1,20,'PlayStation 5','2026-11-18');
+    expect(filtered.count).toBe(1);
+    expect(filtered.items.map(row=>row.slug)).toEqual(['game-4']);
+  });
   it('preserves provider order rather than re-sorting by Steam reviews or raw average',async()=>{
     const result=await loadProviderRanking('all-time',0,1,20,'','2026-11-18');
     expect(result.items.map(row=>row.rawgId)).toEqual(Array.from({length:20},(_,i)=>i+1));expect(result.items[0]).toMatchObject({rank:1,metricSource:'rawg',ratingsCount:200});
