@@ -114,7 +114,12 @@ export async function inspectRotationJournal(sql) {
       WITH verified AS (
         SELECT g.id, g.last_enriched_at AS observed
         FROM catalogue_mutation.rotation_undo j
-        JOIN public.games g ON g.id=j.game_id
+        -- Keep the identity lookup scoped to a journal key. Flattening this
+        -- subquery can scan the entire games table inside the 1.2s deadline.
+        JOIN LATERAL (
+          SELECT id, slug, rawg_id, igdb_id, steam_app_id, last_enriched_at
+          FROM public.games WHERE id = j.game_id OFFSET 0
+        ) g ON true
         WHERE j.lease BETWEEN now()-interval '45 days 10 minutes' AND now()
           AND j.reverted_at IS NULL AND j.due_after->>'job'='re-enrich'
           AND j.due_after->>'game_id'=j.game_id::text AND j.due_after->>'failures'='0'
