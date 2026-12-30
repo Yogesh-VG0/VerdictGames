@@ -3,6 +3,7 @@
  * POST /api/reviews/[id]/comments — Add a comment to a review
  */
 
+import { validId } from "@/lib/api/valid-id";
 import { NextRequest } from "next/server";
 import { jsonOk, jsonError, jsonBadRequest, jsonUnavailable } from "@/lib/api/response";
 import { unstable_rethrow } from "next/navigation";
@@ -17,6 +18,10 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> }
 ) {
   const { id: reviewId } = await params;
+  if (!validId(reviewId)) return jsonBadRequest("Invalid review ID");
+  const rawOffset = request.nextUrl.searchParams.get("offset");
+  if (rawOffset !== null && !/^\d{1,7}$/.test(rawOffset)) return jsonBadRequest("Invalid offset");
+  const offset = Number(rawOffset ?? 0);
   const rawLimit = parseInt(request.nextUrl.searchParams.get("limit") ?? "50", 10);
   const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(rawLimit, 100) : 50;
 
@@ -32,7 +37,8 @@ export async function GET(
       .select("*, profile:profiles!inner(username, avatar_url)")
       .eq("review_id", reviewId)
       .order("created_at", { ascending: true })
-      .limit(limit);
+      .order("id", { ascending: true })
+      .range(offset, offset + limit - (rawOffset === null ? 1 : 0));
 
     if (error) throw error;
 
@@ -41,6 +47,7 @@ export async function GET(
     );
 
     // Build nested tree
+    if (rawOffset !== null) return jsonOk({ items: flat.slice(0, limit), hasMore: flat.length > limit });
     const commentMap = new Map<string, ReviewComment>();
     const roots: ReviewComment[] = [];
 
@@ -70,6 +77,7 @@ export async function POST(
   { params }: { params: Promise<{ id: string }> }
 ) {
   const { id: reviewId } = await params;
+  if (!validId(reviewId)) return jsonBadRequest("Invalid review ID");
   const user = await getCurrentUser();
   if (!user) return jsonError("Not authenticated", 401);
 
@@ -78,6 +86,7 @@ export async function POST(
     const bodyText = typeof commentBody === "string" ? commentBody.trim() : "";
     const normalizedParentId = typeof parentId === "string" && parentId.trim().length > 0 ? parentId.trim() : null;
 
+    if (parentId != null && !validId(parentId)) return jsonBadRequest("Invalid parent ID");
     if (bodyText.length === 0) {
       return jsonBadRequest("Comment body is required");
     }

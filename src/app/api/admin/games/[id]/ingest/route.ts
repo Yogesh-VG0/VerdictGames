@@ -1,3 +1,4 @@
+import { validId } from "@/lib/api/valid-id";
 import { existingEdition } from '@/lib/utils/provider-edition';
 import { editionPlatforms } from '@/lib/utils/reviewed-nintendo-release.mjs';
 import { isPublicSafeRawgGame } from '@/lib/utils/publicSafety';
@@ -16,6 +17,7 @@ export async function POST(
   if (error) return error;
 
   const { id } = await params;
+  if (!validId(id)) return jsonError("Invalid ID", 400);
 
   let source: string | undefined;
   let forceOverwrite = false;

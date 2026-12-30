@@ -1,3 +1,4 @@
+import { validId } from "@/lib/api/valid-id";
 import { NextRequest } from "next/server";
 import { jsonOk, jsonError } from "@/lib/api/response";
 import { requireAdmin } from "@/lib/admin";
@@ -9,7 +10,7 @@ export async function POST(request: NextRequest) {
   if (error) return error;
 
   const { gameId, featured, trending, manualScore } = await request.json();
-  if (!gameId) return jsonError("gameId required", 400);
+  if (!validId(gameId)) return jsonError("gameId required", 400);
 
   const supabase = getServerSupabase();
   // eslint-disable-next-line @typescript-eslint/no-explicit-any

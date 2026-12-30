@@ -1,3 +1,4 @@
+import { validId } from "@/lib/api/valid-id";
 import { NextRequest } from "next/server";
 import { jsonOk, jsonError } from "@/lib/api/response";
 import { requireAdmin } from "@/lib/admin";
@@ -24,7 +25,8 @@ export async function GET(request: NextRequest) {
       `, { count: "exact" })
       .order("updated_at", { ascending: false });
 
-    if (gameId) {
+    if (gameId !== null) {
+      if (!validId(gameId)) return jsonError("Invalid game ID", 400);
       query = query.eq("game_id", gameId);
     }
 
@@ -55,7 +57,7 @@ export async function POST(request: NextRequest) {
 
     const { game_id, title, content, score, verdict_label, pros, cons, playtime_hours, platform_played, version_reviewed, is_published, is_featured } = body;
 
-    if (typeof game_id !== "string" || !game_id.trim() || typeof content !== "string" || !content.trim()) {
+    if (!validId(game_id) || typeof content !== "string" || !content.trim()) {
       return jsonError("game_id and content are required", 400);
     }
 

@@ -6,7 +6,7 @@ export const SITE_URL = "https://www.verdict.games";
 export const SITE_NAME = "Verdict Games";
 export const HOME_TITLE = `${SITE_NAME} — Game Reviews, Ratings & Discovery`;
 export const HOME_DESCRIPTION = "Discover the best video games with data-driven ratings, community reviews, trending games, upcoming releases, game comparisons and personalized recommendations.";
-export const DEFAULT_OG_IMAGE = `${SITE_URL}/og-default.png`;
+export const DEFAULT_OG_IMAGE = `${SITE_URL}/share-default.jpg`;
 
 interface SocialMetadataOptions {
   title: string;

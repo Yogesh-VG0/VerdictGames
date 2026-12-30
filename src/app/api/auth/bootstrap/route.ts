@@ -5,7 +5,6 @@
  * This is important for OAuth logins when DB triggers/migrations haven't been applied.
  */
 
-import { NextResponse } from "next/server";
 import { jsonOk, jsonError } from "@/lib/api/response";
 import { pickAvailableUsername } from "@/lib/auth/username";
 import { getAuthSupabase } from "@/lib/supabase/auth";
@@ -41,12 +40,10 @@ export async function POST() {
 
     if (existing) return jsonOk({ created: false });
 
-    const email = user.email ?? "";
-    const preferredUsername =
-      (user.user_metadata?.preferred_username as string | undefined) ??
-      (user.user_metadata?.full_name as string | undefined) ??
-      email.split("@")[0] ??
-      "user";
+    const preferred = user.user_metadata?.preferred_username;
+    const preferredUsername = typeof preferred === "string" && preferred.trim()
+      ? preferred
+      : "player_" + user.id.replaceAll("-", "").slice(0, 12);
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const profilesTable = service.from("profiles") as any;
@@ -60,7 +57,7 @@ export async function POST() {
 
     const rowBase = {
       username: finalUsername,
-      display_name: preferredUsername.slice(0, 32),
+      display_name: finalUsername,
       avatar_url: (user.user_metadata?.avatar_url as string | undefined) ?? "",
       bio: "",
       favorite_genres: [],
@@ -77,10 +74,10 @@ export async function POST() {
       insertErr = error ?? null;
     }
 
-    if (insertErr) return jsonError(insertErr.message ?? "Profile insert failed", 500);
+    if (insertErr) return jsonError("Profile setup temporarily unavailable.", 503);
     return jsonOk({ created: true });
-  } catch (e) {
-    return NextResponse.json({ success: false, error: (e as Error).message }, { status: 500 });
+  } catch {
+    return jsonError("Profile setup temporarily unavailable.", 503);
   }
 }
 

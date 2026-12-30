@@ -8,6 +8,7 @@
  * - Returns updated counts and vote state
  */
 
+import { validId } from "@/lib/api/valid-id";
 import { NextRequest } from "next/server";
 import { jsonPrivateOk as jsonOk, jsonError, jsonBadRequest } from "@/lib/api/response";
 import { getReviewVoteAggregates, getReviewVoteCounts } from "@/lib/reviewVotes";
@@ -18,6 +19,7 @@ export async function POST(
   { params }: { params: Promise<{ id: string }> }
 ) {
   const { id: reviewId } = await params;
+  if (!validId(reviewId)) return jsonBadRequest("Invalid review ID");
   const user = await getCurrentUser();
   if (!user) return jsonError("Not authenticated", 401);
 
@@ -30,21 +32,25 @@ export async function POST(
     const supabase = await getAuthSupabase();
 
     // Check if user already has a vote on this review
-    const { data: existingVote } = await supabase
+    const { data: existingVote, error: lookupError } = await supabase
       .from("review_votes")
       .select("id, value")
       .eq("review_id", reviewId)
       .eq("profile_id", user.profileId)
       .maybeSingle();
 
+    if (lookupError) throw lookupError;
     let newVoteValue: number | null = value;
 
     if (existingVote && existingVote.value === value) {
       // Same vote → toggle off (remove)
-      await supabase
+      const { error: deleteError } = await supabase
         .from("review_votes")
         .delete()
-        .eq("id", existingVote.id);
+        .eq("id", existingVote.id)
+        .eq("value", value)
+        .select("id").single();
+      if (deleteError) throw deleteError;
       newVoteValue = null;
     } else {
       // Upsert vote
@@ -81,8 +87,7 @@ export async function POST(
       helpful,
       notHelpful,
     });
-  } catch (err) {
-    console.error("[API] /reviews/[id]/vote error:", err);
-    return jsonError("Failed to vote");
+  } catch {
+    return jsonError("Failed to vote", 503);
   }
 }

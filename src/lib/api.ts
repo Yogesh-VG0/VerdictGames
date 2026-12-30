@@ -624,8 +624,8 @@ export async function voteOnReview(reviewId: string, value: 1 | -1): Promise<Vot
 }
 
 /** Get comments for a review. */
-export async function getReviewComments(reviewId: string): Promise<ReviewComment[]> {
-  return apiFetchOrThrow<ReviewComment[]>(`/api/reviews/${encodeURIComponent(reviewId)}/comments`);
+export async function getReviewComments(reviewId: string, offset = 0) {
+  return apiFetchOrThrow<{ items: ReviewComment[]; hasMore: boolean }>(`/api/reviews/${encodeURIComponent(reviewId)}/comments?offset=${offset}`);
 }
 
 /** Add a comment to a review. */

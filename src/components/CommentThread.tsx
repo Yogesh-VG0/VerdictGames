@@ -1,13 +1,27 @@
 "use client";
 
 import { useState } from "react";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { motion, AnimatePresence } from "framer-motion";
 import Link from "next/link";
 import { getReviewComments, addReviewComment } from "@/lib/api";
 import { useAuth } from "@/hooks/useAuth";
 import { formatDate, cn } from "@/lib/utils";
 import type { ReviewComment } from "@/lib/types";
+
+export function threadComments(items: ReviewComment[]) {
+  const seen = new Map<string, ReviewComment>();
+  const roots: ReviewComment[] = [];
+  for (const item of items) {
+    if (seen.has(item.id)) continue;
+    const node = { ...item, replies: [] as ReviewComment[] };
+    const parent = item.parentId && seen.get(item.parentId);
+    if (parent) parent.replies?.push(node);
+    else roots.push(node);
+    seen.set(item.id, node);
+  }
+  return roots;
+}
 
 interface CommentThreadProps {
   reviewId: string;
@@ -134,11 +148,15 @@ export default function CommentThread({ reviewId, onAuthRequired }: CommentThrea
   const [isExpanded, setIsExpanded] = useState(false);
   const newCommentInputId = `review-comment-${reviewId}`;
 
-  const { data: comments, isLoading, isError, refetch } = useQuery({
+  const { data, isLoading, isError, refetch, fetchNextPage, isFetchingNextPage, hasNextPage, isFetchNextPageError } = useInfiniteQuery({
     queryKey: ["reviewComments", reviewId],
-    queryFn: () => getReviewComments(reviewId),
+    initialPageParam: 0,
+    queryFn: ({ pageParam }) => getReviewComments(reviewId, pageParam),
+    getNextPageParam: (page, _, offset) => page.hasMore ? offset + page.items.length : undefined,
     enabled: isExpanded,
   });
+
+  const comments = data && threadComments(data.pages.flatMap(page => page.items));
 
   const addMutation = useMutation({
     mutationFn: () => addReviewComment(reviewId, newComment.trim()),
@@ -235,6 +253,12 @@ export default function CommentThread({ reviewId, onAuthRequired }: CommentThrea
                     onAuthRequired={onAuthRequired}
                   />
                 ))}
+                {hasNextPage && (
+                  <button type="button" disabled={isFetchingNextPage} onClick={() => void fetchNextPage()}
+                    className="text-sm text-accent underline">
+                    {isFetchingNextPage ? "Loading…" : isFetchNextPageError ? "Retry loading comments" : "Show more comments"}
+                  </button>
+                )}
               </div>
             ) : (
               <p className="text-xs text-tertiary text-center py-3">
