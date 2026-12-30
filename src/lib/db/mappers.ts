@@ -20,7 +20,7 @@ import { steamReviewSummaryForApp } from '../external/steam-review-summary.mjs';
 import { disputedSteamEdition, hasDisputedSteamEdition, hasLegacyWrongSteamBlend, isLegacySharedSteamListing } from '../utils/steam-identity.mjs';
 import { getReviewedReleaseTiming, reviewedOriginalEarlyAccessDay } from '../utils/reviewed-release-timing';
 import { reviewedGameMetadata } from '../utils/reviewed-game-metadata.mjs';
-import { reviewedCataloguePortrait } from '../utils/artwork';
+import { catalogueCardCover } from '../utils/artwork';
 
 /**
  * Regenerate verdict summary from display score + title + genres.
@@ -244,7 +244,7 @@ export function mapGameRowAt(input: GameRow, observedNow: number): Game {
     slug: row.slug,
     title: row.title,
     subtitle: row.subtitle ?? undefined,
-    coverImage: reviewedCataloguePortrait(row) ?? (typeof row.cover_image === "string" ? row.cover_image : ""),
+    coverImage: catalogueCardCover(row),
     // Note: On-the-fly Cloudinary optimization disabled - external sites block fetch.
     // Admin should upload images directly via admin panel for optimization.
     headerImage: typeof row.header_image === "string" ? row.header_image : "",

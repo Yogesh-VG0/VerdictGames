@@ -58,6 +58,7 @@ import { dedupePublicCanonicalRows, getPublicCanonicalGroup } from "@/lib/utils/
 import { diversifyRecommendations, removeRecommendationVariants, withoutShownEditions } from '@/lib/utils/recommendation-selection';
 import type { ReleaseTiming } from '@/lib/utils/release-timing';
 import { getHomepageHeroScore, hasRecentHeroActivity, hasWideHeroArtwork, isHomepageHeroAutoCandidate, selectHeroDiscoveryCandidates } from "@/lib/utils/homepageHero";
+import { cardPortraits } from '@/lib/utils/artwork';
 import { isPremiumHeroArtwork, reviewedHeroArtwork } from '@/lib/utils/artwork-policy.mjs';
 import {
   ESTABLISHED_STEAM_REVIEWS, PLAYER_MOMENTUM_LOOKBACK_MS, PLAYER_POPULARITY_MINIMUM,
@@ -1562,13 +1563,13 @@ const getCachedHomepageMostAnticipated = homepageCache(
         return {
           rawgId: item.rawgId, slug: item.slug, name: item.name, released: item.released, tba: item.tba,
           earlyAccess: item.earlyAccess, releaseWindow: item.releaseWindow, releaseTiming: item.releaseTiming,
-          catalogueId: item.catalogueId, image: item.landscapeImage ?? item.image,
-          imageKind: item.landscapeImageKind ?? item.imageKind, added: item.added, toplay: item.toplay, genres: item.genres, platforms: item.platforms,
+          catalogueId: item.catalogueId, image: cardPortraits(item.image, item.landscapeImage).image,
+          added: item.added, toplay: item.toplay, genres: item.genres, platforms: item.platforms,
         };
       });
     return { data: items, fetchedAt: data.fetchedAt };
   }),
-  ["homepage-most-anticipated-v15"],
+  ["homepage-most-anticipated-v16"],
   { revalidate: 300 }
 );
 

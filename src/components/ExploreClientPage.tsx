@@ -16,7 +16,7 @@ import { calendarPlatformOption, PlatformMarks } from "@/components/ui/PlatformI
 import UpcomingPreview from "@/components/UpcomingPreview";
 import RawgInterest from "@/components/RawgInterest";
 import CatalogueCardArtwork, { CatalogueCardSkeleton } from "@/components/CatalogueCardArtwork";
-import { catalogueGameHref, selectCardArtwork, upcomingGameHref } from "@/lib/utils/artwork";
+import { catalogueGameHref, cardPortraits, upcomingGameHref } from "@/lib/utils/artwork";
 import CatalogueCardDestination from "@/components/CatalogueCardDestination";
 import { EXPLORE_GENRES, EXPLORE_MAX_PAGE, EXPLORE_PAGE_SIZE, EXPLORE_PAGE_SIZES, EXPLORE_PLATFORMS, exploreFilterKey, visibleExploreSorts, parseExploreFilters } from "@/lib/utils/explore-filters";
 import { ExploreHeader } from './ExploreNavigation';
@@ -41,7 +41,7 @@ function GameCard({ game, rank, wide, compact, recent, interest, priority = fals
               : game.tba ? 'TBA' : game.releaseWindow ?? (recent ? formatReleaseTiming(resolveReleaseTiming(game.released)) : game.released?.slice(0, 4))) || 'TBA';
   const score = game.metricSource === 'catalogue' && game.verdictScore
     ? Math.round(game.verdictScore) : null;
-  const artwork = selectCardArtwork(game, wide);
+  const artwork = cardPortraits(game.image, game.landscapeImage);
   return (
     <article className="signal-card relative flex flex-col overflow-hidden rounded-2xl border border-border bg-surface hover:border-border-hover">
     <CatalogueCardDestination
@@ -50,7 +50,7 @@ function GameCard({ game, rank, wide, compact, recent, interest, priority = fals
       className={cn("group relative flex flex-1 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent", compact ? "items-center" : "flex-col")}
     >
       <div className={cn("relative", compact && (wide ? "w-24 shrink-0 sm:w-36" : "w-20 shrink-0"))}>
-        <CatalogueCardArtwork {...artwork} layout={wide ? "landscape" : "portrait"} priority={priority}
+        <CatalogueCardArtwork {...artwork} title={game.name} layout="portrait" priority={priority}
           sizes={compact ? "144px" : wide ? "(max-width: 639px) 48vw, (max-width: 1023px) 33vw, 336px" : "(max-width: 639px) 48vw, (max-width: 1023px) 33vw, (max-width: 1535px) 20vw, 280px"} />
         {!destination && <span className="absolute bottom-1.5 right-1.5 rounded-md bg-black/85 px-1.5 py-0.5 text-xs font-medium text-white">Preview</span>}
         {rank != null && <span className="absolute top-2 left-2 rounded-lg border border-white/10 bg-black/75 px-2 py-1 text-xs font-bold text-white">#{rank}</span>}
@@ -184,8 +184,6 @@ export default function ExplorePage({ initialDay, initialData, initialKey = '', 
 
   // Router responses may be newer than an existing client cache entry for the same sort.
   const data = currentData ?? result.data;
-  // Upcoming previews often ship with a single widescreen scene. Use one
-  // consistent landscape track for the collection, including during loading.
   const wide = activeTab === 'best-of-year';
   const sorts = visibleExploreSorts(activeTab, data);
   const selectedSort = sorts.find(option => option.value === sort);
@@ -270,7 +268,7 @@ export default function ExplorePage({ initialDay, initialData, initialKey = '', 
       {/* Feedback belongs beside the results being replaced, not in a distant toast. */}
       <div aria-busy={isPending || result.isLoading} className={cn("grid gap-3 sm:gap-4", compact ? "grid-cols-1" : wide ? "grid-cols-2 md:grid-cols-3 xl:grid-cols-4" : "discovery-grid grid-cols-2")}>
         {isPending || result.isLoading ? (
-          <>{Array.from({ length: PAGE_SIZE }).map((_, i) => <CatalogueCardSkeleton key={i} compact={compact} wide={wide} />)}</>
+          <>{Array.from({ length: PAGE_SIZE }).map((_, i) => <CatalogueCardSkeleton key={i} compact={compact} />)}</>
         ) : result.isError && !data ? (
           <div className="col-span-full py-12 text-center space-y-3" role="alert">
             {wantsRawg ? <><p>RAWG community ranking is temporarily unavailable.</p>

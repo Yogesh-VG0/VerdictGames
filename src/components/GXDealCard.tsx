@@ -29,20 +29,14 @@ export default function GXDealCard({ deal, priority = false }: GXDealCardProps) 
 
   const imageContent = (
     <div className="relative catalogue-poster-frame overflow-hidden">
-      {deal.cover ? (
-        <OrientedCardImage layout="portrait"
-          image={deal.cover}
-          alt={deal.title}
-          sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 20vw"
-          className="transition-transform duration-200 motion-safe:group-hover:scale-[1.03]"
-          priority={priority}
-          fallbackClassName="bg-surface-2"
-        />
-      ) : (
-        <div className="w-full h-full bg-surface-2 flex items-center justify-center">
-          <span className="text-tertiary text-sm">No Image</span>
-        </div>
-      )}
+      <OrientedCardImage layout="portrait"
+        image={deal.cover ?? null}
+        alt={deal.title}
+        sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 20vw"
+        className="transition-transform duration-200 motion-safe:group-hover:scale-[1.03]"
+        priority={priority}
+        fallbackClassName="bg-surface-2"
+      />
       <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent opacity-60 group-hover:opacity-80 transition-opacity duration-300" />
 
       {discount > 0 && (

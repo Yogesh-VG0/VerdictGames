@@ -95,6 +95,8 @@ describe('homepage trending read failures',()=>{
    expect(result[0].headerImage).toContain('/ar6i4p.jpg');
    expect(result[0].description).toContain('Vice City');
    const carousel = renderToStaticMarkup(createElement(HeroCarousel, { games: result }));
+   expect(carousel).toContain('rel="preconnect" href="https://images.igdb.com"');
+   expect(carousel).toContain('t_thumb/ar6i4p.webp');
    expect(carousel.match(/<img [^>]*fetchPriority="high"/gi)).toHaveLength(1);
    expect(carousel).toMatch(/<link [^>]*rel="preload"[^>]*as="image"[^>]*ar6i4p/);
    expect(carousel).not.toContain('/scene.webp');

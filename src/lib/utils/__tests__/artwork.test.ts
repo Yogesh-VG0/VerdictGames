@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { matchPortrait, reviewedCataloguePortrait, selectCardArtwork, selectCatalogueArtwork, upcomingGameHref } from '../artwork';
+import { catalogueCardCover, cardPortraits, matchPortrait, reviewedCataloguePortrait, selectCardArtwork, selectCatalogueArtwork, upcomingGameHref } from '../artwork';
 describe('real-title artwork disambiguation', () => {
   const game = { name:'Exodus (Archetype Entertainment)',slug:'exodus-archetype-entertainment',released:'2027-04-07' };
   const correct = { name:'Exodus',slug:'exodus',year:2027,companies:['Archetype Entertainment'],aliases:[],image:'correct.jpg' };
@@ -31,6 +31,17 @@ it('uses the signed portrait on the exact legacy card while preserving other ide
 describe('catalogue card orientation', () => {
   const cover = 'https://images.igdb.com/igdb/image/upload/t_cover_big_2x/co4ha1.jpg';
   const scene = 'https://media.rawg.io/media/games/845/84539f8f33fea2c753cca0ce3a6d168f.jpg';
+  it('uses only a verified cover for a card, even when an alternate download is needed', () => {
+    const steam = 'https://cdn.akamai.steamstatic.com/steam/apps/261550/library_600x900_2x.jpg';
+    const row = { id: 'same-record', slug: 'same-game', steam_app_id: 261550, cover_image: steam };
+    expect(catalogueCardCover({ ...row, steam_app_id: 100 })).toBe('');
+    expect(catalogueCardCover(row)).toBe(steam);
+    expect(catalogueCardCover({ ...row, header_image: cover })).toBe(cover);
+    expect(cardPortraits(steam, cover)).toEqual({ image: cover, alternate: steam });
+    expect(cardPortraits(scene, steam)).toEqual({ image: steam, alternate: undefined });
+    expect(cardPortraits(scene, 'https://images.igdb.com/igdb/image/upload/t_screenshot_big/abc.jpg')).toEqual({ image: null, alternate: undefined });
+    expect(cardPortraits(null, 'https://unknown.example/cover.jpg').image).toBeNull();
+  });
   it('chooses a wide scene for upcoming releases and the original poster for catalogue grids', () => {
     const card = { image: cover, landscapeImage: scene };
     expect(selectCardArtwork(card, true)).toEqual({ image: scene, imageKind: 'artwork', alternate: cover });

@@ -15,7 +15,6 @@ import VerdictBadge from "@/components/ui/VerdictBadge";
 import PixelBadge from "@/components/ui/PixelBadge";
 import { OrientedCardImage } from "@/components/CatalogueCardArtwork";
 import type { Game } from "@/lib/types";
-import { Gamepad2 } from "lucide-react";
 import SteamObservationTime from "@/components/SteamObservationTime";
 
 const playerNumber = new Intl.NumberFormat('en');
@@ -108,11 +107,7 @@ function Poster({ game }: { game: Game }) {
   return (
     <Link href={`/game/${game.slug}`} prefetch={false} aria-label={`View ${game.title}`}
       className="group relative mx-auto block catalogue-poster-frame w-full max-w-28 overflow-hidden rounded-xl border border-border bg-surface-2 sm:max-w-36">
-      {game.coverImage ? (
-        <OrientedCardImage image={game.coverImage} layout="portrait" priority sizes="(min-width: 640px) 144px, 112px" />
-      ) : (
-        <div className="grid h-full place-items-center text-secondary"><Gamepad2 className="size-8" /></div>
-      )}
+      <OrientedCardImage image={game.coverImage} title={game.title} layout="portrait" priority sizes="(min-width: 640px) 144px, 112px" />
     </Link>
   );
 }

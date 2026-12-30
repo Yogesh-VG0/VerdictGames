@@ -15,7 +15,7 @@ import type { Game, Platform } from "@/lib/types";
 import { PLATFORM_FILTER_OPTIONS, platformFilterIcon } from "@/components/ui/PlatformIcon";
 import { PenLine, Star, ThumbsUp, ThumbsDown, Search, MessageSquare, ChevronLeft, ChevronRight, PenSquare } from "lucide-react";
 import GradientText from "@/components/ui/GradientText";
-import SafeImage from "@/components/ui/SafeImage";
+import { OrientedCardImage } from "@/components/CatalogueCardArtwork";
 import { useAuth } from "@/hooks/useAuth";
 import { cn, formatDate } from "@/lib/utils";
 
@@ -185,15 +185,8 @@ export default function ReviewsPage() {
                     <div className="flex gap-3 sm:gap-4">
                       {/* Game Cover */}
                       <div className="w-16 sm:w-24 aspect-[3/4] self-start rounded-lg overflow-hidden bg-surface-2 shrink-0 relative">
-                        <SafeImage
-                          src={review.games.cover_image ?? ""}
-                          alt=""
-                          fill
-                          className="object-cover"
-                          sizes="(min-width: 640px) 96px, 64px"
-                          fallback={<MessageSquare aria-hidden="true" className="size-5" />}
-                          fallbackClassName="grid place-items-center text-tertiary"
-                        />
+                        <OrientedCardImage layout="portrait" image={review.games.cover_image ?? null}
+                          title={review.games.title} sizes="(min-width: 640px) 96px, 64px" />
                       </div>
 
                       {/* Content */}
@@ -322,9 +315,9 @@ export default function ReviewsPage() {
                       }}
                       className="w-full flex items-center gap-2.5 px-3 py-2 text-left hover:bg-surface-2 focus-visible:bg-surface-2 transition-colors text-sm"
                     >
-                      {game.coverImage && (
-                        <SafeImage src={game.coverImage} alt="" width={24} height={32} className="rounded object-cover shrink-0" />
-                      )}
+                      <span className="relative w-6 catalogue-poster-frame shrink-0 rounded overflow-hidden">
+                        <OrientedCardImage layout="portrait" image={game.coverImage ?? null} title={game.title} sizes="24px" />
+                      </span>
                       <span className="text-foreground truncate">{game.title}</span>
                       {game.score > 0 && (
                         <span className="ml-auto text-[10px] text-tertiary shrink-0">{game.score}</span>
@@ -363,19 +356,10 @@ export default function ReviewsPage() {
                   {/* Game identity header */}
                   <div className="rounded-xl border border-border bg-surface-2 p-4">
                     <div className="flex items-center gap-4">
-                      {steamReviewsQuery.data.coverImage && (
-                        <Link prefetch={false} href={`/game/${steamGameSlug}`} aria-label={steamReviewsQuery.data.gameTitle || steamGameQuery} className="relative w-16 aspect-[2/3] self-start rounded-lg overflow-hidden shrink-0 group">
-                          <SafeImage
-                            fallback={<MessageSquare aria-hidden="true" className="size-5" />}
-                            fallbackClassName="grid place-items-center bg-surface text-tertiary"
-                            src={steamReviewsQuery.data.coverImage}
-                            alt={steamReviewsQuery.data.gameTitle ?? "Game"}
-                            fill
-                            className="object-cover group-hover:scale-105 transition-transform"
-                            sizes="(min-width: 640px) 96px, 64px"
-                          />
-                        </Link>
-                      )}
+                      <Link prefetch={false} href={`/game/${steamGameSlug}`} aria-label={steamReviewsQuery.data.gameTitle || steamGameQuery} className="relative w-16 catalogue-poster-frame self-start rounded-lg overflow-hidden shrink-0 group">
+                        <OrientedCardImage layout="portrait" image={steamReviewsQuery.data.coverImage ?? null}
+                          title={steamReviewsQuery.data.gameTitle || steamGameQuery} sizes="64px" />
+                      </Link>
                       <div className="flex-1 min-w-0">
                         <Link prefetch={false}
                           href={`/game/${steamGameSlug}`}

@@ -4,11 +4,11 @@ import { useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { usesCatalogueDocuments } from "@/lib/catalogue-navigation";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowLeftRight, Gamepad2, Search, X } from "lucide-react";
+import { ArrowLeftRight, Search, X } from "lucide-react";
 import { searchGames } from "@/lib/api";
 import type { Game } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import SafeImage from "@/components/ui/SafeImage";
+import { OrientedCardImage } from "@/components/CatalogueCardArtwork";
 
 function GameSearchInput({ value, selectedTitle, onSelect, placeholder, inputId, inputName, busy, other }: {
   value: string;
@@ -123,12 +123,8 @@ function GameSearchInput({ value, selectedTitle, onSelect, placeholder, inputId,
               onClick={() => choose(g)}
               className={cn('flex items-center gap-3 w-full px-3 py-2.5 text-left hover:bg-surface-2 transition-colors', active === index && 'bg-elevated')}
             >
-              <div className="relative w-8 h-11 rounded-lg overflow-hidden shrink-0 bg-surface-2">
-                {g.coverImage ? (
-                  <SafeImage src={g.coverImage} alt="" fill sizes="32px" className="object-cover" />
-                ) : (
-                  <div className="w-full h-full flex items-center justify-center text-tertiary"><Gamepad2 className="w-3.5 h-3.5" /></div>
-                )}
+              <div className="relative w-8 catalogue-poster-frame rounded-lg overflow-hidden shrink-0 bg-surface-2">
+                <OrientedCardImage layout="portrait" image={g.coverImage ?? null} title={g.title} sizes="32px" />
               </div>
               <div className="min-w-0">
                 <p className="text-sm font-medium text-foreground [overflow-wrap:anywhere]">{g.title}</p>

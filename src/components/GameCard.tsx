@@ -1,7 +1,6 @@
 "use client";
 
 import { hasRealScore } from '@/lib/utils/display-score';
-import { Gamepad2 } from "lucide-react";
 import type { GameCardData } from "@/lib/types";
 import { verdictConfidencePercent } from "@/lib/utils/scoring";
 import { scoreColor, cn, sourceLabel, scoreGlowClass, getStableYear } from "@/lib/utils";
@@ -147,7 +146,7 @@ export default function GameCard({
         className="group game-row text-xs tabular-nums text-secondary hover:bg-surface-2 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent">
         {position != null && <span className="result-index text-center">{position}</span>}
         <div className="result-cover catalogue-poster-frame relative overflow-hidden rounded-md bg-surface-2">
-          <OrientedCardImage image={game.coverImage} layout="portrait" sizes="48px" priority={priority} />
+          <OrientedCardImage image={game.coverImage} title={game.title} layout="portrait" sizes="48px" priority={priority} />
         </div>
         <span className="result-title min-w-0">
           <span className="block text-sm font-semibold text-foreground [overflow-wrap:anywhere] group-hover:underline sm:text-base">{title}</span>
@@ -186,17 +185,11 @@ export default function GameCard({
           )}
         >
           <div className="relative catalogue-poster-frame overflow-hidden">
-            {game.coverImage ? (
-              <OrientedCardImage layout="portrait" belowHero={belowHero} image={game.coverImage}
-                alt=""
-                sizes="(max-width: 640px) 88vw, (max-width: 1024px) 320px, 360px"
-                priority={priority}
-              />
-            ) : (
-              <div className="absolute inset-0 bg-gradient-to-br from-accent/20 via-surface-2 to-pixel-cyan/10 flex items-center justify-center">
-                <Gamepad2 className="w-8 h-8 text-accent/35" />
-              </div>
-            )}
+            <OrientedCardImage layout="portrait" belowHero={belowHero} image={game.coverImage} title={game.title}
+              alt=""
+              sizes="(max-width: 640px) 88vw, (max-width: 1024px) 320px, 360px"
+              priority={priority}
+            />
             <div className="absolute inset-0 card-image-gradient" />
             {hasRealScore(game) ? (
               <div
@@ -260,19 +253,13 @@ export default function GameCard({
         )}
       >
         <div className="relative catalogue-poster-frame overflow-hidden">
-          {game.coverImage ? (
-            <OrientedCardImage layout="portrait" belowHero={belowHero} image={game.coverImage}
-              alt=""
-              sizes={belowHero
-                ? "(min-width: 1024px) 240px, (min-width: 768px) 224px, (min-width: 640px) 208px, 176px"
-                : "(max-width: 640px) 44vw, (max-width: 768px) 208px, (max-width: 1024px) 224px, 240px"}
-              priority={priority}
-            />
-          ) : (
-            <div className="absolute inset-0 bg-gradient-to-br from-accent/20 via-surface-2 to-pixel-cyan/10 flex items-center justify-center">
-              <Gamepad2 className="w-8 h-8 text-accent/35" />
-            </div>
-          )}
+          <OrientedCardImage layout="portrait" belowHero={belowHero} image={game.coverImage} title={game.title}
+            alt=""
+            sizes={belowHero
+              ? "(min-width: 1024px) 240px, (min-width: 768px) 224px, (min-width: 640px) 208px, 176px"
+              : "(max-width: 640px) 44vw, (max-width: 768px) 208px, (max-width: 1024px) 224px, 240px"}
+            priority={priority}
+          />
 
         </div>
 

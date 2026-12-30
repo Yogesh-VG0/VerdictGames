@@ -12,7 +12,9 @@ import VerdictBadge from "@/components/ui/VerdictBadge";
 import type { SpotlightGame } from "@/lib/ui/homepage-props";
 import { cn } from "@/lib/utils";
 import { getHeroReason, getHeroSummary } from "@/lib/utils/homepageHero";
-import { heroThumbnailLoader } from "@/lib/utils/image-loader";
+import { preconnect } from "react-dom";
+import { heroThumbnailLoader, spotlightPreview, isCloudinaryHeroArtwork } from "@/lib/utils/image-loader";
+import { isProviderHeroArtwork } from "@/lib/utils/artwork-policy.mjs";
 import { formatReleaseTiming } from "@/lib/utils/release-timing";
 
 const motionPreference = "(prefers-reduced-motion: reduce)";
@@ -32,7 +34,6 @@ function HeroThumbnail({ src }: { src: string }) {
     return (
       <picture>
         <source media="(min-width: 640px)" srcSet={`${small} 1x, ${large} 2x`} />
-        {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src={emptyThumbnail} alt="" fetchPriority="low" decoding="async"
           className={className} onError={() => setFailed(true)} />
       </picture>
@@ -98,7 +99,7 @@ export default function HeroCarousel({ games, interval = 7000 }: { games: Spotli
   const game = games[index];
   const artwork = useRef<HTMLDivElement>(null);
   const [preparedFor, setPreparedFor] = useState<number>();
-  const prepareNext = rotating && desktop && games.length > 1;
+  const prepareNext = !hidden && games.length > 1 && (desktop ? rotating : playback !== 'paused');
 
   useEffect(() => {
     if (!prepareNext || (navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData) return;
@@ -209,6 +210,11 @@ export default function HeroCarousel({ games, interval = 7000 }: { games: Spotli
   const summary = getHeroSummary(game);
   const release = releaseLabel(game);
   const initialFrame = page === 0;
+  const src = game.headerImage ?? "";
+  if (initialFrame && (isProviderHeroArtwork(src) || isCloudinaryHeroArtwork(src))) {
+    preconnect(new URL(src).origin);
+  }
+  const preview = spotlightPreview(src, game.coverImage);
   const next = games[(index + 1) % games.length];
   const frames = prepareNext && preparedFor === page && next?.headerImage ? [game, next] : [game];
 
@@ -266,6 +272,10 @@ export default function HeroCarousel({ games, interval = 7000 }: { games: Spotli
             <div key={frame.id} ref={position === 0 ? artwork : undefined} aria-hidden="true"
               className={cn("absolute inset-0", position !== 0 && "pointer-events-none opacity-0",
                 !initialFrame && "motion-safe:transition-opacity motion-safe:duration-200")}>
+              {position === 0 && preview && (
+                <span aria-hidden="true" className="absolute -inset-3 bg-cover bg-center blur-md sm:hidden"
+                  style={{ backgroundImage: `url("${preview}")` }} />
+              )}
               <HeroImage
                 src={frame.headerImage ?? ""}
                 alt=""

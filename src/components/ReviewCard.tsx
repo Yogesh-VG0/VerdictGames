@@ -7,9 +7,9 @@ import { Review } from "@/lib/types";
 import { scoreColor, formatDate, cn } from "@/lib/utils";
 import { deleteReview, voteOnReview } from "@/lib/api";
 import { useAuth } from "@/hooks/useAuth";
-import HeroImage from "@/components/ui/HeroImage";
+import { OrientedCardImage } from "@/components/CatalogueCardArtwork";
 import PlatformIcon from "@/components/ui/PlatformIcon";
-import { Gamepad2, ThumbsUp, ThumbsDown } from "lucide-react";
+import { ThumbsUp, ThumbsDown } from "lucide-react";
 
 interface ReviewCardProps {
   review: Review;
@@ -130,19 +130,11 @@ function ReviewCardContent({
           <Link
             href={`/game/${review.gameSlug}`}
             prefetch={false}
-            className="shrink-0 relative w-16 h-20 sm:w-20 sm:h-28 rounded-xl overflow-hidden border border-border bg-surface-2 group/cover"
+            aria-label={review.gameTitle}
+            className="shrink-0 relative catalogue-poster-frame w-16 sm:w-20 rounded-xl overflow-hidden border border-border bg-surface-2 group/cover"
           >
-            {review.gameCover ? (
-              <HeroImage
-                src={review.gameCover}
-                alt={review.gameTitle}
-                className="group-hover/cover:scale-105 transition-transform duration-300"
-                sizes="80px"
-                fallbackClassName="bg-surface-2"
-              />
-            ) : (
-              <div className="w-full h-full flex items-center justify-center text-tertiary"><Gamepad2 aria-hidden="true" className="size-5" /></div>
-            )}
+            <OrientedCardImage layout="portrait" image={review.gameCover ?? null}
+              title={review.gameTitle} sizes="80px" />
           </Link>
         )}
 

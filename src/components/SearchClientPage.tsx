@@ -1387,20 +1387,14 @@ function SearchClientPageContent({
                     const gameHref = game.gameSlug ? `/game/${game.gameSlug}` : null;
                     const artwork = (
                       <div className="relative catalogue-poster-frame overflow-hidden">
-                        {game.cover ? (
-                          <OrientedCardImage layout="portrait"
-                            image={game.cover}
-                            alt={game.title}
-                            sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 20vw"
-                            className="transition-transform duration-200 motion-safe:group-hover:scale-[1.03]"
-                            priority={index < 5}
-                            fallbackClassName="bg-surface-2"
-                          />
-                        ) : (
-                          <div className="w-full h-full bg-surface-2 flex items-center justify-center">
-                            <Gamepad2 className="w-8 h-8 text-tertiary" />
-                          </div>
-                        )}
+                        <OrientedCardImage layout="portrait"
+                          image={game.cover ?? null}
+                          alt={game.title}
+                          sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 20vw"
+                          className="transition-transform duration-200 motion-safe:group-hover:scale-[1.03]"
+                          priority={index < 5}
+                          fallbackClassName="bg-surface-2"
+                        />
                         <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent" />
                         <div className="absolute top-2.5 left-2.5">
                           <span className="text-[10px] font-bold text-white bg-pixel-green/80 backdrop-blur-md px-2 py-0.5 rounded-lg border border-white/10">
@@ -1495,20 +1489,14 @@ function SearchClientPageContent({
                     const gameHref = game.gameSlug ? `/game/${game.gameSlug}` : null;
                     const artwork = (
                       <div className="relative catalogue-poster-frame overflow-hidden">
-                        {game.cover ? (
-                          <OrientedCardImage layout="portrait"
-                            image={game.cover}
-                            alt={game.title}
-                            sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 20vw"
-                            className="transition-transform duration-200 motion-safe:group-hover:scale-[1.03]"
-                            priority={index < 5}
-                            fallbackClassName="bg-surface-2"
-                          />
-                        ) : (
-                          <div className="w-full h-full bg-surface-2 flex items-center justify-center">
-                            <Gamepad2 className="w-8 h-8 text-tertiary" />
-                          </div>
-                        )}
+                        <OrientedCardImage layout="portrait"
+                          image={game.cover ?? null}
+                          alt={game.title}
+                          sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 20vw"
+                          className="transition-transform duration-200 motion-safe:group-hover:scale-[1.03]"
+                          priority={index < 5}
+                          fallbackClassName="bg-surface-2"
+                        />
                         <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent" />
                         {game.serviceName && (
                           <div className="absolute top-2.5 left-2.5">
