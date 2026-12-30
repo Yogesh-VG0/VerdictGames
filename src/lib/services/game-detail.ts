@@ -361,7 +361,7 @@ async function getCachedGameRecord(args: {
   rawgId?: number | null;
 }, documentRead = false): Promise<GameRow | null> {
   const key = [
-    "game-detail-v6",
+    "game-detail-v7",
     args.slug ?? "slug:null",
     args.rawgId != null ? `rawg:${args.rawgId}` : "rawg:null",
   ];

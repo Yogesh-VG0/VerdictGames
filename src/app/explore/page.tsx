@@ -1,3 +1,4 @@
+import FeatureCollection from './FeatureCollection';
 import { utcDay } from '@/lib/utils/utc-day';
 import type { Metadata } from 'next';
 import { buildSocialMetadata, SITE_URL } from '@/lib/seo';
@@ -13,6 +14,7 @@ export const maxDuration = 30;
 
 export async function generateMetadata({searchParams}: {searchParams:Promise<Record<string,string|string[]|undefined>>}): Promise<Metadata> {
   const params=await searchParams;
+  if(params.collection==='features') return {title:'Game features',robots:{index:false,follow:true},alternates:{canonical:'/explore?collection=features'}};
   if(!Object.keys(params).length) return {};
   if (isExploreChart(params)) {
     const state = parseSearchPageState({ sort: params.sort, activity: params.activity });
@@ -44,6 +46,7 @@ export async function generateMetadata({searchParams}: {searchParams:Promise<Rec
 
 export default async function ExplorePage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const params = await searchParams;
+  if(params.collection==='features') return <FeatureCollection params={params}/>;
   if (process.env.VERDICT_CF_PREPARE === '1' && params.__vg_prepare === 'genre')
     return <DeferredResults view="genre"/>;
   if (isExploreChart(params)) return <CatalogueResults state={parseSearchPageState(params)} explore />;

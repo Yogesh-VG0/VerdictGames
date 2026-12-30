@@ -7,6 +7,13 @@ import { editorialExclusion, hasEditorialContract } from '../src/lib/utils/edito
 import { GAME_DETAIL_SLUG_REDIRECTS } from '../src/lib/utils/game-slug-redirects.mjs';
 import { isLegacySharedSteamListing } from '../src/lib/utils/steam-identity.mjs';
 
+// Replay scoped, public placement captures without contacting production or any provider.
+if (process.argv[2]==='--saved') {
+  const {runSaved}=await import('./lib/saved-placements.mjs');
+  await runSaved(process.argv[3],process.argv[4]);
+  process.exit(process.exitCode??0);
+}
+
 const [input, snapshot, output, evidencePath] = process.argv.slice(2);
 if (!input || !snapshot || !output) throw new Error('Supply a surface capture, projected D1 snapshot, and output directory.');
 await mkdir(output, { recursive: true });

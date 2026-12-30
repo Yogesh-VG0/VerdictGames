@@ -130,7 +130,7 @@ export type ExplorePhase = 'snapshot' | 'matches' | 'catalogue_query' | 'legacy_
 export function genrePlacement(genre:string, genres:readonly string[] | null, tags:readonly string[] | null) {
   if(genre!=='adventure') return true;
   return ![...(genres??[]),...(tags??[])].some(value=>/^(?:CRPG|Computer RPG|Turn[- ]based RPG|Tactical RPG|Party[- ]based RPG|Role-playing game)$/i.test(value))
-    && !(genres?.includes('RPG') && genres.indexOf('RPG') < genres.indexOf('Adventure'));
+    && !(genres?.includes('RPG') && (genres.includes('Strategy') || genres.indexOf('RPG') < genres.indexOf('Adventure')));
 }
 
 export async function loadExplore(type: RawgListType, page = 1, pageSize = 20, year = new Date().getUTCFullYear() - 1, genre = 'action', sort: ExploreSort = defaultExploreSort(type), platform = '', onTiming?: (phase: ExplorePhase, milliseconds: number) => void, options?: { snapshotOnly?: boolean; publishedOnly?: boolean; releaseMonth?: string; calendar?: boolean }): Promise<RawgListResponse> {

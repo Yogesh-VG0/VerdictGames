@@ -51,7 +51,7 @@ function collectionGroups({ platform, activeTab, sort, activity, activeHref = '/
   const platformLinks = PLATFORM_FILTER_OPTIONS
     .filter(({ value }) => !['highest-rated', 'hidden-gems', 'most-reviewed'].includes(sort ?? '') || !['iOS', 'Android'].includes(value))
     .map(({ value, label }) => {
-      const params = new URLSearchParams(activeHref.split('?')[1]);
+      const params = new URLSearchParams(activeHref.includes('collection=features')?'':activeHref.split('?')[1]);
       params.delete('page');
       params.delete('after');
       if (value === 'All') params.delete('platform');
@@ -64,6 +64,7 @@ function collectionGroups({ platform, activeTab, sort, activity, activeHref = '/
     });
   const groups: CollectionGroup[] = [
     { title: 'Discover', links: [
+      {label:'Game features',href:'/explore?collection=features',active:activeHref.includes('collection=features')},
       ...chartLinks.filter(link => link.href.startsWith('/explore') && link.label !== 'Upcoming by date'),
       ...tabs.filter(tab => ['By Genre', 'All-Time Top 250'].includes(tab.label)),
     ] },

@@ -22,7 +22,7 @@ async function refresh(){
   const sql=postgres(url,{ssl:'require',prepare:false,max:1,connect_timeout:8,connection:{statement_timeout:4000,lock_timeout:1000}});
   try {
     const [budget]=await sql`select pg_database_size(current_database()) as bytes`;
-    if(Number(budget.bytes)>390000000) throw Error();
+    if(Number(budget.bytes)>296000000) throw Error();
     const now=Math.floor(Date.now()/1000);
     const events=[];
     for(const [op,order] of [['>=','asc'],['<','desc']]){

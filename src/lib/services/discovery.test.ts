@@ -1,3 +1,4 @@
+import {reviewSaved} from '../../../scripts/lib/saved-placements.mjs';
 import {bonus} from './discovery-snapshots';
 import {genrePlacement} from './explore';
 import {it,expect} from 'vitest';
@@ -23,6 +24,7 @@ it('reports missing, duplicate, mismatched, closed and incorrectly ranked entrie
 });
 it('keeps role-playing campaigns out of Adventure when the genre is secondary',()=>{
   expect(genrePlacement('adventure',['RPG','Adventure'],['CRPG'])).toBe(false);
+  expect(genrePlacement('adventure',['Adventure','RPG','Strategy'],[])).toBe(false);
   expect(genrePlacement('adventure',['Adventure'],['Puzzle'])).toBe(true);
 });
 it('requires more than popularity before boosting a candidate',()=>{
@@ -31,4 +33,13 @@ it('requires more than popularity before boosting a candidate',()=>{
   expect(bonus(target,other,6)).toBe(0);
   expect(bonus(target,other,7)).toBe(16);
   expect(bonus(target,target,6)).toBe(7);
+});
+it('distinguishes untested collections from verified empty and mismatched results',()=>{
+  const result=reviewSaved({day:'2026-12-30',expected:['calendar','features','genre'],
+    games:[{slug:'sample',title:'Sample',genres:['RPG','Adventure','Strategy'],igdb_id:1,id:'a',safe:true}],
+    snapshots:[{id:'a',source:1,payload:{type:'Main Game',themes:['Fantasy']}}],
+    surfaces:[{name:'features',status:200,filters:{themes:'Comedy'},items:[{slug:'sample'}]},
+      {name:'genre',status:200,filters:{genre:'Adventure'},items:[{slug:'sample'}]}]});
+  expect(result.missing).toEqual(['calendar']);
+  expect(result.flagged).toBe(2);
 });

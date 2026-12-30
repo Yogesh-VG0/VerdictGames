@@ -342,7 +342,8 @@ export async function catalogueBrowseIds(state:SearchGamesState) {
     const {postings} = rows[offset] as DirectoryRow;
     const matches = (kind:string, values:string[])=>postings.some(([k,v])=>k===kind && values.includes(String(v)));
     return (state.platform==='All' || matches('platform',platforms)) &&
-      (!state.genre || matches('genre',[state.genre.toLowerCase()])) &&
+      (!state.genre || (matches('genre',[state.genre.toLowerCase()]) &&
+        !(state.genre.toLowerCase()==='adventure' && matches('genre',['rpg']) && matches('genre',['strategy'])))) &&
       (!state.year || matches('year',[state.year])) &&
       (state.monetization==='All' || matches('monetization',[state.monetization.toLowerCase()]));
   }).map(offset=>rows[offset].id as string);

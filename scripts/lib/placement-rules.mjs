@@ -19,11 +19,11 @@ export function checkSurface(surface,records,catalogue,today,params={}){
     if(platform && !row.platforms?.includes(platform)) report('platform mismatch');
     if(developer && row.developer!==developer) report('developer mismatch');
     if(/^(closed|cancelled|discontinued|shutdown)$/i.test(row.release_status)) report('closed');
-    if(!future && /released|best.of|hot.new|deals|free.to.play|last.30|noteworthy/i.test(surface) &&
+    if(!future && /released|best.?of|hot.?new|deals|free.?to.?play|last.?30|noteworthy/i.test(surface) &&
        (date>today || /^(tba|upcoming)$/i.test(row.release_status))) report('not released');
-    if(/coming.soon/i.test(surface) && (!date || date<=today || item.tba || item.releaseTiming && item.releaseTiming.precision!=='day')) report('no confirmed future date');
+    if(/coming.?soon/i.test(surface) && (!date || date<=today || item.tba || item.releaseTiming && item.releaseTiming.precision!=='day')) report('no confirmed future date');
     if(/anticipated/i.test(surface) && date && date<=today && !(params.includeEarlyAccess && item.earlyAccess)) report('already released');
-    if(/hot.new/i.test(surface) && (!date || Date.parse(today)-Date.parse(date)>84*86400000)) report('outside 12 weeks');
+    if(/hot.?new/i.test(surface) && (!date || Date.parse(today)-Date.parse(date)>84*86400000)) report('outside 12 weeks');
     const score=item.verdictScore??row.verdict_score;
     if(/noteworthy/i.test(surface)&&i<20&&!score&&++unrated>4) report('unrated quota');
     const value=({rating:score,players:item.currentPlayers,latest:date,earliest:date,title:item.name??row.title,reviews:row.review_count})[sort]??item.rank;
