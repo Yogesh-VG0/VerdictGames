@@ -11,7 +11,7 @@ export function deliveryFailure(error) {
   return error instanceof DeliveryError ? error.message : 'unclassified';
 }
 
-export async function observeVercel({chunk, policy, expectedBuild, send = healthFetch, clock = Date.now}) {
+export async function observeVercel({chunk, policy, expectedBuild, send = healthFetch, clock = Date.now, confirmStale}) {
   if (!/^[a-zA-Z0-9_-]{8,80}\.js$/.test(chunk) || policy || expectedBuild)
     throw new DeliveryError('Invalid origin pin or conflicting configuration');
   const result = {chunk, at:clock()};
@@ -61,13 +61,30 @@ export async function observeVercel({chunk, policy, expectedBuild, send = health
       fail('cache metadata');
     result.age = Number(age);
     // A delayed refresh is a monitoring failure only. Never expire public content here.
-    if (result.age > 3600) fail('regeneration');
+    if (result.age > 3600) {
+      if (result.edge !== 'STALE' || !confirmStale) fail('regeneration');
+      // The first stale read starts background regeneration. Revalidate the
+      // whole response once, before any detail or auth probes. Writers never retry.
+      await confirmStale();
+      return observeVercel({chunk, policy, expectedBuild, send, clock});
+    }
   }
   return result;
 }
 
+// Keep the controller workflow byte-identical to the deployed writer pin.
+// Only the redundant CLI invocation is retired. Imported writer gates still run.
+export function duplicateDeliveryProbe(env) {
+  return env.GITHUB_ACTIONS === 'true' && env.GITHUB_JOB === 'public-expiry' &&
+    env.GITHUB_WORKFLOW_REF === 'Yogesh-VG0/VerdictGames/.github/workflows/scheduled-maintenance.yml@refs/heads/main' &&
+    /^[a-zA-Z0-9_-]{8,80}\.js$/.test(env.VERDICT_VERCEL_HOME_CHUNK) &&
+    !env.CATALOGUE_PAIR_POLICY_ENABLED && !env.EXPECTED_APPLICATION_BUILD;
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  try {
+  if (duplicateDeliveryProbe(process.env)) {
+    console.log('Delivery monitoring handled by public-page-health.yml');
+  } else try {
     const sample = await observeVercel({chunk:process.env.VERDICT_VERCEL_HOME_CHUNK,
       policy:process.env.CATALOGUE_PAIR_POLICY_ENABLED, expectedBuild:process.env.EXPECTED_APPLICATION_BUILD});
     console.log('Verified Vercel observation ' + JSON.stringify(sample));

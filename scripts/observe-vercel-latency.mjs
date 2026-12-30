@@ -1,3 +1,4 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import { healthFetch } from './health-fetch.mjs';
 import { writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
@@ -5,16 +6,20 @@ import { observeVercel, deliveryFailure } from './observe-vercel.mjs';
 
 // Time the existing three probes. Never record a request path, response header,
 // body, credential or provider trace ID in this public repository's logs.
-export async function measuredObservation(options, send = healthFetch, now = () => performance.now()) {
+export async function measuredObservation(options, send = healthFetch, now = () => performance.now(), wait = delay) {
   const names = ['home','detail','anonymous'];
   const headersMs = {};
   let i = 0;
-  const sample = await observeVercel({...options, send: async (url, init) => {
+  const sample = await observeVercel({...options, confirmStale: async () => {
+    await wait(8000);
+    i = 0;
+  }, send: async (url, init) => {
     const start = now();
     const response = await send(url,init);
     const duration = Math.round(now()-start);
     if (!Number.isSafeInteger(duration) || duration < 0 || i >= names.length) throw Error('Invalid sample');
-    headersMs[names[i++]] = duration;
+    // Keep first-response latency even if ISR required confirmation.
+    headersMs[names[i++]] ??= duration;
     return response;
   }});
   if (i !== names.length) throw Error('Incomplete sample');
