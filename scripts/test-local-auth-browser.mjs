@@ -67,9 +67,12 @@ try {
     assert.equal(response.headers()['set-cookie'], undefined);
     const html = await response.text();
     assert.ok(users.every(user => !html.includes(user.email) && !html.includes(user.id)));
-    const main = html.match(/<main\b[^>]*>[\s\S]*?<\/main>/)?.[0];
-    assert.ok(main?.includes('Ownership Adventure A'), 'Expected public game in fixture');
-    return main.replace(/<script\b[^>]*>[\s\S]*?<\/script>/g, '');
+    // Next may stream the resolved segment after </main> in a hidden div.
+    // Exclude transport scripts and normalize only React's stream markers.
+    const document = html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
+      .replace(/\bid="[BS]:[0-9a-f]+"/g, 'id="stream"');
+    assert.ok(document.includes('Ownership Adventure A'), 'Expected public game in streamed HTML');
+    return document;
   };
   const routes = [cataloguePath, '/developers/studio-' + run];
   const publicMarkup = await Promise.all(routes.map(documentMarkup));
