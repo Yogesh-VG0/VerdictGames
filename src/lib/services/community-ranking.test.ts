@@ -38,15 +38,17 @@ describe('durable RAWG ranking reads and bounded source cache keys',()=>{
   state.stored={payload:{results,complete:true,count:1},fetched_at:'2020-01-01T00:00:00Z'};state.live.mockRejectedValue(new Error('offline'));
   expect((await readCommunityRanking('popular-in-year',2025)).fetchedAt).toBe('2020-01-01T00:00:00Z');
  });
- it('rejects a missing/corrupt durable snapshot if the live provider also fails',async()=>{
+ it('rejects a missing/corrupt durable snapshot without requesting RAWG',async()=>{
   state.stored={payload:{results,complete:true,count:250},fetched_at:new Date().toISOString()};state.live.mockRejectedValue(new Error('offline'));
-  await expect(readCommunityRanking('all-time',0)).rejects.toThrow('offline');
+  await expect(readCommunityRanking('all-time',0)).rejects.toThrow('Saved community ranking unavailable');
+  expect(state.live).not.toHaveBeenCalled();
  });
  it('does not accept duplicate positions or an impossible future receipt',async()=>{
   state.live.mockRejectedValue(new Error('offline'));
   for(const row of [{results:[...results,...results],at:Date.now()},{results,at:Date.now()+60000}]){
    state.stored={payload:{results:row.results,complete:true,count:row.results.length},fetched_at:new Date(row.at).toISOString()};
-   await expect(readCommunityRanking('all-time',0)).rejects.toThrow('offline');
+   await expect(readCommunityRanking('all-time',0)).rejects.toThrow('Saved community ranking unavailable');
+  expect(state.live).not.toHaveBeenCalled();
   }
  });
  it('bounds historical year keys before any provider or database read',()=>{

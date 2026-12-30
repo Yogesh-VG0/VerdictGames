@@ -29,7 +29,7 @@ it('keeps distinct metric, platform and page keys and annual defaults', () => {
   const keys = [current, {...current, sort:'default' as const}, {...current, page:1}, {...current, platform:''}].map(exploreFilterKey);
   expect(new Set(keys).size).toBe(4);
   expect(parseExploreFilters(key => key === 'type' ? 'popular-in-year' : null, 2027))
-    .toMatchObject({year:2026,sort:'popular'});
+    .toMatchObject({year:2026,sort:'rating'});
 });
 
 it('keeps Switch 2 exact and uses families only for generations with no dedicated Calendar option', () => {

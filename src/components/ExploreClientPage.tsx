@@ -19,7 +19,7 @@ import CatalogueCardArtwork, { CatalogueCardSkeleton } from "@/components/Catalo
 import { catalogueGameHref, cardPortraits, upcomingGameHref } from "@/lib/utils/artwork";
 import CatalogueCardDestination from "@/components/CatalogueCardDestination";
 import { EXPLORE_GENRES, EXPLORE_MAX_PAGE, EXPLORE_PAGE_SIZE, EXPLORE_PAGE_SIZES, EXPLORE_PLATFORMS, exploreFilterKey, visibleExploreSorts, parseExploreFilters } from "@/lib/utils/explore-filters";
-import { ExploreHeader } from './ExploreNavigation';
+import { ExploreHeader, ExploreSidebar } from './ExploreNavigation';
 import { Gamepad2 } from "lucide-react";
 import LayoutToggle from "@/components/ui/LayoutToggle";
 import Pagination from "@/components/ui/Pagination";
@@ -38,7 +38,7 @@ function GameCard({ game, rank, wide, compact, recent, interest, priority = fals
     ? rawgRatingEvidence(game.rating, game.ratingsCount) : null;
   const destination = showRating ? catalogueGameHref(game) : upcomingGameHref(game);
   const timing = (game.releaseTiming ? `${game.earlyAccessLaunch ? 'Early Access starts · ' : game.earlyAccess && game.releaseTiming.precision !== 'tba' ? 'Full release · ' : ''}${formatReleaseTiming(game.releaseTiming)}`
-              : game.tba ? 'TBA' : game.releaseWindow ?? (recent ? formatReleaseTiming(resolveReleaseTiming(game.released)) : game.released?.slice(0, 4))) || 'TBA';
+              : game.tba ? 'TBA' : recent ? formatReleaseTiming(resolveReleaseTiming(game.released)) : game.released?.slice(0, 4) || game.releaseWindow) || 'TBA';
   const score = game.metricSource === 'catalogue' && game.verdictScore
     ? Math.round(game.verdictScore) : null;
   const artwork = cardPortraits(game.image, game.landscapeImage);
@@ -185,31 +185,43 @@ export default function ExplorePage({ initialDay, initialData, initialKey = '', 
   // Router responses may be newer than an existing client cache entry for the same sort.
   const data = currentData ?? result.data;
   const wide = activeTab === 'best-of-year';
-  const sorts = visibleExploreSorts(activeTab, data);
+  const sorts = visibleExploreSorts(activeTab, data)
+    .filter(entry => entry.value !== 'confirmed' && entry.value !== 'with-early-access');
   const selectedSort = sorts.find(option => option.value === sort);
   const offset = (page - 1) * PAGE_SIZE;
   const calendarPlatform = calendarPlatformOption(platform);
   const savedUpcoming = wide && data?.source === 'catalogue';
-  const title = activeTab === 'popular-in-year' ? `Best of ${year}${year === currentYear ? ' so far' : ''}`
+  const confirmed = activeTab === 'best-of-year' && sort === 'confirmed';
+  const earlyAccess = activeTab === 'best-of-year' && sort === 'with-early-access';
+  const title = activeTab === 'popular-in-year' && sort !== 'rating' ? `Games released in ${year}`
+    : activeTab === 'popular-in-year' ? `Best of ${year}${year === currentYear ? ' so far' : ''}`
     : activeTab === 'all-time' ? (wantsRawg ? 'All-Time Top 250' : 'Verdict Top 250')
-    : activeTab === 'recent' ? 'New Releases' : activeTab === 'genre' ? EXPLORE_GENRES[selectedGenre] + ' Games' : savedUpcoming ? 'Upcoming games' : 'Most Anticipated';
+    : activeTab === 'recent' ? sort === 'default' ? 'Hot New Releases' : 'New Releases' : confirmed ? 'Popular Coming Soon' : activeTab === 'genre' ? EXPLORE_GENRES[selectedGenre] + ' Games' : savedUpcoming ? 'Upcoming games' : 'Most Anticipated';
   const total = data && !isPending ? `${data.count.toLocaleString('en-US')} ${data.count === 1 ? 'game' : 'games'}` : undefined;
   const filterCount = Number(Boolean(platform)) + Number(activeTab === 'genre' && params.has('genre')) + Number(activeTab === 'popular-in-year' && params.has('year')) + Number(PAGE_SIZE !== EXPLORE_PAGE_SIZE);
-  const sortControl = (id: string, className?: string) => <SortDropdown id={id} className={className} selected={selectedSort ? sort : ''}
+  const sortControl = (id: string, className?: string) => confirmed || earlyAccess
+    ? <span id={id} className="flex-1 text-sm text-secondary">{data?.fallbackOrder === 'reviews' ? 'Review count' : 'Library additions'}</span>
+    : <SortDropdown id={id} className={className} selected={selectedSort ? sort : ''}
     onChange={value => updateFilters({ sort: value })} options={selectedSort ? [...sorts] : [{ value: '', label: 'Choose order' }, ...sorts]} />;
 
   return (
     <div className="max-w-[1400px] mx-auto px-4 sm:px-6 py-2.5 sm:py-6 space-y-2.5 sm:space-y-4 overflow-x-clip">
       <ExploreHeader title={title} count={total}
-        description={data?.fallbackOrder === 'browse' ? 'Ordered by Browse relevance.'
-          : savedUpcoming ? data.fallbackOrder === 'reviews' ? 'Ordered by review count.' : undefined
-          : activeTab === 'best-of-year' ? sort === 'want-to-play' ? 'RAWG members who want to play each game.' : sort === 'default' ? 'Upcoming games by RAWG library additions.' : 'Upcoming games and full releases from Early Access.'
-          : activeTab === 'recent' ? 'New launches from the last 30 UTC days.'
+        description={activeTab === 'popular-in-year' && sort === 'default' ? 'Released games in the selected year ranked by RAWG community ratings.'
+          : data?.fallbackOrder === 'browse' ? 'Ordered by Browse relevance.'
+          : savedUpcoming ? data.fallbackOrder === 'reviews' ? 'Ordered by review count.' : data.definition
+          : confirmed ? 'Confirmed upcoming releases ranked by RAWG library additions.'
+          : earlyAccess ? 'Upcoming and Early Access games by RAWG library additions.'
+          : activeTab === 'best-of-year' && sort === 'want-to-play' ? 'Unreleased games by RAWG members who want to play.'
+          : activeTab === 'best-of-year' && sort === 'default' ? 'Unreleased games by RAWG library additions.'
+          : activeTab === 'recent' && sort === 'default' ? 'Releases from the last 12 weeks ranked by review count.'
+          : activeTab === 'popular-in-year' && sort === 'rating' ? 'Ranked by confidence-weighted rating with at least 100 reviews.'
           : activeTab === 'all-time' ? wantsRawg ? 'Original RAWG positions, including gaps.' : 'Ranked by Verdict, independent of RAWG positions.'
-          : sort === 'popular' || (activeTab === 'genre' && sort === 'default') ? 'Ordered by review count.' : undefined}
-        activeTab={activeTab} platform={platform} activeHref={params.size ? `/explore?${params}` : '/explore'} />
+          : sort === 'popular' || (activeTab === 'genre' && sort === 'default') ? 'Ordered by review count.' : selectedSort?.label}
+        activeTab={activeTab} sort={sort} platform={platform} activeHref={params.size ? `/explore?${params}` : '/explore'} />
       <div className="discovery-layout">
-      <div className="min-w-0 lg:sticky lg:top-20 lg:max-h-[calc(100dvh-6rem)] lg:space-y-5 lg:overflow-y-auto lg:[scrollbar-width:thin] lg:[&_.discovery-sidebar]:static!">
+      <ExploreSidebar activeTab={activeTab} sort={sort} platform={platform} activeHref={params.size ? `/explore?${params}` : '/explore'} />
+      <div className="explore-content min-w-0 space-y-5">
       <DiscoverySidebar label="Explore filters" count={filterCount} onClear={() => choose(defaults)}
         draft={{ begin: () => setDraft({}), cancel: () => setDraft(null), apply: () => {
           if (draft && Object.keys(draft).length) updateFilters(draft);
@@ -223,15 +235,15 @@ export default function ExplorePage({ initialDay, initialData, initialKey = '', 
                 className="min-h-10 rounded-lg bg-accent/10 px-3 text-sm font-medium text-accent">{value} ×</button>)}
         </div>}
         desktopOnly={<>
-          <h2 className="font-semibold">Filters</h2>
-          <div className="grid gap-2"><label htmlFor="explore-sort" className="text-xs text-secondary">Sort</label>{sortControl('explore-sort')}</div>
+          <h2 className="sr-only">Filters</h2>
+          <div className="grid gap-2"><span className="text-xs text-secondary">{confirmed || earlyAccess ? "Order" : <label htmlFor="explore-sort">Sort</label>}</span>{sortControl('explore-sort')}</div>
         </>}
         toolbar={<>
-          <label htmlFor="explore-sort-bar" className="sr-only">Sort</label>
+          {!(confirmed || earlyAccess) && <label htmlFor="explore-sort-bar" className="sr-only">Sort</label>}
           <div className="min-w-0 flex-1">{sortControl('explore-sort-bar', 'w-full min-w-0!')}</div>
           <LayoutToggle compact={compact} onChange={setCompact} />
         </>}>
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-1">
+      <div className="grid gap-4 sm:grid-cols-2 lg:contents">
         {activeTab === 'genre' && <div className="grid gap-2">
           <label htmlFor="explore-genre" className="text-xs text-secondary">Genre</label>
           <SortDropdown id="explore-genre" selected={pending.genre} onChange={genre => choose({ genre })}
@@ -253,9 +265,14 @@ export default function ExplorePage({ initialDay, initialData, initialKey = '', 
         {filterCount > 0 && <button type="button" className="hidden h-11 lg:block px-3 text-sm text-accent underline" onClick={() => choose(defaults)}>Reset filters</button>}
       </div>
       </DiscoverySidebar>
-
-      </div>
-      <div className="min-w-0 space-y-5">
+      {activeTab === 'best-of-year' && !confirmed && (
+        <label className="inline-flex min-h-11 cursor-pointer items-center gap-2 text-sm">
+          <input type="checkbox" checked={earlyAccess}
+            onChange={event => updateFilters({ sort: event.target.checked ? 'with-early-access' : 'default' })}
+            className="size-4 accent-accent" />
+          Include Early Access
+        </label>
+      )}
       <div className="hidden items-center justify-between gap-4 lg:flex">
         <p className="text-sm tabular-nums text-secondary">{data && !isPending && data.items.length > 0 && data.count > PAGE_SIZE
           ? `${offset + 1}–${offset + data.items.length} of ${total}` : total}</p>
@@ -293,7 +310,7 @@ export default function ExplorePage({ initialDay, initialData, initialKey = '', 
               rank={activeTab === "all-time" ? game.rank : undefined}
               priority={i === 0}
               recent={activeTab === 'recent'}
-              interest={sort === 'want-to-play' ? 'toplay' : sort === 'default' ? 'added' : undefined}
+              interest={sort === 'want-to-play' ? 'toplay' : sort === 'default' || confirmed || earlyAccess ? 'added' : undefined}
               showRating={activeTab !== 'best-of-year'}
             />
           ))

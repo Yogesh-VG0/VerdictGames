@@ -25,21 +25,23 @@ const oldest = { label: 'Release oldest', value: 'oldest' } as const;
 export function exploreSortOptions(type: RawgListType): ReadonlyArray<{ label: string; value: ExploreSort }> {
   switch (type) {
     case 'best-of-year': return [{ label: 'Library additions', value: 'default' },
+      { label: 'Include Early Access', value: 'with-early-access' },
+      { label: 'Popular Coming Soon', value: 'confirmed' },
       { label: 'Want to play', value: 'want-to-play' }, ...alphabetical, newest, oldest];
     case 'all-time': return [{ label: 'RAWG community ranking', value: 'default' }, { ...verdict, label: 'Verdict Top 250' }];
     case 'popular-in-year': return [{ label: 'RAWG community ranking', value: 'default' }, verdict, reviews, ...alphabetical, newest, oldest, added];
-    case 'recent': return [{ label: 'Release newest', value: 'default' }, verdict, reviews, ...alphabetical, oldest, added];
+    case 'recent': return [{ label: 'Player interest by reviews', value: 'default' }, verdict, ...alphabetical, newest, oldest, added];
     case 'genre': return [{ label: 'Popularity by reviews', value: 'default' }, verdict, ...alphabetical, newest, oldest, added];
   }
 }
 
 export function defaultExploreSort(type: RawgListType): ExploreSort {
-  if (type === 'popular-in-year') return 'popular';
+  if (type === 'popular-in-year') return 'rating';
   return 'default';
 }
 
 export function normalizeExploreSort(type: RawgListType, value: string): ExploreSort | null {
-  if ((type === 'best-of-year' || type === 'genre') && value === 'popular' || type === 'recent' && value === 'newest') return 'default';
+  if ((type === 'best-of-year' || type === 'genre') && value === 'popular' || type === 'recent' && value === 'popular') return 'default';
   return exploreSortOptions(type).find(option => option.value === value)?.value ?? null;
 }
 

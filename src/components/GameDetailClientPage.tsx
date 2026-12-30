@@ -1375,6 +1375,24 @@ export default function GameDetailClientPage({
                       <dt className="text-tertiary">Genres</dt>
                       <dd className="text-foreground font-medium text-right max-w-[60%]">{game.genres.join(", ") || "—"}</dd>
                     </div>
+                    {game.discovery && ([
+                      ["Modes", game.discovery.modes], ["Themes", game.discovery.themes],
+                      ["Perspective",game.discovery.perspectives], ["Series",game.discovery.series]
+                    ] as const).map(([label,values])=>values.length ? (
+                      <div key={label} className="flex justify-between gap-4">
+                        <dt className="text-tertiary">{label}</dt>
+                        <dd className="text-right font-medium">{values.join(", ")}</dd>
+                      </div>
+                    ) : null)}
+                    {game.discovery?.stores.map(url=>(
+                      <div className="flex justify-between gap-4" key={url}>
+                        <dt>Store</dt><dd><a href={url} rel="noreferrer" className="underline">{new URL(url).hostname.replace(/^www\./,"")}</a></dd>
+                      </div>
+                    ))}
+                    {!!game.discovery?.related.length && <div><dt className="font-semibold">Related content</dt>
+                      <dd><ul className="flex overflow-x-auto gap-2 py-2">{game.discovery.related.map(item=>
+                        <li key={item.name} className="min-w-40 rounded-lg border border-border p-3"><small className="block text-secondary">{item.kind}</small>{item.name}</li>
+                      )}</ul></dd></div>}
                     {reviewedSteamModes && (
                       <div className="flex justify-between gap-4">
                         <dt className="text-tertiary">Verified Steam modes</dt>

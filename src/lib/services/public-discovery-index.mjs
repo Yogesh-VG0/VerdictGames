@@ -55,6 +55,8 @@ export function selectDiscoveryPage(index, params) {
         advanced.developer && advanced.publisher && row.publisher !== companyKey(advanced.publisher)) continue;
     let position;
     const matched = filters.every(([kind,...keys]) => {
+      if (kind === 'genre' && keys.includes('adventure') &&
+          ['rpg','strategy'].every(genre=>row.postings.some(([k,v])=>k==='genre'&&v===genre))) return false;
       const posting = row.postings.find(([k,v]) => kind === k && keys.includes(v));
       if (posting && kind === 'chart') position = posting[2];
       return Boolean(posting);

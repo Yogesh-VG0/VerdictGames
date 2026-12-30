@@ -964,6 +964,19 @@ html:has(dialog.sheet[open]) { overflow: hidden; scrollbar-gutter: stable; }
     border: 1px solid var(--vg-border);
     border-radius: 1rem;
   }
+  .explore-content .discovery-sidebar {
+    position: static;
+    max-height: none;
+    overflow: visible;
+  }
+  .explore-content .discovery-controls {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(11rem, 100%), 1fr));
+    gap: .875rem;
+    align-items: end;
+  }
+  .explore-content .discovery-controls > * { min-width: 0; margin: 0; }
+  .explore-content .discovery-controls > .space-y-2:has([role="radiogroup"]) { grid-column: 1 / -1; }
   .discovery-sidebar [role="radiogroup"] button { padding-inline: .625rem; border-radius: .5rem; }
   .discovery-sidebar label { font-size: .8125rem; letter-spacing: normal; text-transform: none; color: var(--vg-text); }
 }

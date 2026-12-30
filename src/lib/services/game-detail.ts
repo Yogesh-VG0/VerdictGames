@@ -4,7 +4,7 @@ import { compactPublicCache } from './compact-public-cache';
 import { editionMarker } from '@/lib/utils/provider-title.mjs';
 import { editionPlatforms, reviewedNintendoEdition } from '@/lib/utils/reviewed-nintendo-release.mjs';
 import { previewVerdict } from '@/lib/utils/preview-evidence';
-import { purchaserSummary } from "./steam-purchaser-summary";
+import {details} from './discovery-snapshots';
 import { unstable_cache } from "next/cache";
 import { cache } from "react";
 import { withdrawnCatalogueFallback } from "@/lib/catalogue-withdrawal-fallback";
@@ -295,6 +295,10 @@ async function fetchGameRecord(args: {
     || args.slug && row.slug !== args.slug)) {
     throw new Error("Invalid game catalogue identity");
   }
+  if (row?.igdb_id && isPublicSafeGame(row) && !withdrawnGame(row.slug)) {
+    const discovery = await details(row.id,row.igdb_id);
+    if (discovery) Object.assign(row,{discovery});
+  }
   return row;
 }
 
@@ -320,8 +324,6 @@ async function projectGameRecord(row: GameRow, includePublishedFields: boolean, 
     || Boolean(reviewedTiming && hasEarlyAccessSignal(row))
     || Boolean(row.release_date && row.release_date > today));
   const allowSteam = !publication && row.steam_app_id && !isLegacySharedSteamListing(row.slug, row.steam_app_id);
-  const steam = allowSteam && process.env.VERCEL_ENV
-    ? purchaserSummary(row) : undefined;
   const refreshableFields = canRefreshPublishedGameFields(row);
   const optionalMobile = normalizePlatforms(row.platforms).some(platform => platform === "Android" || platform === "iOS");
   const started = performance.now();
@@ -338,13 +340,7 @@ async function projectGameRecord(row: GameRow, includePublishedFields: boolean, 
   ]) : [row, [], undefined, undefined] as const;
   const evidence = reviewedTiming ?? releaseEvidence?.(identity, row.release_date);
   const game = withVerifiedMobileStoreUrls(mapGameRow(projectedRow), mobileListings);
-  const observed = await steam;
-  if (observed && game.steamAppId === observed.appId && game.id === row.id && game.slug === row.slug &&
-      (!game.steamReviewSummary || observed.observedAt > game.steamReviewSummary.observedAt)) {
-    game.steamReviewSummary = observed;
-    game.steamReviewCount = observed.total;
-    game.steamRatingLabel = observed.label;
-  }
+  game.discovery = (row as GameRow & {discovery?: Game['discovery']}).discovery;
   if (needsReleaseEvidence) game.releaseTiming = resolveReleaseTiming(row.release_date, {
     upcoming: true,
     tba: row.release_status === 'tba' || hasEarlyAccessSignal(row) && Boolean(row.release_date && row.release_date <= today),
@@ -365,7 +361,7 @@ async function getCachedGameRecord(args: {
   rawgId?: number | null;
 }, documentRead = false): Promise<GameRow | null> {
   const key = [
-    "game-detail-v6",
+    "game-detail-v7",
     args.slug ?? "slug:null",
     args.rawgId != null ? `rawg:${args.rawgId}` : "rawg:null",
   ];
@@ -491,7 +487,7 @@ async function loadGameDetailUncached(args: {
   if (!record) {
     // Catalogue-only installations have no preview provider. A configured
     // provider's timeout or failure must still propagate as unavailable.
-    if (!process.env.RAWG_API_KEY) return missing;
+    if (process.env.NODE_ENV === 'production' || !process.env.RAWG_API_KEY) return missing;
     const previewRecord = rawgId != null
       ? await getCachedRawgPreviewRecordByRawgId(rawgId)
       : await getCachedRawgPreviewRecordBySlug(lookupSlug);
@@ -566,6 +562,7 @@ async function fetchRelatedGameTarget(slug: string): Promise<RelatedGameTarget |
   }
 
   try {
+    if (process.env.NODE_ENV === 'production') return null;
     const preview = await getCachedRawgPreviewRecordBySlug(slug);
     if (!preview) return null;
     const { id, title, genres, tags, platforms, developer, publisher, franchise, releaseDate } = preview.game;

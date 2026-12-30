@@ -1,5 +1,5 @@
 import { it, expect } from 'vitest';
-import { calendarView, calendarDestination, calendarFilters, getCalendarStatus, matchesCalendarEntry } from './calendar-filters';
+import { eventSelection, calendarView, calendarDestination, calendarFilters, getCalendarStatus, matchesCalendarEntry } from './calendar-filters';
 import { PLATFORM_FILTER_OPTIONS } from '@/components/ui/PlatformIcon';
 
 it('round trips every calendar filter and month without turning a family into an exact generation', () => {
@@ -75,4 +75,11 @@ it('filters Today onward by the precise evidence day and excludes placeholders',
   expect(matchesCalendarEntry(day, [], '2027-01-01')).toBe(true);
   expect(matchesCalendarEntry(day, [], '2027-01-02')).toBe(false);
   expect(getCalendarStatus(month,'2027-01-01')).toMatchObject({label:'TBA', group:'Unconfirmed'});
+});
+
+it.each(['week', 'last30'] as const)('defaults %s to notable games and keeps Show all in shared links', range => {
+  expect(eventSelection(new URLSearchParams({ range })).notable).toBe(true);
+  const href = calendarDestination('', 'All', false, range, 'All', false, { kind: 'all', notable: false });
+  expect(eventSelection(new URL(href, 'https://example.org').searchParams).notable).toBe(false);
+  expect(eventSelection(new URLSearchParams()).notable).toBe(false);
 });

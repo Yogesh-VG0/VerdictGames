@@ -10,6 +10,12 @@ export type Json = string | number | boolean | null | { [key: string]: Json | un
 export interface Database {
   public: {
     Tables: {
+      discovery_snapshots: {
+        Row: { kind: string; source_id: number; game_id: string | null; payload: Json; saved_at: string };
+        Insert: never;
+        Update: never;
+        Relationships: [];
+      };
       games: {
         Row: {
           id: string;

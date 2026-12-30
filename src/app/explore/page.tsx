@@ -1,3 +1,4 @@
+import FeatureCollection from './FeatureCollection';
 import { utcDay } from '@/lib/utils/utc-day';
 import type { Metadata } from 'next';
 import { buildSocialMetadata, SITE_URL } from '@/lib/seo';
@@ -13,6 +14,7 @@ export const maxDuration = 30;
 
 export async function generateMetadata({searchParams}: {searchParams:Promise<Record<string,string|string[]|undefined>>}): Promise<Metadata> {
   const params=await searchParams;
+  if(params.collection==='features') return {title:'Game features',robots:{index:false,follow:true},alternates:{canonical:'/explore?collection=features'}};
   if(!Object.keys(params).length) return {};
   if (isExploreChart(params)) {
     const state = parseSearchPageState({ sort: params.sort, activity: params.activity });
@@ -25,14 +27,18 @@ export async function generateMetadata({searchParams}: {searchParams:Promise<Rec
   }
   const {type,sort,year}=parseExploreFilters(k=>typeof params[k]==='string'?params[k]:null);
   const title=type==='all-time' ? sort==='rating' ? 'Verdict Top 250' : 'RAWG Community Top 250'
-    : type==='recent' ? 'New Game Releases' : type==='popular-in-year' ? 'Best Games of '+year
+    : type==='recent' ? sort==='default' ? 'Hot New Releases' : 'New Game Releases'
+    : type==='popular-in-year' ? (sort==='rating' ? 'Best Games of ' : 'Games released in ')+year
+    : type==='best-of-year' && sort==='confirmed' ? 'Popular Coming Soon'
     : type==='genre' ? 'Games by Genre' : 'Most Anticipated Games';
   const chart=type==='all-time'||type==='recent'||type==='popular-in-year';
   const path=chart ? '/explore?type='+type+(type==='popular-in-year'?'&year='+year:'')+(type==='all-time'&&sort==='rating'?'&sort=rating':'') : '/explore';
   const canonical=chart && !Object.values(params).some(Array.isArray)
     && new URLSearchParams(params as Record<string,string>).toString()===path.split('?')[1];
   const description=type==='all-time' ? sort==='rating' ? 'Explore the Verdict ranking and compare game scores and review counts.' : 'See RAWG community favourites with their original rank positions.'
-    : type==='popular-in-year' ? 'Explore games released in ' + year + ', ranked by review count by default.'
+    : type==='popular-in-year' && sort==='rating' ? 'Top-rated games of ' + year + ' with at least 100 reviews.'
+    : type==='recent' && sort==='default' ? 'New releases from the past 12 weeks ranked by review count.'
+    : type==='best-of-year' && sort==='confirmed' ? 'Popular upcoming games with confirmed release dates.'
     : 'Explore games by release window, genre and platform.';
   return { title,description,robots:{index:canonical,follow:true},alternates:{canonical:path},
     ...buildSocialMetadata({title,description,url:SITE_URL+path}) };
@@ -40,6 +46,7 @@ export async function generateMetadata({searchParams}: {searchParams:Promise<Rec
 
 export default async function ExplorePage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const params = await searchParams;
+  if(params.collection==='features') return <FeatureCollection params={params}/>;
   if (process.env.VERDICT_CF_PREPARE === '1' && params.__vg_prepare === 'genre')
     return <DeferredResults view="genre"/>;
   if (isExploreChart(params)) return <CatalogueResults state={parseSearchPageState(params)} explore />;

@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { calendarFacet } from "@/lib/utils/calendar-metadata";
 import {releaseRange,loadReleaseWindow} from '@/lib/utils/release-window';
 import type { Metadata } from "next";
@@ -54,11 +55,12 @@ export default async function CalendarPage({ searchParams }: CalendarPageProps) 
   const currentMonth = getCalendarMonthKey();
 
   const params = new URLSearchParams();
+  if (range) params.set('range', range);
   for (const key of ['platform','from','event','show']) {
     const value = resolvedSearchParams?.[key];
     if (typeof value === 'string') params.set(key, value);
   }
   const { platform, future } = calendarFilters(params);
-  return <CalendarClientPage serverFacet={calendarFacet(resolvedSearchParams) || state.hadInvalidMonth} range={range} initialMonth={range ? currentMonth : state.month} initialPlatform={platform} initialFuture={range==='last30' ? false : future}
-    initialSelection={eventSelection(params)} initialView={calendarView(resolvedSearchParams?.status)} initialMonthData={initialMonthData} today={today} currentMonth={currentMonth} />;
+  return <><div className="mx-auto max-w-7xl px-5 pt-5 text-right"><Link prefetch={false} href="/events" className="underline">Game showcases</Link></div><CalendarClientPage serverFacet={calendarFacet(resolvedSearchParams) || state.hadInvalidMonth} range={range} initialMonth={range ? currentMonth : state.month} initialPlatform={platform} initialFuture={range==='last30' ? false : future}
+    initialSelection={eventSelection(params)} initialView={calendarView(resolvedSearchParams?.status)} initialMonthData={initialMonthData} today={today} currentMonth={currentMonth} /></>;
 }

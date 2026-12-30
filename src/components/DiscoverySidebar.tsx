@@ -35,7 +35,7 @@ export default function DiscoverySidebar({ label, summary, count = 0, children, 
         {toolbar ?? (summary && <span className="ml-auto truncate text-xs text-secondary">{summary}</span>)}
       </div>
       {chips}
-      {!open && <div className="hidden space-y-4 lg:block">{desktopOnly}{children}</div>}
+      {!open && <div className="discovery-controls hidden space-y-4 lg:block">{desktopOnly}{children}</div>}
       <Sheet open={open} onClose={close} title="Filters" footer={<>
         {draft?.error && <p role="alert" className="w-full text-sm text-danger">{draft.error}</p>}
         {onClear && (draft || count > 0) && <button type="button" onClick={onClear}

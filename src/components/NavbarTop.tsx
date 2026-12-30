@@ -18,6 +18,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { cn } from "@/lib/utils";
 import { BROWSE_QUERY_EVENT, buildSearchPagePath, normalizeSearchGamesState, parseSearchPageState, SITE_SEARCH_EVENT } from "@/lib/search";
 
+const SearchSuggestions = dynamic(() => import('./SearchSuggestions'), { ssr: false });
 const AuthModal = dynamic(() => import("./AuthModal"), { ssr: false });
 
 const subscribeClientReady = () => () => {};
@@ -27,6 +28,7 @@ export default function NavbarTop() {
   const router = useRouter();
   const pathname = usePathname();
   const [query, setQuery] = useState("");
+  const [suggesting, setSuggesting] = useState('');
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -271,6 +273,7 @@ export default function NavbarTop() {
 
   function handleSearch(e: React.FormEvent) {
     e.preventDefault();
+    setSuggesting('');
     const games = normalizeSearchGamesState({ query });
     if (pathname === '/search') window.dispatchEvent(new CustomEvent(SITE_SEARCH_EVENT, { detail: games.query }));
     else if (games.query) openDynamicPage(router, buildSearchPagePath({ browseTab: 'games', games }));
@@ -341,16 +344,17 @@ export default function NavbarTop() {
               <motion.div
                 id="mobile-search-panel"
                 initial={false}
-                className="overflow-hidden border-t border-border relative z-[40]"
+                className="border-t border-border relative z-[40]"
               >
-                <form onSubmit={handleSearch} role="search" aria-label="Site search" className="px-4 py-3">
+                <form onSubmit={handleSearch} role="search" aria-label="Site search" className="relative px-4 py-3">
                   <input
                     id="mobile-site-search"
                     name="query"
                     ref={mobileSearchInputRef}
                     type="search"
                     value={query}
-                    onChange={(e) => setQuery(e.target.value)}
+                    onChange={event => { setQuery(event.target.value); setSuggesting(event.target.id); }}
+                    onBlur={() => setSuggesting('')}
                     onKeyDown={(e) => {
                       if (e.key === "Escape") {
                         e.preventDefault();
@@ -361,6 +365,9 @@ export default function NavbarTop() {
                     aria-label="Search games"
                     className="w-full h-10 px-4 text-sm rounded-xl bg-surface-2 border border-border text-foreground placeholder:text-tertiary focus:outline-none focus:border-accent/50 focus:ring-1 focus:ring-accent/20 transition-all"
                   />
+                  {suggesting === "mobile-site-search" && query.trim().length >= 2 && (
+                    <SearchSuggestions key={query} inputId="mobile-site-search" query={query} close={() => { setSuggesting(''); setMobileSearchOpen(false); }} />
+                  )}
                 </form>
               </motion.div>
             </>
@@ -568,11 +575,15 @@ export default function NavbarTop() {
               ref={inputRef}
               type="search"
               value={query}
-              onChange={(e) => setQuery(e.target.value)}
+              onChange={event => { setQuery(event.target.value); setSuggesting(event.target.id); }}
+              onBlur={() => setSuggesting('')}
               placeholder="Search games..."
               aria-label="Search games"
               className="w-full h-9 pl-9 pr-3 text-sm rounded-xl bg-surface-2 border border-border text-foreground placeholder:text-tertiary focus:outline-none focus:border-accent/40 focus:bg-elevated transition-all"
             />
+            {suggesting === "desktop-site-search" && query.trim().length >= 2 && (
+              <SearchSuggestions key={query} inputId="desktop-site-search" query={query} close={() => { setSuggesting(''); setMobileSearchOpen(false); }} />
+            )}
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-tertiary" />
           </form>
 

@@ -1,6 +1,10 @@
 import { visibleExploreSorts } from '@/lib/utils/explore-filters';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const state = vi.hoisted(() => ({ rows: [] as Record<string, unknown>[], compact: null as Record<string,unknown>|null, upcoming: vi.fn(), dates: vi.fn(), portraits: vi.fn().mockResolvedValue([]) }));
+vi.mock('@/lib/services/upcoming-snapshot', () => {
+  const snapshot = async () => ({ ...await state.upcoming(), complete: true, fetchedAt: new Date().toISOString() });
+  return { readPublishedOnly: snapshot, readCalendarUpcomingSnapshot: snapshot };
+});
 vi.mock('next/cache', () => ({ unstable_cache: (fn: unknown) => fn }));
 vi.mock('@/lib/external/rawg', () => ({ getRawgUpcoming: state.upcoming, getRawgCommunityRanking: async () => { throw new Error('RAWG offline'); } }));
 vi.mock('@/lib/external/igdb', () => ({ getIgdbPortraits: state.portraits, getIgdbReleaseDates: state.dates }));
@@ -29,7 +33,7 @@ describe('Explore catalogue regressions', () => {
     state.rows = [
       { ...base, id:'298478cc-4a3e-4892-9ff6-aeeae15dbfd7', slug:'path-of-exile-2', title:'Path of Exile 2',
         steam_app_id:2694490, rawg_id:391403, release_date:'2024-12-06', release_status:'early_access', tags:['Early Access'] },
-      row('first','2026-11-23'), row('older','2026-11-22'), row('today','2026-12-22'), row('tomorrow','2026-12-23'),
+      row('first','2026-09-30'), row('older','2026-09-29'), row('today','2026-12-22'), row('tomorrow','2026-12-23'),
       row('preview','2026-12-05','early_access'), row('late','2026-12-05','unreleased'),
       row('Game Demo','2026-12-06'), {...row('restricted','2026-12-04'),is_adult:true},
       {...row('other','2026-12-10'),platforms:['Linux']},
@@ -48,6 +52,18 @@ describe('Explore catalogue regressions', () => {
     expect(page.items).toEqual([]);
   });
 
+  it('excludes Early Access by default and ranks confirmed dates without year placeholders', async () => {
+    state.upcoming.mockResolvedValue({results:['2099-12-31','2099-10-25','2099-09-14'].map((released,index)=>({
+      released,id:9801+index,slug:'quest-'+index,name:'Quest '+index,tags:index===1 ? [{name:'Early Access'}] : [],
+      genres:[],platforms:[],added:7-index,rating:0,ratings_count:0,tba:false,
+    }))});
+    const anticipated = await loadExplore('best-of-year');
+    expect(anticipated.items.map(item=>item.rawgId)).toEqual([9801,9803]);
+    expect(anticipated.items[0].releaseTiming).toEqual({precision:'year',value:'2099'});
+    expect((await loadExplore('best-of-year',1,20,2026,'action','confirmed')).items.map(item=>item.rawgId)).toEqual([9803]);
+    expect((await loadExplore('best-of-year',1,20,2026,'action','with-early-access')).count).toBe(3);
+    expect(state.dates).not.toHaveBeenCalled();
+  });
   it('ranks direct intent separately from additions before pagination and excludes missing counts', async () => {
     const counts = [0, undefined, 4, 17, 4, -2, 2.5, 31];
     state.upcoming.mockResolvedValue({count:counts.length, results:counts.map((toplay, index) => ({
@@ -216,7 +232,7 @@ describe('Explore catalogue regressions', () => {
       released, releaseWindow: '2099', releaseTiming: { precision: 'year', value: '2099' },
     });
     const december = await loadExplore('best-of-year', 1, 20, 2099, 'action', 'default', '', undefined,
-      { snapshotOnly: true, releaseMonth: '2099-12' });
+      { snapshotOnly: true, calendar: true, releaseMonth: '2099-12' });
     expect(december.items).toHaveLength(1);
     expect(december.items[0]).toMatchObject({ slug: 'confirmed-day', released, releaseTiming: { precision: 'day', value: released } });
   });
@@ -297,7 +313,8 @@ describe('Explore catalogue regressions', () => {
     state.upcoming.mockRejectedValue(new Error('Provider unavailable'));
     state.rows=[{id:'1',slug:'released',title:'Released',release_date:'2020-09-17',release_status:'released',tags:['Early Access'],genres:[],cover_image:'poster.jpg'},
       {id:'2',slug:'awaiting',title:'Awaiting',release_date:'2099-01-01',release_status:null,tags:['Early Access'],genres:[],cover_image:'poster.jpg'}];
-    const result=await loadExplore('best-of-year');
+    expect((await loadExplore('best-of-year')).items).toEqual([]);
+    const result=await loadExplore('best-of-year',1,20,2026,'action','with-early-access');
     expect(result.items.map(item=>item.slug)).toEqual(['awaiting']);
     expect(result.items[0]).toMatchObject({added:0,toplay:0,metricSource:'catalogue'});
   });
@@ -310,8 +327,8 @@ describe('Explore catalogue regressions', () => {
   });
   it('never substitutes Verdict when RAWG ranking is unavailable', async () => {
     vi.stubEnv('NEXT_PUBLIC_VERDICT_CHARTS','1');
-    await expect(loadExplore('all-time')).rejects.toThrow('RAWG offline');
-    await expect(loadExplore('popular-in-year', 1, 20, 2025, 'action', 'default')).rejects.toThrow('RAWG offline');
+    await expect(loadExplore('all-time')).rejects.toThrow('Saved community ranking unavailable');
+    await expect(loadExplore('popular-in-year', 1, 20, 2025, 'action', 'default')).rejects.toThrow('Saved community ranking unavailable');
   });
   it('uses deterministic slug tie breaks', () => {
     const items = [{ name:'Same', slug:'b' }, { name:'Same', slug:'a' }] as RawgListGameItem[];

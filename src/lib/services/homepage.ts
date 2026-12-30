@@ -1672,7 +1672,10 @@ export async function fetchHomepageData(): Promise<HomepageData> {
   const trending = trendingCandidates.slice(0, HOMEPAGE_RAIL_TARGET);
   claim(trending, HOMEPAGE_RAIL_TARGET, "trending");
   const topRated = claim(topRatedRaw, HOMEPAGE_RAIL_TARGET, "topRated");
-  const newReleases = claim(newReleaseCandidates, HOMEPAGE_RAIL_TARGET, "newReleases")
+  let unrated = 0;
+  const admittedReleases = newReleaseCandidates.filter(game => !wasClaimed(game) &&
+    ((!game.isProvisional && game.verdictLabel !== 'NOT YET RATED' && game.score > 0 && game.reviewCount > 0) || ++unrated <= 4));
+  const newReleases = claim(admittedReleases, HOMEPAGE_RAIL_TARGET, "newReleases")
     .sort((a, b) => b.releaseDate.localeCompare(a.releaseDate));
   const exclusiveRecommendations = withoutShownEditions(
     recsRaw.filter(game => !wasClaimed(game)), [...hero, ...trending, ...topRated, ...newReleases],

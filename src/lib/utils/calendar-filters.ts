@@ -16,7 +16,8 @@ export type EventKind = keyof typeof eventKinds;
 export type EventSelection = { notable: boolean; kind: EventKind };
 export function eventSelection(params: URLSearchParams): EventSelection {
   const value = params.get('event') || '';
-  return { notable: params.get('show') === 'notable',
+  const windowed = ['week', 'last30'].includes(params.get('range') ?? '');
+  return { notable: params.get('show') === 'notable' || windowed && params.get('show') !== 'all',
     kind: Object.hasOwn(eventKinds, value) ? value as EventKind : 'all' };
 }
 
@@ -73,6 +74,7 @@ export function calendarDestination(month: string, platform: Platform | 'All', f
   if (future && range !== 'last30') params.set('from', 'today');
   if (view !== 'All') params.set('status', view.toLowerCase());
   if (selection?.notable) params.set('show', 'notable');
+  else if (range && selection) params.set('show', 'all');
   if (selection && selection.kind !== 'all') params.set('event', selection.kind);
   return params.size ? '/calendar?' + params : '/calendar';
 }

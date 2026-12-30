@@ -15,6 +15,7 @@ import type { Game, Platform } from "@/lib/types";
 import { PLATFORM_FILTER_OPTIONS, platformFilterIcon } from "@/components/ui/PlatformIcon";
 import { PenLine, Star, ThumbsUp, ThumbsDown, Search, MessageSquare, ChevronLeft, ChevronRight, PenSquare } from "lucide-react";
 import GradientText from "@/components/ui/GradientText";
+import { GameSuggestion, exactTitlesFirst } from '@/components/GameSuggestion';
 import { OrientedCardImage } from "@/components/CatalogueCardArtwork";
 import { useAuth } from "@/hooks/useAuth";
 import { cn, formatDate } from "@/lib/utils";
@@ -91,7 +92,7 @@ export default function ReviewsPage() {
   });
 
   const suggestions = suggest
-    ? suggestionsQuery.data?.items ?? [] : [];
+    ? exactTitlesFirst(suggestionsQuery.data?.items ?? [], debouncedSteamQuery) : [];
 
   function selectSteamGame(game: Game) {
     setSteamGameQuery(game.title);
@@ -315,10 +316,7 @@ export default function ReviewsPage() {
                       }}
                       className="w-full flex items-center gap-2.5 px-3 py-2 text-left hover:bg-surface-2 focus-visible:bg-surface-2 transition-colors text-sm"
                     >
-                      <span className="relative w-6 catalogue-poster-frame shrink-0 rounded overflow-hidden">
-                        <OrientedCardImage layout="portrait" image={game.coverImage ?? null} title={game.title} sizes="24px" />
-                      </span>
-                      <span className="text-foreground truncate">{game.title}</span>
+                      <GameSuggestion game={game} />
                       {game.score > 0 && (
                         <span className="ml-auto text-[10px] text-tertiary shrink-0">{game.score}</span>
                       )}

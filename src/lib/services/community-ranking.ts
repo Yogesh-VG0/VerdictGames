@@ -1,6 +1,5 @@
 import { eligibleHeroDiscoveryItems } from '@/lib/utils/homepageHero';
 import { compactPublicCache } from './compact-public-cache';
-import { getRawgCommunityRanking } from '@/lib/external/rawg';
 import { getServerSupabase } from '@/lib/supabase/server';
 import { isUpcomingSnapshot } from '@/lib/external/rawg-snapshot.mjs';
 
@@ -16,18 +15,14 @@ export async function readStoredCommunityRanking(type:'all-time'|'popular-in-yea
         && Date.parse(data.fetched_at)<=Date.now()) {
         stored={results:data.payload.results,fetchedAt:data.fetched_at};
       }
-    } catch { /* Try RAWG directly if the durable cache cannot be read. */ }
+    } catch { /* The scheduled publisher will retry. */ }
   }
   return stored;
 }
 async function read(type:'all-time'|'popular-in-year',year:number) {
   const stored=await readStoredCommunityRanking(type,year);
-  if(stored && Date.now()-Date.parse(stored.fetchedAt)<21600_000)return stored;
-  try {
-    const value=await getRawgCommunityRanking(type,year);
-    if(!value.complete || !isUpcomingSnapshot(value))throw new Error('Incomplete community ranking');
-    return {results:value.results,fetchedAt:new Date().toISOString()};
-  } catch(error) {if(stored)return stored;throw error;}
+  if (!stored) throw new Error('Saved community ranking unavailable');
+  return stored;
 }
 // Key the release window by the same UTC day used to choose the hero.
 // Keep every eligible row. The upcoming feed wins duplicate IDs and may

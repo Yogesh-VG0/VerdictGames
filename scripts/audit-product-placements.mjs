@@ -7,6 +7,13 @@ import { editorialExclusion, hasEditorialContract } from '../src/lib/utils/edito
 import { GAME_DETAIL_SLUG_REDIRECTS } from '../src/lib/utils/game-slug-redirects.mjs';
 import { isLegacySharedSteamListing } from '../src/lib/utils/steam-identity.mjs';
 
+// Replay scoped, public placement captures without contacting production or any provider.
+if (process.argv[2]==='--saved') {
+  const {runSaved}=await import('./lib/saved-placements.mjs');
+  await runSaved(process.argv[3],process.argv[4]);
+  process.exit(process.exitCode??0);
+}
+
 const [input, snapshot, output, evidencePath] = process.argv.slice(2);
 if (!input || !snapshot || !output) throw new Error('Supply a surface capture, projected D1 snapshot, and output directory.');
 await mkdir(output, { recursive: true });
@@ -188,7 +195,11 @@ for (const slug of canonicalSlugs) {
 }
 
 const placements = [];
+import { checkSurface } from './lib/placement-rules.mjs';
+const coverage = [];
 function append(surface, records, contract, observedAt) {
+  const params=receipt.receipts.find(item=>item.name===surface)?.filters??{};
+  coverage.push({surface,params,alerts:checkSurface(surface,records,catalogue,today,params)});
   const seen = new Set();
   for (const [index, value] of (records ?? []).entries()) {
     const item = value.game ?? value;
@@ -385,6 +396,9 @@ const summary = {
   aliases: Object.entries(GAME_DETAIL_SLUG_REDIRECTS).map(([alias, target]) => ({ alias, target, targetAdmitted: canonicalSlugs.has(target), collision: canonicalSlugs.has(alias) })),
 };
 await Promise.all([
+  writeFile(join(output, 'surface-checks.json'), JSON.stringify({coverage,
+    absent:[...(receipt.expectedSurfaces??[]),...receipt.receipts.map(item=>item.name).filter(s=>s!=='sitemap-catalogue')]
+      .filter(name=>!coverage.some(x=>x.surface===name||x.surface.startsWith(name+':')))},null,2)),
   writeFile(join(output, 'summary.json'), JSON.stringify(summary, null, 2)),
   writeFile(join(output, 'routes.json'), JSON.stringify(routeInventory, null, 2)),
   writeFile(join(output, 'catalogue.ndjson'), lines(review)),
