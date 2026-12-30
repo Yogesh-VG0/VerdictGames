@@ -8,8 +8,7 @@ import {
 
 export const revalidate = 300;
 export const maxDuration = 15;
-// This route depends on an external provider. Keep its CDN/data cache, but do
-// not make a provider outage block a production build.
+// Serve the cached saved catalogue independently of the build.
 export const dynamic = "force-dynamic";
 
 if (GX_FEEDS_REVALIDATE_SECONDS !== revalidate) {

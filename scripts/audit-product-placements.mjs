@@ -188,7 +188,11 @@ for (const slug of canonicalSlugs) {
 }
 
 const placements = [];
+import { checkSurface } from './lib/placement-rules.mjs';
+const coverage = [];
 function append(surface, records, contract, observedAt) {
+  const params=receipt.receipts.find(item=>item.name===surface)?.filters??{};
+  coverage.push({surface,params,alerts:checkSurface(surface,records,catalogue,today,params)});
   const seen = new Set();
   for (const [index, value] of (records ?? []).entries()) {
     const item = value.game ?? value;
@@ -385,6 +389,9 @@ const summary = {
   aliases: Object.entries(GAME_DETAIL_SLUG_REDIRECTS).map(([alias, target]) => ({ alias, target, targetAdmitted: canonicalSlugs.has(target), collision: canonicalSlugs.has(alias) })),
 };
 await Promise.all([
+  writeFile(join(output, 'surface-checks.json'), JSON.stringify({coverage,
+    absent:[...(receipt.expectedSurfaces??[]),...receipt.receipts.map(item=>item.name).filter(s=>s!=='sitemap-catalogue')]
+      .filter(name=>!coverage.some(x=>x.surface===name||x.surface.startsWith(name+':')))},null,2)),
   writeFile(join(output, 'summary.json'), JSON.stringify(summary, null, 2)),
   writeFile(join(output, 'routes.json'), JSON.stringify(routeInventory, null, 2)),
   writeFile(join(output, 'catalogue.ndjson'), lines(review)),

@@ -72,7 +72,7 @@ function FreeGameCard({ game, priority = false }: { game: GXFreeGame; priority?:
             )}
           >
             <ExternalLink className="w-3 h-3" />
-            Play Free
+            {game.ctaLabel || 'Play Free'}
           </a>
         )}
       </div>
@@ -216,6 +216,13 @@ export default function FreeToPlayPage() {
     return result;
   }, [topGames, selectedGenre, selectedService]);
 
+  const [paging, setPaging] = useState({ genre: 'All', page: 1 });
+  const pages = Math.max(1, Math.ceil(filteredFree.length / 20));
+  const page = paging.genre === selectedGenre ? Math.min(paging.page, pages) : 1;
+  function goToPage(page: number) {
+    setPaging({ genre: selectedGenre, page });
+    document.getElementById('free-results')?.focus();
+  }
   const isLoading = activeTab === "free" ? freeLoading : topLoading;
   const filteredCount = activeTab === "free" ? filteredFree.length : filteredSubs.length;
 
@@ -320,9 +327,9 @@ export default function FreeToPlayPage() {
           </button>
         </div>
       ) : (
-        <div className="discovery-grid grid grid-cols-2 gap-3 sm:gap-4">
+        <div id="free-results" tabIndex={-1} className="discovery-grid grid grid-cols-2 gap-3 sm:gap-4">
           {activeTab === "free"
-            ? filteredFree.map((game, i) => (
+            ? filteredFree.slice((page - 1) * 20, page * 20).map((game, i) => (
                 <div key={game.id}>
                   <FreeGameCard game={game} priority={i < 2} />
                 </div>
@@ -334,13 +341,17 @@ export default function FreeToPlayPage() {
               ))}
         </div>
       )}
-
+      {activeTab === 'free' && pages > 1 && <nav aria-label="Free games pages" className="flex justify-center items-center gap-3 py-4">
+        <button className="min-h-11 px-3 disabled:opacity-50" disabled={page === 1} onClick={() => goToPage(page - 1)}>Previous</button>
+        <span aria-live="polite">Page {page} of {pages}</span>
+        <button className="min-h-11 px-3 disabled:opacity-50" disabled={page === pages} onClick={() => goToPage(page + 1)}>Next</button>
+      </nav>}
         </div>
       </div>
 
       {/* Attribution */}
       <p className="text-center text-[10px] text-tertiary pt-4">
-        Game data powered by <a href="https://gxcorner.games" target="_blank" rel="noopener noreferrer" className="text-accent underline underline-offset-2">GX Corner</a>
+        {activeTab === "free" ? "Saved catalogue and official store listings. Updated daily. Availability varies by region." : <>Game data powered by <a href="https://gxcorner.games" target="_blank" rel="noopener noreferrer" className="text-accent underline underline-offset-2">GX Corner</a></>}
       </p>
     </div>
   );

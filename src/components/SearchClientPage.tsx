@@ -2,7 +2,8 @@
 
 import { dealSortOptions, orderDeals, type DealsSortMode } from "@/lib/utils/deal-order";
 import { preferredScrollBehavior } from '@/lib/utils/motion';
-import { ExploreHeader } from './ExploreNavigation';
+import SearchSuggestions from './SearchSuggestions';
+import { ExploreHeader, ExploreSidebar } from './ExploreNavigation';
 import DiscoverySidebar from './DiscoverySidebar';
 import LayoutToggle from './ui/LayoutToggle';
 import { isExploreChart } from '@/lib/utils/explore-filters';
@@ -221,6 +222,7 @@ function SearchClientPageContent({
     } catch { /* Keep the in-memory selection. */ }
   }
   const [query, setQuery] = useState(initialState.games.query);
+  const [suggesting, setSuggesting] = useState(false);
   const [debouncedQuery, setDebouncedQuery] = useState(initialState.games.query);
   const [platform, setPlatform] = useState<Platform | "All">(initialState.games.platform);
   const [genre, setGenre] = useState(initialState.games.genre);
@@ -632,7 +634,8 @@ function SearchClientPageContent({
           : sort === 'top-rated' ? 'High scores, review depth, activity and recency.'
           : sort === 'most-reviewed' ? 'Ordered by qualifying review count.'
           : sort === 'hidden-gems' ? 'Highly rated games with 100–999 qualifying reviews.'
-          : sort === 'upcoming' ? 'Upcoming launches in release order.' : undefined}
+          : sort === 'upcoming' ? 'Upcoming launches in release order.'
+          : sort === 'trending' ? (activeActivity?.description ?? 'Steam player activity over 24 hours.').split('. ')[0].replace(/\.?$/, '.') : undefined}
         platform={platform} sort={sort} activity={activity}
         activeHref={normalizedPagePath} scopedHref={scopedHref} /> :
       <div className="flex flex-wrap items-center gap-x-7 gap-y-2">
@@ -665,11 +668,14 @@ function SearchClientPageContent({
           </svg>
           <input
             id="search-games-query"
+            onBlur={() => setSuggesting(false)}
+            onKeyDown={event => { if (event.key === 'Enter') setSuggesting(false); }}
             name="query"
             type="search"
             value={query}
             onChange={(e) => {
               setQuery(e.target.value);
+              setSuggesting(true);
               if (discovery && e.target.value.trim()) {
                 setMode(undefined);
                 setMinReviews(undefined);
@@ -683,6 +689,9 @@ function SearchClientPageContent({
             className="w-full h-11 pl-10 pr-4 text-sm rounded-xl border border-border bg-surface-2 text-foreground placeholder:text-tertiary focus:outline-none focus:border-accent/50 focus:ring-1 focus:ring-accent/20 transition-all"
             autoFocus={false}
           />
+          {suggesting && query.trim().length >= 2 && query.trim() === debouncedQuery.trim() && !isFetching && (
+            <SearchSuggestions key={query} inputId="search-games-query" query={query} results={games} close={() => setSuggesting(false)} />
+          )}
           {query !== debouncedQuery && (
             <div className="absolute right-3 top-1/2 -translate-y-1/2">
               <div className="flex gap-0.5">
@@ -698,7 +707,9 @@ function SearchClientPageContent({
 
       {browseTab === "games" && (
       <div className="discovery-layout">
-      <div className={explore ? "min-w-0 lg:sticky lg:top-20 lg:max-h-[calc(100dvh-6rem)] lg:space-y-5 lg:overflow-y-auto lg:[scrollbar-width:thin] lg:[&_.discovery-sidebar]:static! lg:[&_.discovery-sidebar]:max-h-none!" : "contents"}>
+      {explore && <ExploreSidebar platform={platform} sort={sort} activity={activity}
+        activeHref={normalizedPagePath} scopedHref={scopedHref} />}
+      <div className={explore ? "explore-content min-w-0 space-y-5" : "contents"}>
             <DiscoverySidebar label="Game filters" count={activeFilterCount} onClear={() => setDraft({ platform: 'All', monetization: 'All', genre: '', year: '', advanced: {}, minReviews: undefined, mode: undefined })}
         draft={{ begin: () => setDraft(applied), cancel: () => setDraft(null), error: draftError || undefined,
           apply: () => {
@@ -883,7 +894,6 @@ function SearchClientPageContent({
         {(activeGameFilters || discoveryError) && <button type="button" className={cn(RESET_FILTERS_BUTTON_CLASS, 'max-lg:hidden')}
           onClick={clearGameFilters}>{explore ? 'Clear filters' : 'Clear search and filters'}</button>}
       </DiscoverySidebar>
-      </div>
       <div className="min-w-0 space-y-5">
       {process.env.NEXT_PUBLIC_VERDICT_CHARTS === '1' && chartFor(sort) && !!games.length && !isFetching && !searchErrorMessage && (
         <StudioPicker key={searchApiPath} games={games} select={(role, name) => {
@@ -1063,6 +1073,7 @@ function SearchClientPageContent({
             </motion.div>
           ) : null}
         </AnimatePresence>
+      </div>
       </div>
       </div>
       )}

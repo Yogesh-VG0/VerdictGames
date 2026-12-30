@@ -458,17 +458,27 @@ try {
         }
         if (name === 'explore') {
           const chooser = page.getByRole('button', { name: 'Explore collections', exact: true });
-          await chooser.click();
           const sheet = page.getByRole('dialog', { name: 'Explore' });
-          await sheet.waitFor();
-          const collections = sheet.getByRole('navigation', { name: 'Explore collections' });
+          if (width < 1024) {
+            await chooser.click();
+            await sheet.waitFor();
+          } else {
+            assert.equal(await chooser.count(), 0);
+          }
+          const collections = page.getByRole('navigation', { name: 'Explore collections' });
+          for (const group of ['Discover', 'Releases', 'Platforms']) {
+            await collections.getByRole('heading', { name: group, exact: true }).waitFor();
+          }
+          assert.equal(await collections.locator('[aria-current="page"]').count(), 1);
           const genre = collections.getByRole('link', { name: 'By Genre', exact: true });
           await genre.focus();
           const rect = await genre.boundingBox();
           assert.ok(rect && rect.x >= 0 && rect.x + rect.width <= width + 1, 'Every Explore collection is reachable by keyboard');
-          await page.keyboard.press('Escape');
-          await sheet.waitFor({ state: 'hidden' });
-          assert.equal(await chooser.evaluate(node => node === document.activeElement), true, 'Collection sheet restores focus');
+          if (width < 1024) {
+            await page.keyboard.press('Escape');
+            await sheet.waitFor({ state: 'hidden' });
+            assert.equal(await chooser.evaluate(node => node === document.activeElement), true, 'Collection sheet restores focus');
+          }
         }
         if (name === 'calendar') {
           assert.equal(await page.getByText(/ROG:.*campaign|ProArt Masters Talks|ASUS OLED campaign/i).count(), 0, 'Calendar excludes known non-game advertising');

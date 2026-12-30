@@ -8,7 +8,7 @@ import { ArrowLeftRight, Search, X } from "lucide-react";
 import { searchGames } from "@/lib/api";
 import type { Game } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { OrientedCardImage } from "@/components/CatalogueCardArtwork";
+import { GameSuggestion, exactTitlesFirst } from "@/components/GameSuggestion";
 
 function GameSearchInput({ value, selectedTitle, onSelect, placeholder, inputId, inputName, busy, other }: {
   value: string;
@@ -43,8 +43,8 @@ function GameSearchInput({ value, selectedTitle, onSelect, placeholder, inputId,
   });
   // Preserve relevance for partial matches, but prefer the title the player typed
   // over a more popular sequel. Keep the shared query cache in its original order.
-  const exactTitle = (game: Game) => Number(game.title.trim().toLowerCase() === query.trim().toLowerCase());
-  const suggestions = suggest ? results?.items.filter(game => game.slug !== other && !game.isPreview).sort((a, b) => exactTitle(b) - exactTitle(a)).slice(0, 6) ?? [] : [];
+  const suggestions = suggest ? exactTitlesFirst(results?.items ?? [], query)
+    .filter(game => game.slug !== other && !game.isPreview).slice(0, 6) : [];
   const active = position === "last" ? suggestions.length - 1 : position;
   const activeOptionId = open && suggestions[active] ? `${inputId}-option-${active}` : undefined;
   useEffect(() => {
@@ -123,13 +123,7 @@ function GameSearchInput({ value, selectedTitle, onSelect, placeholder, inputId,
               onClick={() => choose(g)}
               className={cn('flex items-center gap-3 w-full px-3 py-2.5 text-left hover:bg-surface-2 transition-colors', active === index && 'bg-elevated')}
             >
-              <div className="relative w-8 catalogue-poster-frame rounded-lg overflow-hidden shrink-0 bg-surface-2">
-                <OrientedCardImage layout="portrait" image={g.coverImage ?? null} title={g.title} sizes="32px" />
-              </div>
-              <div className="min-w-0">
-                <p className="text-sm font-medium text-foreground [overflow-wrap:anywhere]">{g.title}</p>
-                <p className="text-xs text-secondary">{[g.releaseDate?.slice(0, 4), g.developer].filter(Boolean).join(" · ")}</p>
-              </div>
+              <GameSuggestion game={g} />
             </button>
           ))}
         </div>

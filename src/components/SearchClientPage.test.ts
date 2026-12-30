@@ -41,6 +41,12 @@ it.each([
     const html = renderToStaticMarkup(createElement(QueryClientProvider, { client: new QueryClient() }, page));
     expect(html).toMatch(/<button[^>]*aria-haspopup="dialog"[^>]*>.*?Explore collections.*?<\/button>/);
     expect(html).toContain('aria-label="Explore collections"');
+    for (const group of ['Discover', 'Releases', 'Platforms', 'Studios']) {
+      expect(html).toContain('>' + group + '</h3>');
+    }
+    expect(html).toContain('Popular Coming Soon');
+    expect(html).not.toContain('Most Wishlisted');
+    expect(html.indexOf('aria-label="Explore collections"')).toBeLessThan(html.indexOf('aria-label="Game filters"'));
     expect(html).toContain('aria-label="Game filters"');
     expect(html).not.toContain('aria-label="Browse collections"');
     expect(html).not.toContain('href="/search?sort=');

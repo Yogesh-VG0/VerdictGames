@@ -10,10 +10,10 @@ const cases: RawgListType[] = ['best-of-year', 'popular-in-year', 'all-time', 'r
 const read = (params: Record<string, string>, year = 2026) => parseExploreFilters(key => params[key] ?? null, year);
 
 describe('Explore public filters', () => {
-  it('defaults Best by Year to review volume and keeps explicit community ranking', () => {
-    expect(read({type:'popular-in-year'})).toMatchObject({year:2025,sort:'popular'});
+  it('defaults Best by Year to Verdict ranking and keeps explicit community ranking', () => {
+    expect(read({type:'popular-in-year'})).toMatchObject({year:2025,sort:'rating'});
     expect(read({type:'popular-in-year',sort:'default'}).sort).toBe('default');
-    expect(read({type:'popular-in-year',sort:'invalid'}).sort).toBe('popular');
+    expect(read({type:'popular-in-year',sort:'invalid'}).sort).toBe('rating');
   });
   it('defaults to RAWG on all-time platform and pagination routes even with Verdict charts enabled',()=>{
     const previous=process.env.NEXT_PUBLIC_VERDICT_CHARTS;
@@ -22,7 +22,7 @@ describe('Explore public filters', () => {
       const route={type:'all-time',page:'3',platform:'PlayStation 5'};
       expect(read(route)).toMatchObject({...route,page:3,sort:'default'});
       expect(read({...route,sort:'rating'}).sort).toBe('rating');
-      expect(read({type:'popular-in-year',year:'2021'}).sort).toBe('popular');
+      expect(read({type:'popular-in-year',year:'2021'}).sort).toBe('rating');
     } finally {
       if(previous===undefined)delete process.env.NEXT_PUBLIC_VERDICT_CHARTS;
       else process.env.NEXT_PUBLIC_VERDICT_CHARTS=previous;
@@ -115,9 +115,9 @@ it('rotates the completed-year chart at UTC midnight while preserving explicit h
     const annual = (year?: string) => parseExploreFilters(key => key === 'type' ? 'popular-in-year' : key === 'year' ? year ?? null : null);
     vi.setSystemTime(new Date('2026-12-31T23:59:59.999Z'));
     const before = annual();
-    expect(before).toMatchObject({ year: 2025, sort: 'popular' });
+    expect(before).toMatchObject({ year: 2025, sort: 'rating' });
     vi.setSystemTime(new Date('2027-01-01T00:00:00.000Z'));
-    expect(annual()).toMatchObject({ year: 2026, sort: 'popular' });
+    expect(annual()).toMatchObject({ year: 2026, sort: 'rating' });
     expect(annual('2025')).toEqual(before);
     expect(annual('2027').year).toBe(2027);
     expect(exploreFilterKey(annual())).not.toBe(exploreFilterKey(before));

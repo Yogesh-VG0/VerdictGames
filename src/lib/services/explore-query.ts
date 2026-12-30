@@ -86,7 +86,7 @@ export async function readCataloguePage(type:RawgListType, year:number, genre:st
   try {
     const currentYear=Number(day.slice(0,4));
     const commonYear=type!=='popular-in-year' || year>=currentYear-2 && year<=currentYear;
-    const read=commonYear && page<=3 && pageSize===20 && platform==='' && sort==='default' ? cached : readSharedPage;
+    const read=commonYear && page<=3 && pageSize===20 && platform==='' && (sort==='default' || type==='popular-in-year' && sort==='rating') ? cached : readSharedPage;
     return await read(type,type==='popular-in-year'?year:0,type==='genre'?genre:'',platform,sort,page,pageSize,day);
   } catch (error) {
     if (!(error instanceof MissingCatalogueQuery)) throw error;

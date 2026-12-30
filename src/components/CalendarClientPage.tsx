@@ -302,7 +302,13 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
     }
     return result;
   },[byPlatform,today]);
-  const games = view==='All' ? byPlatform : groups[view];
+  const games = useMemo(() => {
+    const entries = view === 'All' ? byPlatform : groups[view];
+    // Keep the date headings chronological, including across page boundaries.
+    return range && !selection.notable ? [...entries].sort((a, b) =>
+      (a.releaseDate || 'TBA').slice(0, 10).localeCompare((b.releaseDate || 'TBA').slice(0, 10))
+      || Number(isNotableRelease(b)) - Number(isNotableRelease(a))) : entries;
+  }, [byPlatform, groups, range, selection.notable, view]);
   const grouped = useMemo(() => {
     if (!games.length) return {} as Record<string, CalendarGame[]>;
     const map: Record<string, CalendarGame[]> = {};
@@ -433,7 +439,7 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
         <nav aria-label="Calendar period" className="flex flex-wrap items-center gap-1 text-sm max-[416px]:text-xs max-[416px]:[&>*]:px-1 max-[416px]:gap-0.5">
           {([undefined, 'week', 'last30'] as const).map((period,i)=>(
             <Link prefetch={false} key={i} aria-current={range===period?'page':undefined}
-              href={calendarDestination(currentMonth,selectedPlatform,period==='last30'?false:future,period,view,false,selection)}
+              href={calendarDestination(currentMonth,selectedPlatform,period==='last30'?false:future,period,view,false,period !== range ? { ...selection, notable: Boolean(period) } : selection)}
               className={`inline-flex min-h-11 items-center rounded-xl px-2 sm:px-3 font-medium ${range===period?'bg-accent/10 text-accent':'text-secondary hover:bg-surface hover:text-foreground'}`}>
               {['Monthly','This week','Last 30 days'][i]}
             </Link>
@@ -532,12 +538,12 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
         </div>
         <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
         <div role="group" aria-label="Release highlights" className="inline-flex w-full items-center gap-2 sm:w-auto">
-          {[false, true].map(highlights =>
+          {(range ? [true, false] : [false, true]).map(highlights =>
             <button type="button" key={String(highlights)}
               className={`min-h-11 flex-1 whitespace-nowrap border-b-2 px-1 text-sm font-semibold sm:px-2 ${highlights === selection.notable ? 'border-accent text-accent' : 'border-transparent text-secondary hover:text-foreground'}`}
               aria-pressed={highlights === selection.notable}
               onClick={() => changeFilters(selectedPlatform, future, view, {...selection, notable: highlights})}>
-              {highlights ? 'Notable releases' : 'All releases'}
+              {highlights ? 'Notable releases' : range ? 'Show all' : 'All releases'}
               {!isMonthLoading && <span className="ml-1 tabular-nums">{highlights ? notable.length : eligible.length}</span>}
             </button>)}
         </div>
@@ -580,7 +586,7 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
           </div>
         </div>
         </div>
-        {selection.notable && <p className="mt-1 text-xs text-secondary">Featured, trending and multi-platform launches.</p>}
+        {(range || selection.notable) && <p className="mt-1 text-xs text-secondary">Notable releases include featured, trending and multi-platform launches.</p>}
         {future && <p className="mt-1 text-xs text-secondary">Includes today, {formatCalendarMetaDate(today)} UTC. Dates may change.</p>}
       </div>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">

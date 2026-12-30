@@ -30,7 +30,19 @@ export type SortOption = "relevance" | "newest" | "upcoming" | "recently-added" 
 
 export type LibraryStatus = "wishlist" | "playing" | "completed" | "dropped" | "paused";
 
+export interface Discovery {
+  type?: string;
+  themes: string[];
+  modes: string[];
+  perspectives: string[];
+  series: string[];
+  related: {kind:string; name:string}[];
+  stores: string[];
+  similar: number[];
+  interest: number;
+}
 export interface Game {
+  discovery?: Discovery;
   releaseDateTba?: boolean;
   releaseTiming?: import('./utils/release-timing').ReleaseTiming;
   originalEarlyAccessDay?: string;

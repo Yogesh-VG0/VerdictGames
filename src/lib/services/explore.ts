@@ -1,3 +1,4 @@
+import { visibleCatalogueGame } from '@/lib/catalogue-withdrawal-fallback';
 import { hasDisputedSteamEdition } from '../utils/steam-identity.mjs';
 import { compactPublicCache } from './compact-public-cache';
 import { projectExploreRow, catalogueGenreDefinition } from './explore-projection';
@@ -5,7 +6,7 @@ import { removedFreeOffer } from '../utils/reviewed-game-metadata.mjs';
 import { movedReleases, reconcileStoreRelease } from '../utils/store-release-history.mjs';
 import { getPublicSupabase } from '@/lib/supabase/public';
 import { isPublicSafeGame, isPublicSafeRawgGame } from '@/lib/utils/publicSafety';
-import { readUpcomingSnapshot as readUpcoming, readPublishedOnly, readCalendarUpcomingSnapshot } from '@/lib/services/upcoming-snapshot';
+import { readPublishedOnly, readCalendarUpcomingSnapshot } from '@/lib/services/upcoming-snapshot';
 import { selectCatalogueArtwork } from '@/lib/utils/artwork';
 import { matchReviewedCatalogueRelease } from './reviewed-catalogue-releases';
 import { reviewedUpcomingArtwork } from '@/lib/utils/reviewed-upcoming-artwork';
@@ -54,7 +55,7 @@ const readUpcomingMatches = compactPublicCache(async (ids:number[], includeRevie
 // Small independently cached chunks stay below Next's 2MB cache-entry limit.
 // Descriptions are used for safety/edition checks, then excluded from the cache.
 const fetchCatalogueChunk = async (type: RawgListType, year: number, genre: string, day: string, offset: number) => {
-  const since = new Date(`${day}T00:00:00Z`); since.setUTCDate(since.getUTCDate() - 29);
+  const since = new Date(`${day}T00:00:00Z`); since.setUTCDate(since.getUTCDate() - 83);
     let query = getPublicSupabase().from('games').select(columns);
     if (type === 'recent' && process.env.VERCEL_ENV) {
       const { checkedExclusions } = await import('./public-verdict-ranks');
@@ -82,7 +83,7 @@ const fetchCatalogueChunk = async (type: RawgListType, year: number, genre: stri
       && (!['all-time','popular-in-year','recent'].includes(type) || !hasEarlyAccessSignal(row) && !hasUnreleasedStatus(row)))
       .map((row: GameRow) => ({ ...row, description: '' })), fetchedAt: new Date().toISOString() };
 };
-const readRecentChunk = compactPublicCache(fetchCatalogueChunk, ['explore-recent-v2'], { revalidate: 300, tags: ['public-explore'] });
+const readRecentChunk = compactPublicCache(fetchCatalogueChunk, ['explore-recent-v3'], { revalidate: 21600, tags: ['public-explore'] });
 const readCatalogueChunk = compactPublicCache(fetchCatalogueChunk, ['explore-catalogue-chunk-v6'], { revalidate: 21600 });
 
 async function readCataloguePool(type: RawgListType, year: number, genre: string, day: string) {
@@ -102,15 +103,15 @@ async function readCataloguePool(type: RawgListType, year: number, genre: string
 }
 
 const definitions: Record<RawgListType, string> = {
-  'best-of-year': 'Saved upcoming games and Early Access titles awaiting full release. Release dates may change.',
+  'best-of-year': 'Saved upcoming games. Release dates may change.',
   'popular-in-year': 'Released games from the selected year with at least 100 reviews. Verdict ranking balances scores with review confidence; popularity uses review volume. Alphabetical and date options use the selected order.',
   'all-time': 'VerdictGames Top 250: released primary games with at least 100 reviews, ordered by confidence-weighted Verdict ranking. Editions are deduplicated.',
-  recent: 'Catalogue releases from the last 30 UTC days, including today. Calendar also lists scheduled dates and later platform launches. Added to catalogue uses the date the record was added.',
+  recent: 'Catalogue releases from the last 12 weeks ranked by review volume, including today. Calendar also lists scheduled dates and later platform launches. Added to catalogue uses the date the record was added.',
   genre: catalogueGenreDefinition,
 };
 
 export function sortExploreItems(items: RawgListGameItem[], sort: ExploreSort, type: RawgListType) {
-  const selected = sort === 'default' ? type === 'recent' ? 'newest' : type === 'best-of-year' || type === 'genre' ? 'popular' : 'rating' : sort;
+  const selected = sort === 'default' ? type === 'recent' ? 'popular' : type === 'best-of-year' || type === 'genre' ? 'popular' : 'rating' : sort;
   return [...items].sort((a, b) => {
     let result = 0;
     if (selected === 'name-asc') result = a.name.localeCompare(b.name);
@@ -120,11 +121,18 @@ export function sortExploreItems(items: RawgListGameItem[], sort: ExploreSort, t
     if (selected === 'newest') result = (b.released || '').localeCompare(a.released || '');
     if (selected === 'oldest') result = (a.released || '9999').localeCompare(b.released || '9999');
     if (selected === 'added') result = (b.catalogueAdded || '').localeCompare(a.catalogueAdded || '');
-    return result || a.slug.localeCompare(b.slug);
+    return result || (selected === 'popular' && type === 'recent' ? (b.released || '').localeCompare(a.released || '') : 0) || a.slug.localeCompare(b.slug);
   });
 }
 
 export type ExplorePhase = 'snapshot' | 'matches' | 'catalogue_query' | 'legacy_pool';
+// A broad secondary Adventure tag does not make a role-playing campaign an adventure title.
+export function genrePlacement(genre:string, genres:readonly string[] | null, tags:readonly string[] | null) {
+  if(genre!=='adventure') return true;
+  return ![...(genres??[]),...(tags??[])].some(value=>/^(?:CRPG|Computer RPG|Turn[- ]based RPG|Tactical RPG|Party[- ]based RPG|Role-playing game)$/i.test(value))
+    && !(genres?.includes('RPG') && genres.indexOf('RPG') < genres.indexOf('Adventure'));
+}
+
 export async function loadExplore(type: RawgListType, page = 1, pageSize = 20, year = new Date().getUTCFullYear() - 1, genre = 'action', sort: ExploreSort = defaultExploreSort(type), platform = '', onTiming?: (phase: ExplorePhase, milliseconds: number) => void, options?: { snapshotOnly?: boolean; publishedOnly?: boolean; releaseMonth?: string; calendar?: boolean }): Promise<RawgListResponse> {
   const communityDefault = (type === 'all-time' || type === 'popular-in-year') && sort === 'default';
   if (!options?.snapshotOnly && !options?.calendar &&
@@ -173,7 +181,7 @@ export async function loadExplore(type: RawgListType, page = 1, pageSize = 20, y
   let fetchedAt = new Date().toISOString();
   if (type === 'best-of-year') {
     try {
-      const response = await measure('snapshot', options?.publishedOnly ? readPublishedOnly : options?.calendar ? readCalendarUpcomingSnapshot : readUpcoming);
+      const response = await measure('snapshot', options?.calendar && !options.publishedOnly ? readCalendarUpcomingSnapshot : readPublishedOnly);
       const seen = new Set<number>();
       const matching = response.results.filter(item => {
         // RAWG's exclude_additions feed can still contain a known expansion.
@@ -187,7 +195,7 @@ export async function loadExplore(type: RawgListType, page = 1, pageSize = 20, y
           reviewed?.precision === 'month' && reviewed.value > today.slice(0, 7);
         const calendarDate = options?.calendar && options.releaseMonth && !item.tba && item.released?.slice(0, 7) === options.releaseMonth;
         return isPublicSafeRawgGame(item) && (item.tba || !item.released || item.released > today ||
-          reviewedFuture || calendarDate) && !seen.has(item.id) && Boolean(seen.add(item.id));
+          reviewedFuture || calendarDate || sort === 'with-early-access' && hasEarlyAccessSignal({ tags: (item.tags || []).map(tag => tag.name) })) && !seen.has(item.id) && Boolean(seen.add(item.id));
       });
       // Batch identity lookups without discarding later candidates before
       // eligibility, edition reconciliation, sorting and pagination.
@@ -225,10 +233,11 @@ export async function loadExplore(type: RawgListType, page = 1, pageSize = 20, y
         return reviewed ? [reviewed.platform] : (item.platforms ?? []).map(p => p.platform.name);
       };
       const safeUpcoming = eligibleUpcoming.filter(item => isPrimaryDiscoveryGame({title:item.name,description:''})
+        && visibleCatalogueGame({slug:byId.get(item.id)?.slug || item.slug})
         && /^[a-z0-9-]{1,100}$/i.test(byId.get(item.id)?.slug || item.slug)
         && (!platform || upcomingPlatforms(item).some(name => name === platform || platform === 'Xbox Series X|S' && name === 'Xbox Series S/X')));
       const identity = (item: typeof safeUpcoming[number]) => ({ title: item.name, igdbId: byId.get(item.id)?.igdb_id });
-      const evidence = await readReleaseTimings(safeUpcoming.map(identity), options?.calendar, () => { if (options?.calendar) matchesUnavailable = true; });
+      const evidence = !options?.calendar ? () => undefined : await readReleaseTimings(safeUpcoming.map(identity), options?.calendar, () => { if (options?.calendar) matchesUnavailable = true; });
       const releaseTimings = new Map(safeUpcoming.map(item => {
         const confirmed = getReviewedReleaseTiming(item.id, item.released, evidence(identity(item), item.released));
         const recentCalendarDate = options?.calendar && item.released && item.released <= today;
@@ -240,6 +249,15 @@ export async function loadExplore(type: RawgListType, page = 1, pageSize = 20, y
       const count = (n: number | undefined) => n !== undefined && Number.isSafeInteger(n) && n > 0 ? n : 0;
       const wants = (item: typeof safeUpcoming[number]) => count(item.added_by_status?.toplay);
       const ordered = safeUpcoming
+        .filter(item => {
+          if (options?.calendar || sort === 'with-early-access') return true;
+          const local = byId.get(item.id);
+          const timing = releaseTimings.get(item.id)!;
+          if (local && hasEarlyAccessSignal(local) || hasEarlyAccessSignal({ tags: (item.tags || []).map(tag => tag.name) })
+            || getReviewedStoreLaunch(item.id, item.released, local?.steam_app_id)?.earlyAccess
+            || item.released && item.released <= today && !item.tba) return false;
+          return sort !== 'confirmed' || timing.precision === 'day' && timing.value > today && !timing.value.endsWith('-12-31');
+        })
         .filter(item => !options?.releaseMonth || releaseTimingMonth(releaseTimings.get(item.id)!) === options.releaseMonth)
         // Pick the same representative for a shared identity in every sort.
         .sort((a, b) => count(b.added) - count(a.added) || a.slug.localeCompare(b.slug) || a.id - b.id);
@@ -257,7 +275,7 @@ export async function loadExplore(type: RawgListType, page = 1, pageSize = 20, y
       const distinct = sort === 'want-to-play'
         ? representatives.filter(item => wants(item) > 0).sort((a, b) => wants(b) - wants(a))
         : representatives;
-      if (sort !== 'default' && sort !== 'popular' && sort !== 'want-to-play') distinct.sort((a, b) => {
+      if (sort !== 'default' && sort !== 'popular' && sort !== 'want-to-play' && sort !== 'confirmed' && sort !== 'with-early-access') distinct.sort((a, b) => {
         const result = sort === 'name-asc' ? a.name.localeCompare(b.name)
           : sort === 'name-desc' ? b.name.localeCompare(a.name)
           : compareUpcomingTiming(releaseTimings.get(a.id)!, releaseTimings.get(b.id)!, sort === 'newest');
@@ -312,8 +330,10 @@ export async function loadExplore(type: RawgListType, page = 1, pageSize = 20, y
         fetchedAt:response.fetchedAt,degraded:matchesUnavailable || !response.complete || Date.now()-Date.parse(response.fetchedAt)>43200_000,
         ...(matchesUnavailable ? {notice:'Some catalogue details are temporarily unavailable. Showing upcoming provider records.'} : {}),
         definition:sort === 'want-to-play'
-          ? 'Games in the upcoming RAWG selection with a positive want-to-play count. Higher counts rank first, then more library additions. Early Access games may be awaiting full release.'
-          : 'Upcoming games and Early Access releases in the RAWG selection. Library additions count all reported library statuses. Want-to-play counts are shown separately. Dates can change.'};
+          ? 'Games in the upcoming RAWG selection with a positive want-to-play count. Higher counts rank first, then more library additions.'
+          : sort === 'confirmed' ? 'Upcoming releases with a calendar day, ranked by RAWG library additions.'
+          : sort === 'with-early-access' ? 'Upcoming games including Early Access, ranked by RAWG library additions.'
+          : 'Upcoming games ranked by RAWG library additions. Library additions count all reported library statuses. Want-to-play counts are shown separately. Dates can change.'};
 
     } catch (error) {
       if(options?.snapshotOnly || sort === 'want-to-play' || error && typeof error === 'object' && 'code' in error) throw error;
@@ -344,7 +364,7 @@ export async function loadExplore(type: RawgListType, page = 1, pageSize = 20, y
             year: '', monetization: 'All', sort: 'relevance', page,
           });
       if (!saved?.items.length) throw error;
-      const visible: RawgListGameItem[] = saved.items.map(game => ({
+      const visible: RawgListGameItem[] = saved.items.filter(game=>genrePlacement(genre,game.genres,game.tags??[])).map(game => ({
         catalogueId: game.id, rawgId: game.rawgId ?? 0, slug: game.slug, name: game.title,
         ...selectCatalogueArtwork({ cover_image: game.coverImage, header_image: game.headerImage, steam_app_id: game.steamAppId }),
         tags: game.tags ?? [], released: game.releaseDate, tba: !game.releaseDate,
@@ -360,14 +380,14 @@ export async function loadExplore(type: RawgListType, page = 1, pageSize = 20, y
     if (compact) {
       // A cached SQL page can predate the edition correction. Leave an
       // honest gap until its replacement arrives, without shifting page offsets.
-      const visible=compact.rows.filter(row=>!hasDisputedSteamEdition(row.slug,row.steam_app_id,row.id))
+      const visible=compact.rows.filter(row=>type!=="genre" || genrePlacement(genre,row.genres,row.tags)).filter(row=>!hasDisputedSteamEdition(row.slug,row.steam_app_id,row.id))
         .map(row=>projectExploreRow(row,now));
       return {count:compact.count,page,pageSize,hasNext:page*pageSize<compact.count,items:visible,source:'catalogue',
         fetchedAt:compact.fetchedAt,degraded:false,definition:definitions[type]};
     }
     const pool = await measure('legacy_pool', () => readCataloguePool(type, type === 'popular-in-year' ? year : 0, type === 'genre' ? genre : '', today));
     fetchedAt = pool.fetchedAt;
-    items = pool.rows.filter(row=>!hasDisputedSteamEdition(row.slug,row.steam_app_id,row.id)).map(row => ({
+    items = pool.rows.filter(row=>type!=="genre" || genrePlacement(genre,row.genres,row.tags)).filter(row=>visibleCatalogueGame(row) && !hasDisputedSteamEdition(row.slug,row.steam_app_id,row.id)).map(row => ({
       catalogueId:row.id,rawgId: row.rawg_id || 0, slug: row.slug, name: row.title, ...selectCatalogueArtwork(row),tags:row.tags || [],
       released: row.release_date, tba: !row.release_date || type === 'best-of-year' && hasEarlyAccessSignal(row) && Boolean(row.release_date && row.release_date <= today), earlyAccess: hasEarlyAccessSignal(row),
       ...(type === 'best-of-year' ? { releaseTiming: resolveReleaseTiming(row.release_date, { upcoming: true,
@@ -379,16 +399,20 @@ export async function loadExplore(type: RawgListType, page = 1, pageSize = 20, y
       platforms: row.platforms || [], genres: row.genres || [], screenshots: [], clip: null,
     }));
   }
+  if (type === 'best-of-year' && !options?.calendar && sort !== 'with-early-access') {
+    items = items.filter(item => !item.earlyAccess && (sort !== 'confirmed' ||
+      item.releaseTiming?.precision === 'day' && item.releaseTiming.value > today && !item.releaseTiming.value.endsWith('-12-31')));
+  }
   items = sortExploreItems(items, 'default', type);
   if (type === 'genre' && sort === 'rating') items = items.filter(item => item.ratingsCount >= 100);
   if (type === 'all-time') items = items.slice(0, 250).map((item, index) => ({ ...item, rank: index + 1 }));
   if (platform) items = items.filter(item => item.platforms.some(name => name === platform || platform === 'Xbox Series X|S' && name === 'Xbox Series S/X'));
-  if (type !== 'all-time') items = sortExploreItems(items, sort, type);
+  if (type !== 'all-time' && sort !== 'confirmed' && sort !== 'with-early-access') items = sortExploreItems(items, sort, type);
   const offset = (page - 1) * pageSize;
   const visible = items.slice(offset, offset + pageSize);
   return { count: items.length, page, pageSize, hasNext: offset + pageSize < items.length, items: visible, source, fetchedAt,
     degraded: type === 'best-of-year',
-    ...(type === 'best-of-year' && (sort === 'default' || sort === 'popular')
-      ? { fallbackOrder: 'reviews', definition: 'Saved upcoming games ordered by review count, including reviews from Early Access. Review volume does not measure wishlists.' }
+    ...(type === 'best-of-year' && ['default','popular','confirmed','with-early-access'].includes(sort)
+      ? { fallbackOrder: 'reviews', definition: 'Saved upcoming games ordered by review count. Review volume does not measure wishlists.' }
       : { definition: definitions[type] }) };
 }

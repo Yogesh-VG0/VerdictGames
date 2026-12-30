@@ -13,6 +13,7 @@ import { hasUnreleasedStatus } from "@/lib/utils/release-status";
 import { confidenceWeightedScore, isQualityGame } from "@/lib/utils/quality";
 import { normalizeTitle } from "@/lib/utils/slugify";
 import { createBudgetedPublicRead, currentHomepageSignal, homepageSignal } from "@/lib/services/homepage-budget";
+import {relatedBonus} from './discovery-snapshots';
 import type { RelatedGameTarget } from "@/lib/services/game-detail";
 import { RelatedDependencyError, relatedDatabaseError, type RelatedCandidateSource } from "@/lib/services/related-errors";
 import { isRelatedGameplayTag, relatedDeveloperFor } from "@/lib/utils/related-gameplay";
@@ -403,10 +404,10 @@ function memoizeRow<T>(project: (row: GameRow) => T) {
 }
 
 function rankCandidates(game: RelatedGameTarget, buckets: RelatedCandidateBucket[], now: number, today: string,
-  projectSignals = candidateSignals, projectCard = mapGameRowAt): RelatedRankings {
+  projectSignals = candidateSignals, projectCard = mapGameRowAt, bonuses = new Map<string,number>()): RelatedRankings {
   const signals = targetSignals(game);
   const eligible = buckets.filter(candidate => isEligibleCandidate(game, candidate.row, today))
-    .map(candidate => ({ row: candidate.row, score: scoreCandidate(game, candidate, signals, projectSignals(candidate.row)) }))
+    .map(candidate => ({ row: candidate.row, score: scoreCandidate(game, candidate, signals, projectSignals(candidate.row)) + (bonuses.get(candidate.row.id) ?? 0) }))
     .sort((left, right) => {
       const scoreDiff = right.score - left.score;
       if (scoreDiff !== 0) return scoreDiff;
@@ -438,7 +439,9 @@ function rankCandidates(game: RelatedGameTarget, buckets: RelatedCandidateBucket
 async function fetchRelatedRankings(game: RelatedGameTarget): Promise<RelatedRankings> {
   const now = Date.now();
   const today = new Date(now).toISOString().slice(0, 10);
-  const rankings = rankCandidates(game, await fetchCandidateRows(game, today), now, today);
+  const candidates = await fetchCandidateRows(game,today);
+  const scores = await relatedBonus(game.id,candidates.map(x=>x.row.id));
+  const rankings = rankCandidates(game, candidates, now, today, candidateSignals, mapGameRowAt, scores);
   // Every supported limit selects quality when it is full. Keep the same
   // cache shape and key so existing entries and rollback readers still work.
   // Offline consumers of rankCandidates retain both pools.
@@ -449,7 +452,7 @@ async function fetchRelatedRankings(game: RelatedGameTarget): Promise<RelatedRan
 
 /** Build live-equivalent pools from a certified snapshot. Treat cards as read-only
  * because overlapping pools in this result share mapped card objects. */
-export function precomputeRelatedRankings(rows: GameRow[], now: number, requested?: ReadonlySet<string>) {
+export function precomputeRelatedRankings(rows: GameRow[], now: number, requested?: ReadonlySet<string>, scores?: (target:GameRow, candidates: GameRow[])=>Map<string,number>) {
   const today = new Date(now).toISOString().slice(0, 10);
   const desc = (a: number | null, b: number | null, missing: number) => (b ?? missing) - (a ?? missing);
   const ranked = rows.filter(row => row.cover_image).sort((a, b) =>
@@ -485,7 +488,9 @@ export function precomputeRelatedRankings(rows: GameRow[], now: number, requeste
       rows: (buckets.get(selection.source + ":" + (selection.exact?.value ?? selection.contains?.value)) ?? [])
         .filter(candidate => candidate.id !== game.id).slice(0, selection.limit),
     }));
-    return [row.id, rankCandidates(game, mergeCandidateGroups(groups), now, today, projectSignals, projectCard)] as const;
+    const pool = mergeCandidateGroups(groups);
+    return [row.id, rankCandidates(game, pool, now, today, projectSignals, projectCard,
+      scores?.(row,pool.slice(0,40).map(x=>x.row)))] as const;
   });
 }
 

@@ -46,6 +46,7 @@ export async function readCalendarUpcomingSnapshot() {
   const stored = await readCachedPublishedUpcomingSnapshot().catch(() => undefined);
   const age = stored ? Date.now() - Date.parse(stored.fetchedAt) : Infinity;
   if (stored && age >= 0 && age <= SNAPSHOT_MAX_AGE_MS) return stored;
+  if (process.env.NODE_ENV === 'production') throw new Error('Published calendar snapshot unavailable');
   return refreshUpcoming(stored);
 }
 
