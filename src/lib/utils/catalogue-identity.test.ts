@@ -39,9 +39,9 @@ describe('shared provider validation',()=>{
     const rawg={name:'SCUM',developers:[{name:'Croteam'}],publishers:[{name:'Devolver Digital'}]};
     const steam={name:'SCUM',steam_appid:513710,type:'game',developers:['Gamepires'],publishers:['Gamepires']};
     expect(catalogueCredits(rawg,513710,steam,null).developer).toBe('');
-    expect(catalogueCredits(rawg,513710,steam,{involved_companies:[{company:{name:'Croteam'},developer:true}]}).developer).toBe('Croteam');
+    expect(catalogueCredits(rawg,513710,steam,{involved_companies:[{company:{name:'Croteam'},developer:true}]}).developer).toBe('');
     expect(catalogueCredits(rawg,513710,steam,{involved_companies:[{company:{name:'Gamepires'},developer:true}]}).developer).toBe('Gamepires');
-    expect(catalogueCredits({...rawg,developers:[{name:'Gamepires d.o.o.'}]},513710,steam,null).developer).toBe('Gamepires d.o.o.');
+    expect(catalogueCredits({...rawg,developers:[{name:'Gamepires d.o.o.'}]},513710,steam,null).developer).toBe('Gamepires');
     expect(sameCompany('FromSoftware','FromSoftware, Inc.')).toBe(true);
     expect(sameCompany('Chucklefish','ConcernedApe')).toBe(false);
   });

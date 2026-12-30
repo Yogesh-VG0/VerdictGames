@@ -1,3 +1,6 @@
+import { lifecycleLocked, metadataLocked } from '../../src/lib/external/import-metadata.mjs';
+import { editionKey } from '../../src/lib/external/catalogue-credits.mjs';
+import { reviewedGameMetadata } from '../../src/lib/utils/reviewed-game-metadata.mjs';
 import { hasConflictingIgdbIdentity } from '../../src/lib/utils/reviewed-game-metadata.mjs';
 import { isLegacySharedSteamListing } from '../../src/lib/utils/steam-identity.mjs';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -6,9 +9,8 @@ import { protectIgdbMilestones } from '../../src/lib/external/catalogue-observat
 import { runCatalogueWrite } from './guarded-catalogue-write.mjs';
 import { hasOptionalMaintenanceFetchCapacity } from './maintenance-provider-budget.mjs';
 
-const fields = 'id,name,slug,game_type,updated_at,platforms.name,genres.name,themes.name,involved_companies.company.name,involved_companies.developer,involved_companies.publisher,first_release_date,game_status.status,release_dates.date,release_dates.date_format.format,release_dates.status.name,websites.url';
+const fields = 'id,name,slug,game_type,updated_at,platforms.name,ports.name,ports.game_type,ports.platforms.name,genres.name,themes.name,involved_companies.company.name,involved_companies.developer,involved_companies.publisher,first_release_date,game_status.status,release_dates.date,release_dates.date_format.format,release_dates.status.name,websites.url';
 const day = value => value instanceof Date ? value.toISOString().slice(0,10) : value;
-const normalize = value => value?.normalize('NFKC').trim().toLowerCase();
 
 export function compareMetadata(row, source, now = new Date()) {
   if (!source) return { outcome: 'missing' };
@@ -20,13 +22,23 @@ export function compareMetadata(row, source, now = new Date()) {
       source.updated_at * 1000 > now.getTime() ||
       (row.provider_updated_at && source.updated_at * 1000 < +row.provider_updated_at)) return review;
   const record = igdbEssentialRecord(source, now);
-  if (!record || normalize(record.title) !== normalize(row.title) ||
+  if (!record || editionKey(record.title) !== editionKey(row.title) ||
       (record.steam_app_id && row.steam_app_id && row.steam_app_id !== record.steam_app_id)) return review;
   // A contested mapping needs an independent, exact Steam cross-link.
   // Never infer ownership from the provider title or from the first row.
   if (row.shared && (!row.cross_claim || !record.steam_app_id ||
       row.steam_app_id !== record.steam_app_id)) return review;
   const patch = {};
+  const reviewed = reviewedGameMetadata(row);
+  const mismatches = [];
+  for (const key of ['developer','publisher']) {
+    if (row[key]?.trim() && record[key] && editionKey(row[key]) !== editionKey(record[key]))
+      mismatches.push(key);
+  }
+  for (const key of ['platforms','genres']) {
+    if (row[key]?.length && record[key].some(name=>!row[key].includes(name))) mismatches.push(key);
+  }
+  if (mismatches.length) return {outcome:'review',mismatches};
   for (const key of ['developer','publisher']) {
     if (!row[key]?.trim() && typeof record[key] === 'string' && record[key].trim()) patch[key] = record[key];
   }
@@ -65,7 +77,11 @@ export function compareMetadata(row, source, now = new Date()) {
   const updated = new Date(source.updated_at * 1000);
   if (Object.keys(patch).length && !patch.release_date && record.release_status &&
       row.release_status && record.release_status !== row.release_status) return review;
-  if (Object.keys(patch).length) return row.is_featured_manual ? review : { outcome: 'pending', patch, updated };
+  if (Object.keys(patch).length) {
+    if (metadataLocked(row) || Object.keys(patch).some(key=>Object.hasOwn(reviewed,key)) ||
+        (lifecycleLocked(row) && (patch.release_date || patch.release_status))) return review;
+    return { outcome:'pending', patch, updated };
+  }
   if ((record.release_status && row.release_status && record.release_status !== row.release_status) ||
       (record.release_date && row.release_date && record.release_date !== day(row.release_date))) return review;
   return { outcome: 'current', updated };
@@ -97,7 +113,7 @@ async function selectDue(sql) {
       FROM public.games WHERE igdb_id > 0
     ), due AS (
       SELECT g.id,g.igdb_id,g0.owners>1 AS shared,r.provider_updated_at,coalesce(r.failures,0) AS failures,
-        r.attempted_at,coalesce(g.release_date BETWEEN current_date-30 AND current_date+30
+        r.attempted_at,coalesce(g.trending OR g.release_date BETWEEN current_date-30 AND current_date+30
           OR g.release_status IN ('early_access','early-access') OR (g.release_status IS NULL AND g.tags && ARRAY['Early Access','early access','early_access','early-access']::text[]),false) AS urgent,
         (coalesce(cardinality(g.platforms),0)=0 OR coalesce(cardinality(g.genres),0)=0 OR
           nullif(trim(g.developer),'') IS NULL OR nullif(trim(g.publisher),'') IS NULL) AS incomplete,
@@ -113,7 +129,7 @@ async function selectDue(sql) {
       FROM due WHERE ${dueForRotation(sql)}
     )
     SELECT statement_timestamp()::text AS selected_at,r.*,g.slug,g.rawg_id,
-      CASE WHEN r.shared THEN ${independentClaim(sql)} ELSE false END AS cross_claim,g.title,g.release_status,g.release_date,g.tags,g.steam_app_id,g.is_featured_manual,
+      CASE WHEN r.shared THEN ${independentClaim(sql)} ELSE false END AS cross_claim,g.title,g.release_status,g.release_date,g.tags,g.steam_app_id,g.is_featured_manual,g.is_trending_manual,g.manual_score,
       g.platforms,g.genres,g.developer,g.publisher,g.updated_at::text AS revision
     FROM ranked r JOIN public.games g ON g.id=r.id
     ORDER BY coalesce(outcome='pending' AND backlog_n <= 8,false) DESC, (urgent AND n <= 120) DESC,
@@ -228,6 +244,10 @@ export async function rotateMetadata(sql, query, { pause = sleep, repair = false
       } catch {
         comparison = { outcome:'review' };
       }
+      if (comparison.mismatches) {
+        const totals = stats.mismatches ??= {};
+        for (const key of comparison.mismatches) totals[key]=(totals[key] ?? 0)+1;
+      }
       let result = comparison.outcome;
       let revision = row.revision;
       if (repair && result === 'pending' && stats.patched < 8) {
@@ -257,7 +277,7 @@ export async function rotateMetadata(sql, query, { pause = sleep, repair = false
         (coalesce(cardinality(g.platforms),0)=0 OR coalesce(cardinality(g.genres),0)=0 OR
           nullif(trim(g.developer),'') IS NULL OR nullif(trim(g.publisher),'') IS NULL) AS incomplete,
         count(*) OVER (PARTITION BY g.igdb_id) AS owners,
-        coalesce(g.release_date BETWEEN current_date-30 AND current_date+30
+        coalesce(g.trending OR g.release_date BETWEEN current_date-30 AND current_date+30
           OR g.release_status IN ('early_access','early-access') OR (g.release_status IS NULL AND g.tags && ARRAY['Early Access','early access','early_access','early-access']::text[]),false) AS urgent
       FROM public.games g
     ), state AS (

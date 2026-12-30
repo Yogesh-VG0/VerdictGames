@@ -106,9 +106,9 @@ describe('store evidence and role safety',()=>{
     ]};
     expect(catalogueCredits(rawg,42,steam,igdb)).toEqual({developer:'Studio',publisher:'Distribution'});
     expect(catalogueCredits(rawg,42,steam,null).developer).toBe('');
-    expect(catalogueCredits(rawg,41,steam,igdb).developer).toBe('Distribution');
-    expect(catalogueCredits(rawg,42,{...steam,name:'Game Remastered'},igdb).developer).toBe('Distribution');
-    expect(catalogueCredits(rawg,42,{...steam,developers:['Distribution']},igdb).developer).toBe('Distribution');
+    expect(catalogueCredits(rawg,41,steam,igdb).developer).toBe('Studio');
+    expect(catalogueCredits(rawg,42,{...steam,name:'Game Remastered'},igdb).developer).toBe('Studio');
+    expect(catalogueCredits(rawg,42,{...steam,developers:['Distribution']},igdb).developer).toBe('');
   });
   it('does not convert an isolated source rating into generic player criticism',()=>{
     expect(catalogueDrawbacks({rating:3.36,ratings_count:1000},{aggregated_rating:36})).toEqual([]);

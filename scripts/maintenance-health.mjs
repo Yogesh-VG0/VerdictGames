@@ -1,3 +1,4 @@
+import { dailyMetadataSummary } from './lib/metadata-report.mjs';
 import {slotPace,inspectSlotOutcomes,rotationGateAlerts,reserveYield,enrichmentAlerts,inspectEnrichmentWindow,inspectSteamCollection,inspectStorefrontReceipts} from './lib/catalogue-receipts.mjs';
 import {vercelRotation} from '../ops/maintenance-cron/vercel-rotation.mjs';
 import { inspectReviewSnapshot } from './lib/review-rotation.mjs';
@@ -154,6 +155,9 @@ try {
     }
   }
   if (fullSlots) {
+    const differences = dailyMetadataSummary(receipts);
+    summary.push('', '### Catalogue field checks', '', differences);
+    console.log(differences);
     const reserve = fullSlots.reserve;
     if (!reserve) stale.push('unverifiable enrichment reserve yield');
     else if (reserve.measured) {

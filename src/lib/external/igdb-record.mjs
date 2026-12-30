@@ -1,3 +1,4 @@
+import { igdbRoleNames, editionKey } from './catalogue-credits.mjs';
 import { isPublicContentAllowed } from '../utils/public-safety.mjs';
 import { reviewedHeroArtwork, selectLandscapeArtwork } from '../utils/artwork-policy.mjs';
 // Essential metadata only. Provider ratings/hypes are never relabeled as RAWG
@@ -13,6 +14,21 @@ const historical=['PlayStation','PlayStation 2','PlayStation 3','PlayStation Por
 const platforms={...Object.fromEntries(historical.map(name=>[name,name])),'PC (Microsoft Windows)':'PC',PC:'PC','PlayStation 5':'PlayStation 5','PlayStation 4':'PlayStation 4',
   'Xbox Series X|S':'Xbox Series X|S','Xbox One':'Xbox One','Nintendo Switch':'Nintendo Switch',
   'Nintendo Switch 2':'Nintendo Switch 2',Android:'Android',iOS:'iOS',Mac:'macOS',Linux:'Linux'};
+// Only direct port relationships on this verified base game count. A
+// similarly named standalone entry, remake or remaster is never a port.
+export function igdbPlatforms(game) {
+  const hardware = Array.isArray(game?.platforms) ? [...game.platforms] : [];
+  if (Array.isArray(game?.ports)) {
+    for (const port of game.ports) {
+      if (!Number.isSafeInteger(port?.id) || port.id <= 0 || port.id === game.id ||
+          port.game_type !== 11 || !Array.isArray(port.platforms) ||
+          !editionKey(port.name) || editionKey(port.name) !== editionKey(game.name)) continue;
+      hardware.push(...port.platforms);
+    }
+  }
+  return [...new Set(hardware.map(item=>Object.hasOwn(platforms,item?.name)?platforms[item.name]:null).filter(Boolean))];
+}
+
 const image=id=>typeof id==='string'&&/^[a-zA-Z0-9_]{1,128}$/.test(id)?'https://images.igdb.com/igdb/image/upload/t_cover_big_2x/'+id+'.jpg':'';
 // Reuse explicit provider lifecycle evidence in both ingestion paths. Unknown
 // status must not erase a reviewed catalogue correction or become "released"
@@ -78,10 +94,10 @@ export function igdbEssentialRecord(game,now=new Date()) {
   const screenshots=(game.screenshots||[]).map(item=>image(item.image_id).replace('t_cover_big_2x','t_screenshot_big')).filter(Boolean).slice(0,8);
   const header = selectLandscapeArtwork({ igdb: game, cover, reviewed: reviewedHeroArtwork({ slug: game.slug, igdbId: game.id }) });
   return {slug:game.slug,title:game.name.trim().slice(0,300),cover_image:cover,header_image:header,screenshots,
-    platforms:[...new Set((game.platforms||[]).map(item=>Object.hasOwn(platforms,item.name)?platforms[item.name]:null).filter(Boolean))],
+    platforms:igdbPlatforms(game),
     genres:[...new Set((game.genres||[]).map(item=>Object.hasOwn(genres,item.name)?genres[item.name]:item.name).filter(value=>typeof value==='string'&&value.trim()))],
-    tags,developer:game.involved_companies?.find(item=>item.developer)?.company?.name||'',
-    publisher:game.involved_companies?.find(item=>item.publisher)?.company?.name||'',
+    tags,developer:[...igdbRoleNames(game,'developer').values()].join(', '),
+    publisher:[...igdbRoleNames(game,'publisher').values()].join(', '),
     release_date:releaseDate,release_status:releaseStatus,description,
     igdb_id:game.id,igdb_url:'https://www.igdb.com/games/'+game.slug,igdb_summary:description,
     igdb_rating:Number.isFinite(game.aggregated_rating)?Math.round(game.aggregated_rating):null,

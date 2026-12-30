@@ -1,6 +1,7 @@
-import { editionPlatforms, switchEditions } from '../../src/lib/utils/reviewed-nintendo-release.mjs';
+import { normalizePlatform } from '../../src/lib/utils/platform.ts';
+import { importMetadata } from '../../src/lib/external/import-metadata.mjs';
 import { canonicalProviderTitle } from '../../src/lib/utils/provider-title.mjs';
-import { admissionFailure, confirmedIgdb, catalogueRelease, preserveRefreshEvidence } from '../../src/lib/external/catalogue-observation.mjs';
+import { admissionFailure, confirmedIgdb, preserveRefreshEvidence } from '../../src/lib/external/catalogue-observation.mjs';
 import { steamListingIds, steamOffer } from "../../src/lib/external/steam-listing.mjs";
 /**
  * VERDICT.GAMES — Portable Ingest Pipeline
@@ -29,7 +30,7 @@ import { hasConflictingIgdbIdentity } from '../../src/lib/utils/reviewed-game-me
 import { isLegacySharedSteamListing } from '../../src/lib/utils/steam-identity.mjs';
 import { isReviewedSoftware } from '../../src/lib/utils/public-safety.mjs';
 import { refreshIgdbCatalogue } from './igdb-fallback.mjs';
-import { catalogueCredits, catalogueDrawbacks } from '../../src/lib/external/catalogue-credits.mjs';
+import { catalogueDrawbacks, editionKey } from '../../src/lib/external/catalogue-credits.mjs';
 import {steamRefreshPriority} from './steam-refresh-priority.mjs';
 import {bindRotationLease, ownedRotationCandidate} from './vercel-rotation-source.mjs';
 import { runCatalogueWrite } from './guarded-catalogue-write.mjs';
@@ -174,18 +175,10 @@ function extractPlayStoreUrl(stores, links) {
   if (!stores) return null; const ps = stores.find(s => s.store?.slug === "google-play" || s.store?.name?.toLowerCase().includes("google play"));
   return ps?.url ?? null;
 }
-function mapPlatforms(plats) {
-  if (!plats) return []; const m = [], add = p => { if (!m.includes(p)) m.push(p); };
-  for (const { platform: pl } of plats) { const s = pl.slug.toLowerCase(), n = pl.name.toLowerCase();
-    if (s === "pc") add("PC"); else if (s === "linux") add("Linux"); else if (s === "macos" || s === "macintosh") add("macOS");
-    else if (s === "playstation5" || n.includes("playstation 5")) add("PlayStation 5");
-    else if (s === "playstation4" || n.includes("playstation 4")) add("PlayStation 4");
-    else if (s === "xbox-series-x" || n.includes("xbox series")) add("Xbox Series X|S");
-    else if (s === "xbox-one" || n.includes("xbox one")) add("Xbox One");
-    else if (n.includes("switch 2") || s.includes("switch-2")) add("Nintendo Switch 2");
-    else if (s === "nintendo-switch" || n.includes("nintendo switch")) add("Nintendo Switch");
-    else if (s === "android") add("Android"); else if (s === "ios") add("iOS");
-  } return m;
+function mapPlatforms(platforms) {
+  return [...new Set((platforms ?? []).map(({platform}) =>
+    normalizePlatform(platform?.name ?? '') ?? normalizePlatform(platform?.slug?.replace(/-/g,' ') ?? '')
+  ).filter(Boolean))];
 }
 
 // ══════════════════════════════════════════════════
@@ -246,12 +239,12 @@ function pickTrailer(vids, name) {
 }
 const IGDB_WEB = { OFFICIAL: 1, WIKIPEDIA: 3, REDDIT: 14 };
 
-const igdbDetailFields = 'name,slug,summary,storyline,aggregated_rating,aggregated_rating_count,rating,rating_count,total_rating,total_rating_count,first_release_date,game_status.status,release_dates.date,release_dates.date_format.format,release_dates.status.name,url,cover.image_id,screenshots.image_id,screenshots.width,screenshots.height,artworks.image_id,artworks.width,artworks.height,artworks.alpha_channel,artworks.animated,artworks.image_type.name,genres.name,themes.name,platforms.name,platforms.abbreviation,involved_companies.company.name,involved_companies.developer,involved_companies.publisher,videos.video_id,videos.name,websites.url,websites.category,similar_games.name,similar_games.slug,similar_games.cover.image_id,game_modes.name,player_perspectives.name';
+const igdbDetailFields = 'name,slug,summary,storyline,aggregated_rating,aggregated_rating_count,rating,rating_count,total_rating,total_rating_count,first_release_date,game_status.status,release_dates.date,release_dates.date_format.format,release_dates.status.name,url,cover.image_id,screenshots.image_id,screenshots.width,screenshots.height,artworks.image_id,artworks.width,artworks.height,artworks.alpha_channel,artworks.animated,artworks.image_type.name,genres.name,themes.name,platforms.name,platforms.abbreviation,ports.name,ports.game_type,ports.platforms.name,involved_companies.company.name,involved_companies.developer,involved_companies.publisher,videos.video_id,videos.name,websites.url,websites.category,similar_games.name,similar_games.slug,similar_games.cover.image_id,game_modes.name,player_perspectives.name';
 async function findIgdb(title, year) {
   const q = `search "${esc(title)}"; fields name,slug,summary,storyline,aggregated_rating,rating,total_rating,first_release_date,url,cover.image_id,screenshots.image_id,screenshots.width,screenshots.height,artworks.image_id,artworks.width,artworks.height,artworks.alpha_channel,artworks.animated,artworks.image_type.name,genres.name,platforms.name,videos.video_id,videos.name,websites.url,websites.category; where game_type = 0; limit 10;`;
   const res = await igdbQ("games", q); if (!res?.length) return null;
-  const nt = title.toLowerCase().trim(); let bm = res[0], bs = -Infinity;
-  for (const g of res) { let s = 0; const gn = g.name.toLowerCase().trim();
+  const nt = editionKey(title); let bm = res[0], bs = -Infinity;
+  for (const g of res) { let s = 0; const gn = editionKey(g.name);
     if (gn === nt) s += 100; else if (gn.includes(nt) || nt.includes(gn)) s += 50;
     if (year && g.first_release_date) { const gy = new Date(g.first_release_date * 1000).getFullYear();
       if (gy === year) s += 80; else if (Math.abs(gy - year) === 1) s += 30; else if (Math.abs(gy - year) > 5) s -= 40; }
@@ -424,7 +417,7 @@ export async function ingestGameDirect(sql, query, options = {}) {
   };
   const fullRotation = Boolean(admittedRotation && options.rotationEvidence instanceof Map && !options.rotating);
   const [target] = expectedGameId ? await sql`SELECT id, slug, release_status, release_date::text, tags, steam_total_count, is_free, monetization, header_image, igdb_id,
-    rawg_id, steam_app_id, is_featured_manual, manual_score, platforms, updated_at::text AS input_revision,
+    rawg_id, steam_app_id, is_featured_manual, is_trending_manual, manual_score, platforms, developer, publisher, genres, updated_at::text AS input_revision,
     CASE WHEN ${fullRotation} AND g.igdb_id>0 THEN NOT EXISTS (
       SELECT 1 FROM public.games sibling WHERE sibling.igdb_id=g.igdb_id AND sibling.id<>g.id
     ) ELSE false END AS unique_igdb
@@ -494,7 +487,7 @@ export async function ingestGameDirect(sql, query, options = {}) {
       LIMIT 1`;
     if (conflict) return { success: false, deferCode: 'ownership-conflict', message: "Provider identity already belongs to another game" };
   }
-  const matches = target ? [target] : await sql`SELECT id, slug, release_status, release_date::text, tags, steam_total_count, is_free, monetization, header_image, igdb_id, rawg_id, steam_app_id, is_featured_manual, manual_score, platforms, updated_at::text AS input_revision
+  const matches = target ? [target] : await sql`SELECT id, slug, release_status, release_date::text, tags, steam_total_count, is_free, monetization, header_image, igdb_id, rawg_id, steam_app_id, is_featured_manual, is_trending_manual, manual_score, platforms, developer, publisher, genres, updated_at::text AS input_revision
     FROM games WHERE slug = ${slug} OR rawg_id = ${best.id} LIMIT 2`;
   const [existing] = matches;
   if (matches.length > 1 || (existing?.rawg_id != null && Number(existing.rawg_id) !== best.id)) {
@@ -615,8 +608,8 @@ export async function ingestGameDirect(sql, query, options = {}) {
     steamPositiveCount: sPos, steamTotalCount: sTot } = verdict;
   const artworkSteamId = existing?.steam_app_id != null && existing.steam_app_id !== steamAppId ? null : steamAppId;
   const artworkIgdb = igdbData;
-  const { fields: verifiedRelease, observed, knownFull: knownFullRelease } =
-    catalogueRelease(existing, fullGame, linkedSteamId, steamDet, igdbData);
+  const { fields: verifiedRelease, observed, knownFull: knownFullRelease, metadata:{platforms,genres,developer:dev,publisher:pub}, receipt:metadataReceipt } =
+    importMetadata(existing,fullGame,steamAppId,steamDet,igdbData,mapPlatforms(fullGame.platforms));
   const relDate = verifiedRelease.release_date;
   const isUpcoming = relDate ? new Date(relDate) > new Date() : false;
   const isJustRel = relDate ? (Date.now() - new Date(relDate).getTime()) < 14 * 86400000 && revCount < 20 : false;
@@ -627,10 +620,7 @@ export async function ingestGameDirect(sql, query, options = {}) {
     ? await rotationGallery(igdbData, mappedId, () => getRawgScreenshots(best.id))
     : { screenshots: initialScreenshots, reusedGallery: false };
   const ssUrls = screenshots.map(s => s.image);
-  const platforms = switchEditions(editionPlatforms(fullGame, mapPlatforms(fullGame.platforms)), igdbData);
-  const genres = (fullGame.genres ?? []).map(g => g.name);
   const tags = withVerifiedEditorialModes((fullGame.tags ?? []).slice(0, 12).map(t => t.name), igdbData?.game_modes);
-  const { developer: dev, publisher: pub } = catalogueCredits(fullGame, linkedSteamId, steamDet, igdbData);
   // ══════════════════════════════════════════════════
   // COVER IMAGE SELECTION — NEW PRIORITY ORDER:
   //   1. IGDB cover (most reliable, high-quality)
@@ -880,7 +870,7 @@ export async function ingestGameDirect(sql, query, options = {}) {
   if (!gameId) return { success: false, deferCode: 'insert-unconfirmed', gameId: null, slug, title: fullGame.name, rawgId: fullGame.id, message: "DB insert failed.", alreadyExisted: false };
 
   const steamProof = vercelRefresh && sTot > 0 ? {app:steamAppId, positive:sPos, total:sTot} : null;
-  return { success: true, steamProof, fullObservedAt:compact ? null : now, compact:!!compact, reusedGallery, evidence:rotation ? evidence : null, gameId, slug, title: fullGame.name, rawgId: fullGame.id, message: existing ? `"${fullGame.name}" refreshed.` : `"${fullGame.name}" ingested.`, alreadyExisted: !!existing };
+  return { success: true, metadataReceipt, steamProof, fullObservedAt:compact ? null : now, compact:!!compact, reusedGallery, evidence:rotation ? evidence : null, gameId, slug, title: fullGame.name, rawgId: fullGame.id, message: existing ? `"${fullGame.name}" refreshed.` : `"${fullGame.name}" ingested.`, alreadyExisted: !!existing };
 }
 
 // ══════════════════════════════════════════════════
@@ -925,7 +915,7 @@ export async function reEnrichBatch(sql, { limit = 10, excluded = [] } = {}) {
   const snapshot = await sql`
     WITH candidates AS MATERIALIZED (
       SELECT g.id, g.title, g.igdb_id, g.rawg_id, g.last_enriched_at, (g.rawg_id IS NULL OR g.rawg_id<=0) AS unmapped, g.players_updated_at, g.current_players,
-        g.steam_app_id, g.is_adult, g.is_refreshing, g.refresh_started_at, s.next_attempt_at, s.failures,
+        g.steam_app_id, g.is_adult, g.is_refreshing, g.refresh_started_at, g.release_date, g.trending, s.next_attempt_at, s.failures,
         greatest(CASE WHEN g.last_enriched_at<=now() THEN g.last_enriched_at END,
           CASE WHEN ${compactAt}<=now() THEN ${compactAt} END) AS core_at,
         ((g.release_date BETWEEN current_date - 30 AND current_date + 30 OR g.trending IS TRUE
@@ -960,7 +950,9 @@ export async function reEnrichBatch(sql, { limit = 10, excluded = [] } = {}) {
       AND CASE WHEN g.failures > 0 THEN g.next_attempt_at
         ELSE LEAST(g.next_attempt_at, COALESCE(g.core_at + interval '1 day', '-infinity')) END <= now()
       AND (g.is_refreshing IS DISTINCT FROM true OR g.refresh_started_at < ${lockCutoff} OR g.refresh_started_at IS NULL)
-    ORDER BY COALESCE(g.core_at, '-infinity'), g.id
+    ORDER BY (g.core_at IS NULL OR g.core_at < now()-interval '7 days') DESC,
+      (g.release_date BETWEEN current_date - 30 AND current_date + 30) DESC NULLS LAST,
+      g.trending DESC NULLS LAST, g.current_players DESC NULLS LAST, COALESCE(g.core_at, '-infinity'), g.id
     LIMIT ${priorityLimit}
     ) picked ON true`;
   const priority = await steamRefreshPriority(sql, snapshot.filter(game => game.id), { excluded, batchLimit, rotation: admittedRotation });
@@ -984,6 +976,7 @@ export async function reEnrichBatch(sql, { limit = 10, excluded = [] } = {}) {
 
   // Record only aggregate ages for rows already selected. Do not issue a
   // second catalogue scan or count missing observations as fresh.
+  const metadataReceipts = [];
   const coverage = { ...(admittedRotation ? { deferFull:0, deferIgdb:0, rawgGalleryRequestsAvoided:0 } : {}), compactSuccess:0, fullSuccess:0, ...(admittedRotation?.fullOnly ? { fullRotationSuccess:0 } : {}), supplementalSuccess:0, batchedIgdb:rotationEvidence?.size ?? 0, priority: priority.length, rotating: rotating.length,
     missing: 0, oldestHours: null, exceptions: 0, deferred: 0, locked: 0 };
   let ok = 0, fail = 0;
@@ -1053,6 +1046,7 @@ export async function reEnrichBatch(sql, { limit = 10, excluded = [] } = {}) {
           ...(process.env.VERDICT_VERCEL_HOME_CHUNK || process.env.CATALOGUE_VERCEL_ROTATION
             ? {lease:now,prior:game.last_enriched_at===null ? null : new Date(game.last_enriched_at).toISOString()} : {})});
       }
+      if (r.success && r.metadataReceipt) metadataReceipts.push({game:game.id,...r.metadataReceipt});
       succeeded = r.success;
       compactWritten = r.compact === true;
       observedFields = r.evidence;
@@ -1089,5 +1083,5 @@ export async function reEnrichBatch(sql, { limit = 10, excluded = [] } = {}) {
     await new Promise(r => setTimeout(r, 500)); // rate limit
   }
   coverage.exceptions = fail - coverage.deferred;
-  return { refreshed: ok, failed: fail, fullWrites, coverage, catalogue, budgetDeferred, total: all.length-budgetDeferred, fastPathCount: priority.length, staleCount: rotating.length, log };
+  return { refreshed: ok, failed: fail, fullWrites, metadataReceipts, coverage, catalogue, budgetDeferred, total: all.length-budgetDeferred, fastPathCount: priority.length, staleCount: rotating.length, log };
 }
