@@ -4,8 +4,11 @@ const titleKey = (s: string) => s.normalize('NFC').toLowerCase().replace(/[^\p{L
 const cents = (s: unknown) => typeof s === 'string' && /^\d{1,6}\.\d{2}$/.test(s) ? Number(s.replace('.', '')) : null;
 
 // User-requested US prices only. A zero-dollar offer does not classify the game.
-export async function readPCPrices(title: string, app: number) {
+export async function readPCPrices(title: string, app: number, releaseDate?: string | null) {
   const key = titleKey(title);
+  // This app was previously attached to a demo. Do not rediscover its
+  // quarantined third-party price history by title or Steam ID.
+  if (app === 1671210) return null;
   if (!key || !Number.isSafeInteger(app) || app <= 0) return null;
   const sameGame = (g: { steamAppID: string | null; title: string }) =>
     g?.steamAppID === String(app) && typeof g.title === 'string' && titleKey(g.title) === key;
@@ -31,7 +34,10 @@ export async function readPCPrices(title: string, app: number) {
   if (!offers.length) return null;
   const low = cents(info.cheapestPriceEver?.price);
   const observed = info.cheapestPriceEver?.date;
-  const valid = low !== null && low <= offers[0].amount && Number.isSafeInteger(observed) &&
+  const released = releaseDate && /^\d{4}-\d{2}-\d{2}$/.test(releaseDate)
+    ? Date.parse(releaseDate + 'T00:00:00Z') : NaN;
+  const valid = Number.isFinite(released) && new Date(released).toISOString().slice(0, 10) === releaseDate &&
+    observed * 1000 >= released && low !== null && low <= offers[0].amount && Number.isSafeInteger(observed) &&
     observed > 0 && observed <= Date.now() / 1000;
   return {
     priceCurrent: offers[0].amount, priceCurrency: 'USD', priceLowest: valid ? low : null,

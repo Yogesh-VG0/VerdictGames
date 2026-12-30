@@ -33,7 +33,7 @@ try {
     assert.ifError(profile.error);
     identity.profileId = profile.data.id;
     if (label === 'A') assert.ifError((await admin.from('profiles').update({ role: 'admin' }).eq('id', identity.profileId)).error);
-    const game = await admin.from('games').insert({ slug: `browser-fixture-${run}-${label.toLowerCase()}`, title: identity.title,
+    const game = await admin.from('games').insert({ slug: `browser-fixture-${run}-${label.toLowerCase()}`, title: identity.title, developer: `Studio ${run}`,
       cover_image: '/icon.png', platforms: ['PC'], genres: ['Adventure'], release_date: '2025-01-01' }).select('id').single();
     assert.ifError(game.error);
     games.push(game.data.id);
@@ -59,6 +59,20 @@ try {
   const context = await browser.newContext({ viewport: { width: 1440, height: 1000 },
     extraHTTPHeaders: { 'x-forwarded-for': `127.2.${parseInt(run.slice(0, 2), 16)}.${parseInt(run.slice(2, 4), 16)}` } });
   const cataloguePath = '/game/browser-fixture-' + run + '-a';
+  // Compare the server-rendered catalogue before any client personalization.
+  // Flight streams contain request-specific IDs, so compare actual HTML markup.
+  const documentMarkup = async path => {
+    const response = await context.request.get('http://127.0.0.1:3100' + path, { maxRedirects: 0 });
+    assert.equal(response.status(), 200, 'Public catalogue fixture must render');
+    assert.equal(response.headers()['set-cookie'], undefined);
+    const html = await response.text();
+    assert.ok(users.every(user => !html.includes(user.email) && !html.includes(user.id)));
+    const main = html.match(/<main\b[^>]*>[\s\S]*?<\/main>/)?.[0];
+    assert.ok(main?.includes('Ownership Adventure A'), 'Expected public game in fixture');
+    return main.replace(/<script\b[^>]*>[\s\S]*?<\/script>/g, '');
+  };
+  const routes = [cataloguePath, '/developers/studio-' + run];
+  const publicMarkup = await Promise.all(routes.map(documentMarkup));
   await checkCatalogueSession(context, cataloguePath, null, 390);
   const page = await context.newPage();
   const pageErrors = [];
@@ -214,6 +228,9 @@ try {
     assert.equal('userId' in exported.games[0] || 'id' in exported.games[0], false, 'Exclude account and library-row identifiers');
     const own = await page.evaluate(async () => (await (await fetch('/api/auth/me')).json()).data.id);
     assert.equal(own, identity.id, 'Browser cookie session must match current identity');
+    for (const [position, path] of routes.entries()) {
+      assert.ok(await documentMarkup(path) === publicMarkup[position], 'Same server-rendered catalogue for signed-in and guest');
+    }
     await checkCatalogueSession(context, cataloguePath, identity, index ? 390 : 1366);
     await page.waitForFunction(() => [...document.querySelectorAll('.page-enter')].every(el => Number(getComputedStyle(el).opacity) > 0.99));
     await page.evaluate(async () => {

@@ -6,9 +6,8 @@ import { HOME_DOCUMENT_SECONDS, requireCompleteHome, verifiedVercelHome } from "
 import { CalendarDays, ChevronRight, Flame, Scale, Trophy } from "lucide-react";
 import HeroCarousel from "@/components/HeroCarousel";
 import FadeInSection from "@/components/FadeInSection";
-import GameCard from "@/components/GameCard";
+import HomeCardRail from "@/components/HomeCardRail";
 import { toHomepageCard, toSpotlightGame } from "@/lib/ui/homepage-props";
-import HorizontalScroll from "@/components/HorizontalScroll";
 import HomepageMostAnticipatedSection from "@/components/HomepageMostAnticipatedSection";
 import SectionHeader from "@/components/SectionHeader";
 import HomepageClientSections from "@/components/HomepageClientSections";
@@ -20,7 +19,6 @@ import {
 } from "@/lib/services/homepage";
 import { HOME_DESCRIPTION, HOME_TITLE, serializeJsonLd, SITE_NAME, SITE_URL } from "@/lib/seo";
 
-const CARD_WIDTH = "shrink-0 w-44 sm:w-52 md:w-56 lg:w-60";
 export const revalidate = 2400;
 export const maxDuration = 30;
 
@@ -69,7 +67,6 @@ function RailHeading({ title, subtitle, gradient, icon, links }: {
 }
 
 export default async function HomePage() {
-  // Proxy admission runs before every Vercel cache hit, including stale HTML.
   const regenerate = verifiedVercelHome();
   if (!regenerate) await connection();
   const [homepageResult, anticipatedResult] = await withCachedHomeRender(() => Promise.all([
@@ -85,7 +82,7 @@ export default async function HomePage() {
   const hasTrendingGames = trendingGames.length > 0;
   const hasMostAnticipatedGames = mostAnticipatedGames.length > 0;
   // Keep the evidence-weighted rail order. The numerical chart is a separate collection.
-  const topRatedGames = homepage.topRated.filter(game => game.coverImage).slice(0, 20);
+  const topRatedGames = homepage.topRated.slice(0, 20);
   const anticipatedSlugs = new Set(mostAnticipatedGames.map(game => game.slug));
   const hasTopRatedGames = topRatedGames.length > 0;
 
@@ -127,13 +124,7 @@ export default async function HomePage() {
                   subtitle={hasTrendingGames ? undefined : "Player activity is unavailable right now."}
                   gradient="var(--rail-trending)"
                 />
-                {hasTrendingGames && <HorizontalScroll>
-                  {trendingGames.map((game) => (
-                    <div key={game.id} className={CARD_WIDTH}>
-                      <GameCard belowHero game={toHomepageCard(game,true)} priority={false} className="h-full" />
-                    </div>
-                  ))}
-                </HorizontalScroll>}
+                {hasTrendingGames && <HomeCardRail games={trendingGames.map(game => toHomepageCard(game, true))} />}
               </FadeInSection>
             </div>
           </section>
@@ -164,13 +155,7 @@ export default async function HomePage() {
                   icon={<Trophy className="w-5 h-5" />}
                   gradient="var(--rail-picks)"
                 />
-                <HorizontalScroll>
-                  {topRatedGames.map((game) => (
-                    <div key={game.id} className={CARD_WIDTH}>
-                      <GameCard belowHero game={toHomepageCard(game)} priority={false} className="h-full" />
-                    </div>
-                  ))}
-                </HorizontalScroll>
+                <HomeCardRail games={topRatedGames.map(game => toHomepageCard(game))} />
               </FadeInSection>
             </div>
           </section>

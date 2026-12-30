@@ -10,7 +10,6 @@ import Form from "next/form";
 import { usesCatalogueDocuments } from "@/lib/catalogue-navigation";
 import PCPriceCheck from '@/components/PCPriceCheck';
 import { useQuery } from "@tanstack/react-query";
-import { motion } from "framer-motion";
 import {
   refreshGameDetail,
   getGameReviews,
@@ -636,10 +635,7 @@ export default function GameDetailClientPage({
         {/* Hero content overlaid at bottom */}
         <div className="relative bg-gradient-to-t from-slate-950/85 via-slate-950/50 to-transparent pt-8">
           <div className="mx-auto max-w-[1400px] px-4 pb-4 md:pb-8 [overflow-wrap:anywhere]">
-            <motion.div
-              initial={false}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.6 }}
+            <div
               className="space-y-2 md:space-y-3"
             >
               {/* Platform + Year */}
@@ -694,7 +690,7 @@ export default function GameDetailClientPage({
                   </Link>
                 ))}
               </div>
-            </motion.div>
+            </div>
           </div>
         </div>
       </section>
@@ -810,11 +806,8 @@ export default function GameDetailClientPage({
             <h2 className="sr-only">Verdict and game information</h2>
             <FadeInSection>
               {isProvisional || isPreviewGame || game.verdictLabel === 'NOT YET RATED' ? (
-                <motion.section
+                <section
                   id="game-verdict"
-                  initial={false}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ delay: 0.2, duration: 0.5 }}
                   className="scroll-mt-24 rounded-2xl border border-accent/20 bg-surface overflow-hidden"
                 >
                   <div className="p-6 md:p-8 text-center space-y-4">
@@ -850,13 +843,10 @@ export default function GameDetailClientPage({
                       </p>
                     )}
                   </div>
-                </motion.section>
+                </section>
               ) : (
-              <motion.section
+              <section
                 id="game-verdict"
-                initial={false}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ delay: 0.2, duration: 0.5 }}
                 className="scroll-mt-24 rounded-2xl border border-border bg-surface overflow-hidden"
               >
                 {/* Score header band */}
@@ -922,7 +912,7 @@ export default function GameDetailClientPage({
                     {game.cons.length === 0 && <p className="text-sm text-secondary">No specific drawbacks have been verified yet.</p>}
                   </div>
                 </div>}
-              </motion.section>
+              </section>
               )}
             </FadeInSection>
 
