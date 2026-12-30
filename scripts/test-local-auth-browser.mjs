@@ -128,14 +128,14 @@ try {
   async function saveLibrary(title) {
     const tab = await context.newPage();
     await tab.goto('http://127.0.0.1:3100/library');
-    await tab.getByText(title, { exact: true }).waitFor();
+    await tab.getByRole('heading', { name: title, exact: true }).waitFor();
     await tab.goto('about:blank');
     return tab;
   }
   async function checkBack(tab, expected) {
     await tab.goBack({ waitUntil: 'domcontentloaded' });
     const first = tab.getByText(users[0].title, { exact: true });
-    if (expected) await tab.getByText(expected, { exact: true }).waitFor();
+    if (expected) await tab.getByRole('heading', { name: expected, exact: true }).waitFor();
     else await tab.getByRole('button', { name: 'Sign In to Get Started' }).waitFor();
     assert.equal(await first.count(), 0, 'Back must not restore the previous library');
     await tab.close();
@@ -207,7 +207,7 @@ try {
       await page.screenshot({ path: `${output}/local-auth-failure.png` });
       throw error;
     }
-    await page.getByText(identity.title, { exact: true }).waitFor();
+    await page.getByRole('heading', { name: identity.title, exact: true }).waitFor();
     assert.equal(await page.getByText(users[1 - index].title, { exact: true }).count(), 0, 'Previous/other identity library must not render');
     if (index === 0) {
       signedOutTab = await saveLibrary(identity.title);
@@ -247,7 +247,7 @@ try {
       assert.ok(await page.getByText('deferred', { exact: true }).count() > 0, 'Deferred runs are visible in the actual dashboard');
       await page.screenshot({ path: `${output}/maintenance-deferred-local.png`, fullPage: true });
       await page.goto('http://127.0.0.1:3100/library');
-      await page.getByText(identity.title, { exact: true }).waitFor();
+      await page.getByRole('heading', { name: identity.title, exact: true }).waitFor();
     }
     await page.setViewportSize({ width: 390, height: 844 });
     assert.deepEqual(await page.getByRole('navigation', { name: 'Bottom navigation' }).locator('span').allTextContents(), ['Home', 'Explore', 'Browse', 'Library', 'You'], 'Signed-in destinations stay stable');
@@ -274,7 +274,7 @@ try {
       await page.screenshot({ path: `${output}/privacy-profile-recovery-local.png` });
       await page.unroute(profileEndpoint, outage);
       await page.getByRole('button', { name: 'Try again', exact: true }).click();
-      await page.getByText(identity.title, { exact: true }).waitFor();
+      await page.getByRole('heading', { name: identity.title, exact: true }).waitFor();
     }
     await page.locator('#desktop-profile-button').click();
     await page.getByRole('button', { name: 'Sign Out', exact: true }).click();
