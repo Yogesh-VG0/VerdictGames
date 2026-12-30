@@ -1,3 +1,4 @@
+import { savedChartTypes } from './saved-chart-types';
 import { isLegacySharedSteamListing } from '../utils/steam-identity.mjs';
 import { reviewedSpelling } from '../utils/catalogue-spelling.mjs';
 import { PHASE_PRODUCTION_BUILD } from 'next/constants';
@@ -31,7 +32,7 @@ const ranked = catalogueProjection(rankColumns);
 type Candidate = { steam_app_id?:number|null; id:string; slug:string; verdict_score:number; review_count:number };
 type Rank = { id:string; slug:string; rank:number; platforms:string[] };
 
-export function rankCohort(prefix: Candidate[], corrections: Candidate[], day:string, homeOnly=false) {
+export function rankCohort(prefix: Candidate[], corrections: Candidate[], day:string, homeOnly=false, savedTypes = new Map()) {
   const rows = new Map<string, Candidate>();
   for (const [i, row] of prefix.entries()) {
     const prior = prefix[i-1];
@@ -48,7 +49,7 @@ export function rankCohort(prefix: Candidate[], corrections: Candidate[], day:st
   // Highest score keeps editions. Only Verdict 250 pools them.
   const highest: Array<{id:string;slug:string;position:number}> = [];
   const ranks: Rank[] = [];
-  for (const [id, entries] of chartPostings([...rows.values()].filter(row => !reviewedSpelling(row) && !isLegacySharedSteamListing(row.slug,row.steam_app_id)), { day })) {
+  for (const [id, entries] of chartPostings([...rows.values()].filter(row => !reviewedSpelling(row) && !isLegacySharedSteamListing(row.slug,row.steam_app_id)), { day, savedTypes })) {
     const score = entries.find(([, key]:unknown[]) => key === 'highest-rated');
     if (score) highest.push({id,slug:rows.get(id)!.slug,position:score[2]});
     const entry = entries.find(([, key]:unknown[]) => key === 'verdict-250');
@@ -115,7 +116,7 @@ const ranking = unstable_cache(async (denied:string[],homeOnly=false) => {
   const corrections = ranked.decode<Candidate>(extra.data);
   if ([...candidates,...corrections].some(row => denied.includes(row.id)))
     throw new Error('Ranking visibility drift');
-  return rankCohort(candidates, corrections, day,homeOnly);
+  return rankCohort(candidates, corrections, day,homeOnly,await savedChartTypes());
 }, ['public-verdict-ranks-v4', visibilityExclusions], { revalidate:300, tags:['public-search'] });
 
 export async function publicVerdictRanks(platform:string, page:number, size:number) {

@@ -3,7 +3,7 @@ import {checkSurface} from './placement-rules.mjs';
 
 const normalize = value => value.toLowerCase().replace(/\b(?:deluxe|ultimate|collector.s|game of the year|complete) edition\b/gu,'').replace(/[^\p{L}\p{N}]/gu,'');
 const keys=['themes','modes','perspectives','type'];
-/** @param {{ day:string, games:Array<Record<string, unknown>>, snapshots:Array<Record<string, unknown>>, expected?:string[], surfaces?:Array<{name:string, items:Array<{slug:string}>, filters?:Record<string,string>, status:number}> }} capture */
+/** @param {{ day:string, games:Array<Record<string, unknown>>, snapshots:Array<Record<string, unknown>>, expected?:string[], surfaces?:Array<{name:string, items:Array<{slug:string;title?:string;preview?:boolean;art?:string}>, filters?:Record<string,string>, status:number}> }} capture */
 export function reviewSaved({day,games,snapshots,expected=[],surfaces=[]}){
   const bySlug=new Map(games.map(row=>[row.slug,row]));
   const sources=new Map(snapshots.map(row=>[row.id,row]));
@@ -14,6 +14,12 @@ export function reviewSaved({day,games,snapshots,expected=[],surfaces=[]}){
     const seen=new Set();
     for(const item of items){
       const game=bySlug.get(item.slug);
+      if(!game && item.preview && item.title){
+        const key=normalize(item.title);
+        if(seen.has(key))alerts.push('possible duplicate preview '+item.title);
+        seen.add(key);
+        continue;
+      }
       if(!game){alerts.push('unverified '+item.slug);continue;}
       if(!game.safe)alerts.push('check visibility '+item.slug);
       const title=normalize(game.title);
@@ -30,7 +36,13 @@ export function reviewSaved({day,games,snapshots,expected=[],surfaces=[]}){
       }else if(keys.some(k=>filters[k])) alerts.push('missing evidence '+item.slug);
       if(filters.genre==='Adventure'&&game.genres?.includes('RPG')&&game.genres?.includes('Strategy'))alerts.push('role-playing campaign '+item.slug);
     }
-    report.push({name,count:items.length,alerts});
+    const art=items.filter(x=>x.art).map(x=>x.art);
+    report.push({name,count:items.length,alerts,...(art.length ? {
+      previews:items.filter(x=>x.preview).length,
+      portraits:art.filter(x=>x==='portrait').length,
+      wide:art.filter(x=>x==='wide').length,
+      missingCovers:art.filter(x=>x==='missing').length
+    } : {})});
   }
   const missing=expected.filter(name=>!report.some(result=>result.name===name));
   return {checked:report.length,missing,flagged:report.filter(row=>row.alerts.length).length,report};

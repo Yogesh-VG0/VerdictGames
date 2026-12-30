@@ -1,5 +1,7 @@
 import Link from "next/link";
 import { calendarFacet } from "@/lib/utils/calendar-metadata";
+import {getServerSupabase} from '@/lib/supabase/server';
+import {withdrawnCatalogueFallback} from '@/lib/catalogue-withdrawal-fallback';
 import {releaseRange,loadReleaseWindow} from '@/lib/utils/release-window';
 import type { Metadata } from "next";
 import { calendarFilters, calendarView, eventSelection } from "@/lib/utils/calendar-filters";
@@ -51,6 +53,14 @@ export default async function CalendarPage({ searchParams }: CalendarPageProps) 
   const initialMonthData = range ? await loadReleaseWindow(range,now,month=>loadCalendarMonth(month,200)) : await loadCalendarMonth(state.month).catch(() => ({
     month: state.month, items: [], gxSource: "empty" as const, gxCount: 0, dbCount: 0, unavailable: true,
   }));
+  let weekly: Array<{slug:string;day:string;name:string;platforms:string[];cover:string;interest:number}> = [];
+  if (range === 'week' && !initialMonthData.items.length && process.env.SUPABASE_SERVICE_ROLE_KEY) {
+    const {data} = await getServerSupabase().from('gx_cache').select('payload,fetched_at')
+      .eq('feed_key','discovery:calendar:week:v1').abortSignal(AbortSignal.timeout(1500)).maybeSingle();
+    if (data && Array.isArray(data.payload) && Date.parse(data.fetched_at) <= now.getTime())
+      weekly = (data.payload as unknown as typeof weekly).filter(row => /^[a-z0-9-]+$/.test(row.slug) &&
+        !withdrawnCatalogueFallback('/game/'+row.slug) && /^[a-z0-9]+$/i.test(row.cover));
+  }
   const today = now.toISOString().slice(0, 10);
   const currentMonth = getCalendarMonthKey();
 
@@ -61,6 +71,6 @@ export default async function CalendarPage({ searchParams }: CalendarPageProps) 
     if (typeof value === 'string') params.set(key, value);
   }
   const { platform, future } = calendarFilters(params);
-  return <><div className="mx-auto max-w-7xl px-5 pt-5 text-right"><Link prefetch={false} href="/events" className="underline">Game showcases</Link></div><CalendarClientPage serverFacet={calendarFacet(resolvedSearchParams) || state.hadInvalidMonth} range={range} initialMonth={range ? currentMonth : state.month} initialPlatform={platform} initialFuture={range==='last30' ? false : future}
+  return <><div className="mx-auto max-w-7xl px-5 pt-5 text-right"><Link prefetch={false} href="/events" className="underline">Game showcases</Link></div><CalendarClientPage weekly={weekly} serverFacet={calendarFacet(resolvedSearchParams) || state.hadInvalidMonth} range={range} initialMonth={range ? currentMonth : state.month} initialPlatform={platform} initialFuture={range==='last30' ? false : future}
     initialSelection={eventSelection(params)} initialView={calendarView(resolvedSearchParams?.status)} initialMonthData={initialMonthData} today={today} currentMonth={currentMonth} /></>;
 }

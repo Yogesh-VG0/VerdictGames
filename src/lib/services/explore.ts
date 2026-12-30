@@ -128,6 +128,9 @@ export function sortExploreItems(items: RawgListGameItem[], sort: ExploreSort, t
 export type ExplorePhase = 'snapshot' | 'matches' | 'catalogue_query' | 'legacy_pool';
 // A broad secondary Adventure tag does not make a role-playing campaign an adventure title.
 export function genrePlacement(genre:string, genres:readonly string[] | null, tags:readonly string[] | null) {
+  // Broad RPG tags also occur on action games and MOBAs. The genre chart
+  // requires a catalogue genre match even when using Browse on timeout.
+  if(genre==='role-playing-games-rpg') return !!genres?.includes('RPG');
   if(genre!=='adventure') return true;
   return ![...(genres??[]),...(tags??[])].some(value=>/^(?:CRPG|Computer RPG|Turn[- ]based RPG|Tactical RPG|Party[- ]based RPG|Role-playing game)$/i.test(value))
     && !(genres?.includes('RPG') && (genres.includes('Strategy') || genres.indexOf('RPG') < genres.indexOf('Adventure')));
@@ -302,7 +305,12 @@ export async function loadExplore(type: RawgListType, page = 1, pageSize = 20, y
           artwork.image = reviewed.portrait;
           artwork.imageKind = 'cover';
         }
-        return {rawgId:item.id,slug:local?.slug || (item.slug==='grand-theft-aito-vi'?'grand-theft-auto-vi':item.slug),name:item.name,
+        const alternateCover = item.savedCover ? item.savedSteam ?? (artwork.imageKind === 'cover' ? artwork.image ?? undefined : undefined) : undefined;
+        if (item.savedCover || (item.savedSteam && artwork.imageKind !== 'cover')) {
+          artwork.image = item.savedCover ?? item.savedSteam!;
+          artwork.imageKind = 'cover';
+        }
+        return {alternateCover,rawgId:item.id,slug:local?.slug || (item.slug==='grand-theft-aito-vi'?'grand-theft-auto-vi':item.slug),name:item.name,
           catalogueId:local?.id,tags:(item.tags||[]).map(tag=>tag.name),
           monetization:hasDisputedSteamEdition(local?.slug, local?.steam_app_id)
             || (local && removedFreeOffer(local.id, local.slug, local.steam_app_id, local.monetization))
@@ -374,7 +382,7 @@ export async function loadExplore(type: RawgListType, page = 1, pageSize = 20, y
       }));
       return { count: saved.total, page, pageSize: saved.pageSize, hasNext: saved.hasMore, items: visible,
         source: 'catalogue', degraded: true, fallbackOrder: 'browse', definition: 'Genre matches in Browse relevance order.',
-        notice: verified ? 'Genre rankings are temporarily unavailable. Showing genre and tag matches in Browse order.'
+        notice: verified && genre!=='role-playing-games-rpg' ? 'Genre rankings are temporarily unavailable. Showing genre and tag matches in Browse order.'
           : 'Genre rankings are temporarily unavailable. Showing catalogue matches in Browse order.' };
     }
     if (compact) {

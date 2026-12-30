@@ -110,18 +110,25 @@ export async function inspectRotationJournal(sql) {
   return sql.begin('isolation level repeatable read read only', async tx => {
     await tx`SELECT set_config('lock_timeout','200ms',true),
       set_config('statement_timeout','1200ms',true),set_config('transaction_timeout','4500ms',true)`;
-    const [row] = await tx`
-      WITH verified AS (
+    // Disjoint primary-key ranges keep all revisions of one game together.
+    // Use one transaction so a concurrent seal cannot cross snapshots.
+    const [row] = await tx`SELECT (SELECT count(*)::int FROM public.games) AS total,
+      pg_total_relation_size('catalogue_mutation.rotation_undo')::int AS journal_bytes`;
+    const parts = await Promise.all([0, 4, 8, 12].map(async first => {
+      const lower = first.toString(16) + '0000000-0000-0000-0000-000000000000';
+      const upper = (first+3).toString(16) + 'fffffff-ffff-ffff-ffff-ffffffffffff';
+      const [part] = await tx`
+      WITH pending AS MATERIALIZED (
+        SELECT game_id,lease,due_after,identity_keys,prior,applied
+        FROM catalogue_mutation.rotation_undo
+        WHERE game_id BETWEEN ${lower}::uuid AND ${upper}::uuid
+          AND reverted_at IS NULL
+      ), verified AS (
         SELECT g.id, g.last_enriched_at AS observed
-        FROM catalogue_mutation.rotation_undo j
-        -- Keep the identity lookup scoped to a journal key. Flattening this
-        -- subquery can scan the entire games table inside the 1.2s deadline.
-        JOIN LATERAL (
-          SELECT id, slug, rawg_id, igdb_id, steam_app_id, last_enriched_at
-          FROM public.games WHERE id = j.game_id OFFSET 0
-        ) g ON true
+        FROM pending j
+        JOIN public.games g ON g.id=j.game_id
         WHERE j.lease BETWEEN now()-interval '45 days 10 minutes' AND now()
-          AND j.reverted_at IS NULL AND j.due_after->>'job'='re-enrich'
+          AND j.due_after->>'job'='re-enrich'
           AND j.due_after->>'game_id'=j.game_id::text AND j.due_after->>'failures'='0'
           AND j.identity_keys=jsonb_build_array(g.slug,g.rawg_id,g.igdb_id,g.steam_app_id)
           AND j.prior ? 'last_enriched_at'
@@ -132,16 +139,18 @@ export async function inspectRotationJournal(sql) {
           AND NOT EXISTS (SELECT FROM catalogue_mutation.scoped_withdrawal w WHERE w.game_id=g.id)
         GROUP BY g.id, g.last_enriched_at
       )
-      SELECT (SELECT count(*)::int FROM public.games) AS total,
-        (SELECT count(*)::int FROM catalogue_mutation.rotation_undo
-          WHERE reverted_at IS NULL AND due_after IS NULL AND lease<now()-interval '1 hour') AS unsealed,
+      SELECT (SELECT count(*)::int FROM pending
+          WHERE due_after IS NULL AND lease<now()-interval '1 hour') AS unsealed,
         count(*)::int AS fresh,
         count(*) FILTER (WHERE observed>now()-interval '24 hours')::int AS day,
         count(*) FILTER (WHERE observed>=now()-interval '7 days')::int AS week,
         count(*) FILTER (WHERE observed<=now()-interval '44 days')::int AS expiring_day,
-        count(*) FILTER (WHERE observed<=now()-interval '38 days')::int AS expiring_week,
-        pg_total_relation_size('catalogue_mutation.rotation_undo')::int AS journal_bytes
+        count(*) FILTER (WHERE observed<=now()-interval '38 days')::int AS expiring_week
       FROM verified`;
+      return part;
+    }));
+    for (const part of parts) for (const [key,value] of Object.entries(part))
+      row[key] = (row[key] ?? 0) + value;
     return journalReport(row);
   });
 }

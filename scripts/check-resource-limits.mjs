@@ -1,3 +1,4 @@
+import { readTeamUsage, vercelMeters } from './lib/vercel-usage.mjs';
 import { appendFileSync } from 'node:fs';
 import { isGap, lastMarker, marker, notify } from './lib/resource-alerts.mjs';
 import { readWorkerRequests } from './lib/worker-request-usage.mjs';
@@ -30,7 +31,7 @@ export function assess(receipts, now = Date.now()) {
       alerts.push(metric + ' invalid receipt');
       continue;
     }
-    let peak = r.used;
+    let peak = r.used, tenDayPeak = r.used;
     if (metric !== 'workers') {
       const cycle = metric === 'supabase_egress_gb' || metric === 'worker_requests_daily';
       const days = cycle ? (Date.parse(r.until) - at) / day : 30;
@@ -55,6 +56,7 @@ export function assess(receipts, now = Date.now()) {
       for (let i = 0; i < days; i++) {
         balance += r.perDay * Math.min(1, days - i);
         peak = Math.max(peak, balance);
+        if (i < 10) tenDayPeak = Math.max(tenDayPeak, balance);
         balance -= expiry[i] ?? 0;
       }
     }
@@ -62,6 +64,8 @@ export function assess(receipts, now = Date.now()) {
       alerts.push(metric + ' projected to consume the 10000 write reserve');
     }
     if (peak >= 0.8 * r.limit) alerts.push(metric + ' projected peak ' + Math.ceil(100 * peak / r.limit) + '%');
+    if (metric === 'fluid_cpu_duration' && tenDayPeak >= r.limit)
+      alerts.push(metric + ' projected to reach cap within 10 days');
   }
   return alerts;
 }
@@ -70,6 +74,14 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   let receipts;
   try { receipts = JSON.parse(process.env.USAGE_RECEIPTS ?? '{}'); } catch { receipts = {}; }
   if (!receipts || Array.isArray(receipts) || typeof receipts !== 'object') receipts = {};
+  if (process.env.VERCEL_USAGE_TOKEN) {
+    for (const metric of vercelMeters) delete receipts[metric];
+    try {
+      Object.assign(receipts,await readTeamUsage(process.env.VERCEL_USAGE_TOKEN));
+    } catch {
+      console.error('::warning::Team billing unavailable. Check token scope and allowance schema.');
+    }
+  }
   const token = process.env.SUPABASE_USAGE_READ_TOKEN;
   if (token) {
     delete receipts.supabase_egress_gb;
@@ -93,6 +105,15 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     }
   }
   const alerts = assess(receipts);
+  if (process.env.GITHUB_STEP_SUMMARY) {
+    const rows = vercelMeters.filter(k => receipts[k]).map(k => {
+      const r = receipts[k];
+      if (![r.used,r.perDay,r.limit].every(valid)) return '';
+      return '| '+k+' | '+r.used.toFixed(4)+' | '+r.limit+' | '+r.perDay.toFixed(5)+' |';
+    });
+    if (rows.length) appendFileSync(process.env.GITHUB_STEP_SUMMARY,
+      ['## Team usage','Forecast without unconfirmed expiry credits.','','| Meter | Used | Limit | Daily rate |','|---|---:|---:|---:|',...rows,'',''].join('\n'));
+  }
   const scheduled = process.env.GITHUB_EVENT_NAME === 'schedule';
   const gapsOnly = alerts.length && alerts.every(isGap);
   const previous = scheduled && gapsOnly

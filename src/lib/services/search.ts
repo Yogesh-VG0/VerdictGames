@@ -802,10 +802,12 @@ export async function readPublicActivitySelection(state: SearchGamesState, legac
   const mode = ACTIVITY_MODES.find(entry => entry.key === (state.activity ?? 'rising'))!;
   const now = Date.now();
   const { picks } = selectPublicPopularity(rows, rows.length, now, { activity: legacyGrowth ? undefined : mode.label });
+  const showMostPlayed = !legacyGrowth && mode.key === 'rising' && !picks.length;
   const staleObservations = (state.activity === 'past' || (state.activity ?? 'rising') === 'rising') &&
     rows.some(row => Boolean(row.players_updated_at)) &&
     !rows.some(row => Date.parse(row.players_updated_at ?? '') >= now - 7 * 86_400_000);
   let candidates = legacyGrowth ? picks.filter(({ reason }) => reason === 'Trending Up' || reason === 'Past Momentum') : picks;
+  if (showMostPlayed) candidates = selectPublicPopularity(rows, rows.length, now, { activity: 'Popular Now' }).picks;
   if (candidates.length && (state.query || state.platform !== 'All' || state.genre || state.year || state.monetization !== 'All')) {
     const signal = AbortSignal.timeout(4500);
     const filter = createSearchQueryFactory(state, true);
@@ -829,6 +831,6 @@ export async function readPublicActivitySelection(state: SearchGamesState, legac
       } : {}),
       trendingReason: reason,
     })),
-    ...(staleObservations ? { notice: 'Saved Steam observations are older than seven days. Current growth cannot be assessed from this selection.' } : {}),
+    ...(showMostPlayed && candidates.length ? { notice: 'No verified increases qualify for Trending Up. Showing Most Played from the past 24 hours.' } : staleObservations ? { notice: 'Saved Steam observations are older than seven days. Current growth cannot be assessed from this selection.' } : {}),
   };
 }

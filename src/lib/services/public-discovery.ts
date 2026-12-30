@@ -1,3 +1,4 @@
+import { savedChartTypes } from './saved-chart-types';
 import { createHash } from 'node:crypto';
 import { completeDiscoverySources } from './complete-discovery-sources';
 export { completeDiscoverySources } from './complete-discovery-sources';
@@ -38,7 +39,7 @@ type FullRows = (ids:string[], signal:AbortSignal) => Promise<Source[]>;
 
 export async function prepareDiscoverySnapshot(denied:string[], read:(
   after:string, signal:AbortSignal, size:number
-) => Promise<{data:Source[];count:number|null}>, day = new Date().toISOString().slice(0,10), readFull?: FullRows) {
+) => Promise<{data:Source[];count:number|null}>, day = new Date().toISOString().slice(0,10), readFull?: FullRows, savedTypes = new Map()) {
   const signal = AbortSignal.timeout(45000);
   const games: Source[] = [];
   let total = 0;
@@ -78,7 +79,7 @@ export async function prepareDiscoverySnapshot(denied:string[], read:(
     developer:row.developer ?? '', publisher:row.publisher ?? '',
     platforms:row.platforms ?? [], genres:row.genres ?? [],
   }));
-  const base = buildDiscoveryIndex(permitted,new Map(),day);
+  const base = buildDiscoveryIndex(permitted,new Map(),day,savedTypes);
   const index = { ...base, ...browseFacets(permitted,base.rows,day) };
   for (const key of ['highest-rated-v2','most-reviewed-v2','hidden-gems-v2','co-op-v1','multiplayer-v1','review-counts-v1'])
     if (!index.witnesses.includes(key)) throw new Error('Incomplete discovery evidence');
@@ -111,7 +112,7 @@ const snapshot = unstable_cache((async (denied:string[], {day:utcDay}: ReturnTyp
     .in('id',ids).not('id','in','('+denied.join(',')+')').order('id').limit(ids.length).abortSignal(signal);
   if (error) throw error;
   return classified.decode<Source>(data);
-});
+}, await savedChartTypes());
 }).bind(null), ['discovery-public-v11',visibilityExclusions,evidenceRevision], {revalidate:21600,tags:['discovery-index','public-explore']});
 
 // The previous release used a bound callback with this same native cache

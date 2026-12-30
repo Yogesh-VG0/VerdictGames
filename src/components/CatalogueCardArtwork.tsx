@@ -8,12 +8,19 @@ interface CatalogueCardArtworkProps {
   layout: 'portrait';
   priority?: boolean;
   belowHero?: boolean;
+  wideArt?: string | null;
   alternate?: string;
 }
 
-export function OrientedCardImage({ image, title, priority, belowHero, alt = '', sizes, className, alternate, fallbackClassName }:
+export function OrientedCardImage({ image, title, priority, belowHero, alt = '', sizes, className, alternate, wideArt, fallbackClassName }:
   CatalogueCardArtworkProps & { alt?: string; sizes: string; className?: string; fallbackClassName?: string }) {
   const cover = cardPortraits(image, alternate);
+  const wide = wideArt && wideArt !== cover.image && /^https:\/\/(?:media\.rawg\.io\/media\/games\/|images\.igdb\.com\/igdb\/image\/upload\/|[a-z.]+\.steamstatic\.com\/)/.test(wideArt);
+  const placeholder = <span aria-hidden="true">{title || alt}</span>;
+  const fallback = wide && wideArt ? <div data-wide-art="" className="absolute inset-0 overflow-hidden">
+    <HeroImage src={wideArt} alt="" sizes="160px" className="scale-125 opacity-60 blur-xl" />
+    <HeroImage src={wideArt} alt="" sizes={sizes} fit="contain" fallback={placeholder} fallbackClassName="poster-placeholder" />
+  </div> : placeholder;
   return (
     <HeroImage
       src={cover.image ?? ''}
@@ -23,15 +30,15 @@ export function OrientedCardImage({ image, title, priority, belowHero, alt = '',
       background={belowHero && !priority}
       sizes={sizes}
       className={cn('bg-surface-2', cover.image?.includes('/library_') ? 'object-[center_20%]' : 'object-center', className)}
-      fallbackClassName={cn('poster-placeholder', fallbackClassName)}
-      fallback={<span aria-hidden="true">{title || alt}</span>}
+      fallbackClassName={cn(!wide && 'poster-placeholder', fallbackClassName)}
+      fallback={fallback}
     />
   );
 }
 
 export default function CatalogueCardArtwork(props: CatalogueCardArtworkProps & { sizes?: string }) {
   return (
-    <div className="catalogue-poster-frame relative overflow-hidden border-b border-border bg-surface-2">
+    <div data-card-art={props.image ? "portrait" : props.wideArt ? "wide" : "missing"} className="catalogue-poster-frame relative overflow-hidden border-b border-border bg-surface-2">
       <OrientedCardImage {...props} sizes={props.sizes ?? '(max-width: 639px) 240px, (max-width: 1023px) 288px, 320px'} />
     </div>
   );

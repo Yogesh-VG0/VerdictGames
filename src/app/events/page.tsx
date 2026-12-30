@@ -1,3 +1,4 @@
+import {withdrawnCatalogueFallback} from '@/lib/catalogue-withdrawal-fallback';
 import Link from 'next/link';
 import {getServerSupabase} from '@/lib/supabase/server';
 import {Showcases,type Showcase} from './Showcases';
@@ -11,6 +12,7 @@ export default async function Events(){
     if(error) throw new Error('Showcases unavailable');
     items=(data?.payload as unknown as {items:Showcase[]})?.items??[];
   }
+  items=items.map(item=>({...item,links:item.links?.filter(game=>/^[a-z0-9-]+$/.test(game.slug) && !withdrawnCatalogueFallback('/game/'+game.slug))}));
   return <main className="mx-auto max-w-4xl px-5 py-12">
     <Link prefetch={false} href="/calendar" className="underline">Release calendar</Link>
     <h1 className="my-5 text-4xl font-bold">Game showcases</h1>

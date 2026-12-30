@@ -41,16 +41,16 @@ function GameCard({ game, rank, wide, compact, recent, interest, priority = fals
               : game.tba ? 'TBA' : recent ? formatReleaseTiming(resolveReleaseTiming(game.released)) : game.released?.slice(0, 4) || game.releaseWindow) || 'TBA';
   const score = game.metricSource === 'catalogue' && game.verdictScore
     ? Math.round(game.verdictScore) : null;
-  const artwork = cardPortraits(game.image, game.landscapeImage);
+  const artwork = cardPortraits(game.image, game.alternateCover, game.landscapeImage);
   return (
-    <article className="signal-card relative flex flex-col overflow-hidden rounded-2xl border border-border bg-surface hover:border-border-hover">
+    <article data-catalogue-card={game.slug} data-release={game.released ?? undefined} className="signal-card relative flex flex-col overflow-hidden rounded-2xl border border-border bg-surface hover:border-border-hover">
     <CatalogueCardDestination
       href={destination}
       prefetch={false}
       className={cn("group relative flex flex-1 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent", compact ? "items-center" : "flex-col")}
     >
       <div className={cn("relative", compact && (wide ? "w-24 shrink-0 sm:w-36" : "w-20 shrink-0"))}>
-        <CatalogueCardArtwork {...artwork} title={game.name} layout="portrait" priority={priority}
+        <CatalogueCardArtwork wideArt={!showRating ? game.landscapeImage : null} {...artwork} title={game.name} layout="portrait" priority={priority}
           sizes={compact ? "144px" : wide ? "(max-width: 639px) 48vw, (max-width: 1023px) 33vw, 336px" : "(max-width: 639px) 48vw, (max-width: 1023px) 33vw, (max-width: 1535px) 20vw, 280px"} />
         {!destination && <span className="absolute bottom-1.5 right-1.5 rounded-md bg-black/85 px-1.5 py-0.5 text-xs font-medium text-white">Preview</span>}
         {rank != null && <span className="absolute top-2 left-2 rounded-lg border border-white/10 bg-black/75 px-2 py-1 text-xs font-bold text-white">#{rank}</span>}

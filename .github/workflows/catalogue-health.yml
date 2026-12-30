@@ -1,11 +1,13 @@
 name: Catalogue health
 
 on:
+  workflow_dispatch:
   schedule:
     - cron: "37 15 * * *"
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   freshness-and-routes:
@@ -32,6 +34,7 @@ jobs:
         id: receipts
         env:
           CATALOGUE_INDEPENDENT_HEALTH: 'true'
+          DISCOVERY_RUN_READER: ${{ github.token }}
           VERDICT_CALENDAR_EVENTS: ${{ vars.VERDICT_CALENDAR_EVENTS }}
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
           SCHEDULER_DB_MAX_CONNECTIONS: '1'

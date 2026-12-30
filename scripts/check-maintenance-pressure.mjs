@@ -81,18 +81,21 @@ export async function probeDatabase() {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const job = process.argv[2];
   const adaptiveRequested = process.env.CATALOGUE_ADAPTIVE_STEAM_ENABLED === 'true';
+  const reviewRequested = job === 'refresh-player-counts' && process.env.REVIEW_PRESSURE_REQUESTED === 'true';
   const batchWritesRequested = process.env.CATALOGUE_STEAM_BATCH_WRITES_ENABLED === 'true';
   const boundedCuration = job === 'seed-curated-lists' && /^[a-z0-9-]{1,80}$/.test(process.env.CURATED_LIST ?? '');
   const boundedReviews = job === 'refresh-steam-reviews' && process.env.BOUNDED_REVIEW_PROBE === 'true';
   const verdict = boundedCuration || boundedReviews
     ? { runJob: await probeDatabase().catch(() => false), adaptive: false }
     : await assessMaintenance(job, {
-    adaptiveRequested: adaptiveRequested || batchWritesRequested,
+    adaptiveRequested: adaptiveRequested || batchWritesRequested || reviewRequested,
     receipt: process.env.CATALOGUE_HOST_PRESSURE_RECEIPT,
     livePaging: () => checkLivePaging(process.env.SUPABASE_METRICS_API_KEY),
     probe: probeDatabase,
     now: Date.now(),
   });
+  if (reviewRequested && !verdict.adaptive)
+    console.warn('::warning::Hourly Steam review rotation deferred. Check reviewed host capacity, live paging and database probe.');
   if (!verdict.runJob) {
     appendFileSync(process.env.GITHUB_STEP_SUMMARY, `\nDeferred ${job}: host readiness or database probe unavailable. Next ordinary slot only.\n`);
   } else if (adaptiveRequested && adaptiveJobs.has(job) && !verdict.adaptive) {
@@ -102,5 +105,5 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     appendFileSync(process.env.GITHUB_STEP_SUMMARY, '\nBatched Steam writes deferred by the existing host gate.\n');
   }
   appendFileSync(process.env.GITHUB_OUTPUT,
-    `run_job=${verdict.runJob}\nadaptive=${adaptiveRequested && verdict.adaptive}\nbatch_writes=${batchWritesRequested && verdict.adaptive}\n`);
+    `review_ready=${reviewRequested && verdict.adaptive}\nrun_job=${verdict.runJob}\nadaptive=${adaptiveRequested && verdict.adaptive}\nbatch_writes=${batchWritesRequested && verdict.adaptive}\n`);
 }

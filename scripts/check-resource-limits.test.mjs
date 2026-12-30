@@ -149,3 +149,16 @@ test('protects the ISR reserve and December egress budget independently of the c
   const later = { ...egress, at: '2027-01-11T00:00Z', until: '2027-01-12T00:00Z', trailingDay: 0.06 };
   assert.equal(assess({ supabase_egress_gb: later }, Date.parse(later.at)).some(a => a.includes('45 MB')), false);
 });
+
+import { billingReceipts } from './lib/vercel-usage.mjs';
+test('team billing triggers a ten-day CPU warning on closed hours and fails closed on wrong periods', () => {
+  const units={fluid_cpu_duration:'hours',fast_origin_transfer:'GB',edge_requests:'requests',
+    fluid_duration:'GB Hrs',function_invocations:'invocations',fast_data_transfer:'GB'};
+  const billing=days=>({period:{from:new Date(now-days*86400000).toISOString(),to:new Date(now-1000).toISOString()},
+    allowances:Object.entries(units).map(([metric,unit])=>({metric,unit,period:'rolling_30_days',limit:limits[metric],
+      used:metric==='fluid_cpu_duration' ? (days===30 ? 3 : 0.11) : 0}))});
+  const receipts=billingReceipts(billing(30),billing(1),now);
+  assert.ok(check(receipts).includes('fluid_cpu_duration projected to reach cap within 10 days'));
+  assert.throws(()=>billingReceipts(billing(29),billing(1),now));
+  assert.throws(()=>billingReceipts(billing(30),{...billing(1),allowances:[]},now));
+});
