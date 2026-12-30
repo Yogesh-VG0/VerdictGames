@@ -72,3 +72,15 @@ it('distinguishes a failed comparison read from missing identities', async () =>
   expect(response.status).toBe(503);
   expect(response.headers.get('cache-control')).toContain('no-store');
 });
+
+it('uses the guarded narrow read for the static picker and fails closed on stale selections', async () => {
+  const select = () => GET(new NextRequest('https://www.verdict.games/api/compare?g1=first&g2=first&view=page'));
+  const single = await select();
+  expect(queries.read).toHaveBeenCalledExactlyOnceWith('slug', ['first']);
+  expect(single.headers.get('cache-control')).toContain('no-store');
+  expect((await single.json()).data).toEqual({ game1, game2: game1 });
+  queries.read.mockResolvedValue({ data: [{ ...game1, release_status: 'withdrawn' }], error: null });
+  const hidden = await select();
+  expect(hidden.status).toBe(404);
+  expect(hidden.headers.get('cache-control')).toContain('no-store');
+});

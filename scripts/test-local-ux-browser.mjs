@@ -194,7 +194,7 @@ try {
     await stubProviderWidgets(page);
     if (width === 390 && theme === 'dark') {
       // The real catalogue marker survives hydration. Cover only the two
-      // packaged documents, leaving the dynamic Compare page untouched.
+      // packaged documents, leaving the ordinary Compare page untouched.
       for (const path of ['/game/ux-fixture-hades', '/compare?g1=ux-fixture-hades']) {
         await page.route(url => url.href === base + path, async route => {
           if (!route.request().isNavigationRequest()) return route.fallback();
@@ -321,10 +321,24 @@ try {
           assert.equal(await players.getByText('Players Now', { exact: true }).count(), 0);
           await page.getByRole('button', { name: 'Swap games' }).click();
           await page.waitForURL(url => url.searchParams.get('g1') === compared.slug && url.searchParams.get('g2') === 'ux-fixture-hades');
+          if (width === 390 && theme === 'light') {
+            await page.goBack();
+            await page.waitForURL(url => url.searchParams.get('g1') === 'ux-fixture-hades' && url.searchParams.get('g2') === compared.slug);
+            await page.getByRole('region', { name: 'Verdict for Hades', exact: true }).waitFor();
+            await page.goForward();
+            await page.waitForURL(url => url.searchParams.get('g1') === compared.slug && url.searchParams.get('g2') === 'ux-fixture-hades');
+            await page.getByRole('region', { name: 'Verdict for Hades', exact: true }).waitFor();
+            await page.route('**/api/compare?*', route => route.fulfill({ status: 503, body: '' }), { times: 1 });
+          }
           const response = await page.reload({ waitUntil: 'domcontentloaded' });
+          if (width === 390 && theme === 'light') {
+            await page.getByRole('alert').getByRole('button', { name: 'Try again' }).click();
+          }
           const markup = await response.text();
-          assert.ok(markup.includes('Reviews used in scoring') && markup.includes('Last Steam player count'),
-            'Comparison evidence is included in the initial document');
+          assert.ok(markup.includes('Compare games') && !markup.includes('ux-fixture-hades') && !markup.includes('ux-fixture-baldurs-gate-iii'),
+            'Shared links return the same static shell without embedding game data');
+          await page.getByText('Last Steam player count', { exact: true }).waitFor();
+          await page.getByText('Reviews used in scoring', { exact: true }).waitFor();
           await page.getByRole('region', { name: 'Verdict for Hades', exact: true }).waitFor();
           assert.equal(await page.getByRole('combobox', { name: 'Search first game...' }).inputValue(), compared.title);
           await page.getByRole('button', { name: 'Remove first game' }).click();

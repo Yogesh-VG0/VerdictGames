@@ -107,7 +107,7 @@ export default function ListDetailClientPage({ slug, initialList, privateOwner }
         </div>
       </div>
 
-      {/* Games grid */}
+      <h2 className="sr-only">Games in this list</h2>
       {list.isSystemManaged && list.games.length === 0 ? (
         <p className="py-8 text-sm text-secondary">This collection currently has no games with enough verified information to qualify.</p>
       ) : <GameGrid games={list.games} columns={4} />}

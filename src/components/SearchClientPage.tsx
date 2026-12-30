@@ -950,6 +950,7 @@ function SearchClientPageContent({
               className="transition-opacity relative"
               aria-busy={isResultsRefreshing}
             >
+              <h2 className="sr-only">Game results</h2>
               {searchErrorMessage && (
                 <div className="mb-4 rounded-2xl border border-danger/30 bg-danger/10 px-4 py-3 text-sm text-danger">
                   Browse results could not be refreshed just now. Showing the last successful results.

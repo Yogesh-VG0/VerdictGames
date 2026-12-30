@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 
 const directory = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/services/public-discovery', () => ({ publicStudioDirectory: directory }));
+import { GET } from './directory/unavailable/route';
 import DevelopersPage, { generateMetadata } from './page';
 
 afterEach(() => { vi.unstubAllEnvs(); directory.mockReset(); });
@@ -22,8 +23,13 @@ it('renders verified studio links, filters server-side and keeps facets out of s
   expect(directory).toHaveBeenCalledTimes(1);
 });
 
-it('propagates missing admission evidence rather than publishing an empty list', async () => {
+it('redirects a missing snapshot to a retryable unavailable response', async () => {
   vi.stubEnv('NEXT_PUBLIC_VERDICT_CHARTS', '1');
   directory.mockRejectedValue(new Error('Missing admission'));
-  await expect(DevelopersPage({ searchParams: Promise.resolve({}) })).rejects.toThrow('Missing admission');
+  await expect(DevelopersPage({ searchParams: Promise.resolve({}) })).rejects.toThrow('NEXT_REDIRECT');
+  const unavailable = GET();
+  expect(unavailable.status).toBe(503);
+  expect(unavailable.headers.get('retry-after')).toBe('60');
+  expect(unavailable.headers.get('cache-control')).toBe('no-store');
+  expect(await unavailable.text()).toContain('href="/developers"');
 });

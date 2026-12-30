@@ -91,6 +91,7 @@ export default async function HomePage() {
 
   return (
     <div className="space-y-0">
+      <h1 className="sr-only">Verdict Games: game reviews, scores and recommendations</h1>
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: websiteJsonLd }} />
       {degraded && (
         <p role="status" className="max-w-[1400px] mx-auto px-4 py-4 text-sm text-secondary">

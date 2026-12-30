@@ -1,6 +1,6 @@
 ﻿import type { Metadata } from 'next';
 import Link from 'next/link';
-import { notFound } from 'next/navigation';
+import { notFound, redirect, unstable_rethrow } from 'next/navigation';
 import { SITE_URL } from '@/lib/seo';
 import { publicStudioDirectory } from '@/lib/services/public-discovery';
 import { studioPage } from '@/lib/services/studio-directory';
@@ -20,7 +20,13 @@ export async function generateMetadata({ searchParams }: Props): Promise<Metadat
 export default async function DevelopersPage({ searchParams }: Props) {
   if (process.env.NEXT_PUBLIC_VERDICT_CHARTS !== '1') notFound();
   const params = await searchParams;
-  const { q, sort, total, page, pages, entries, href } = studioPage(await publicStudioDirectory(), params);
+  const studios = await publicStudioDirectory().catch(error => {
+    unstable_rethrow(error);
+    // App Router pages cannot set response status. Only on a failed read,
+    // use a non-cacheable route handler to return 503 with Retry-After.
+    redirect('/developers/directory/unavailable');
+  });
+  const { q, sort, total, page, pages, entries, href } = studioPage(studios, params);
   return (
     <div className="mx-auto max-w-6xl space-y-4 px-4 py-4 sm:px-6 sm:py-10">
       <header className="space-y-2">
