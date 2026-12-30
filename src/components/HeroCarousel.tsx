@@ -273,7 +273,7 @@ export default function HeroCarousel({ games, interval = 7000 }: { games: Spotli
               className={cn("absolute inset-0", position !== 0 && "pointer-events-none opacity-0",
                 !initialFrame && "motion-safe:transition-opacity motion-safe:duration-200")}>
               {position === 0 && preview && (
-                <span aria-hidden="true" className="absolute -inset-3 bg-cover bg-center blur-md sm:hidden"
+                <span aria-hidden="true" className="absolute -inset-3 bg-cover bg-center blur-md"
                   style={{ backgroundImage: `url("${preview}")` }} />
               )}
               <HeroImage
@@ -283,7 +283,7 @@ export default function HeroCarousel({ games, interval = 7000 }: { games: Spotli
                 sizes="(min-width: 1400px) 1350px, (min-width: 640px) calc(100vw - 50px), calc(100vw - 26px)"
                 eager={initialFrame && position === 0}
                 background={position !== 0}
-                revealAfterDecode
+                revealAfterDecode={!initialFrame || position !== 0}
                 className={cn(frame.heroArtworkMobileFocalPoint ? artworkPositions[frame.heroArtworkMobileFocalPoint] : 'object-center',
                   !initialFrame && 'motion-safe:transition-opacity motion-safe:duration-200')}
               />

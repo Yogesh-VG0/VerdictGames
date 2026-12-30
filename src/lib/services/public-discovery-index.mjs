@@ -9,13 +9,13 @@ const pageSize = 25;
 
 // Only consume a complete public snapshot after visibility and source verification.
 // Keep the cache serializable and omit descriptions, provider data and artwork.
-export function buildDiscoveryIndex(games, evidence, day) {
+export function buildDiscoveryIndex(games, evidence, day, savedTypes = new Map()) {
   if (!games.length || !(evidence instanceof Map)) throw new Error('Missing discovery snapshot');
   const witnesses = new Set();
   const slugs = new Set();
   const rows = [];
   const hash = createHash('sha256').update(JSON.stringify(['public-discovery-v1',day]));
-  for (const { game, facets } of catalogueRows(games, [], evidence, { day })) {
+  for (const { game, facets } of catalogueRows(games, [], evidence, { day, savedTypes })) {
     const [id,slug,,,,publisher,,card,source,fields] = game;
     if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id) ||
         !/^[a-z0-9-]{1,100}$/.test(slug) || slugs.has(slug)) throw new Error('Invalid discovery identity');

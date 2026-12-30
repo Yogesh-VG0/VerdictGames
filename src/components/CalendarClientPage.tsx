@@ -32,7 +32,9 @@ function CalendarArtwork({ game, priority }: { game: CalendarGame; priority: boo
   );
 }
 
+import CatalogueCardArtwork from '@/components/CatalogueCardArtwork';
 interface CalendarClientPageProps {
+  weekly?: Array<{slug:string;day:string;name:string;platforms:string[];cover:string;interest:number}>;
   range?: ReleaseRange;
   serverFacet?: boolean;
   initialMonth: string;
@@ -188,7 +190,7 @@ const allEvents: EventSelection = { notable: false, kind: 'all' };
 const pageSize = 36;
 
 export default function CalendarClientPage({ initialMonth, initialMonthData, today: initialToday,
-  range, serverFacet = false, initialSelection = allEvents, initialView = 'All', initialPlatform = 'All', initialFuture = false }: CalendarClientPageProps) {
+  range, weekly = [], serverFacet = false, initialSelection = allEvents, initialView = 'All', initialPlatform = 'All', initialFuture = false }: CalendarClientPageProps) {
 
   const [today, setToday] = useState(initialToday);
   const span = range && releaseWindow(range, new Date(today));
@@ -289,8 +291,12 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
       && (!future || game.releaseStatus !== 'delayed'));
   }, [monthData.items, selectedPlatform, today, future]);
   const notable = useMemo(() => eligible.filter(isNotableRelease), [eligible]);
-  const byPlatform = useMemo(() => (selection.notable ? notable : eligible)
-    .filter(game => selection.kind === 'all' || eventKind(game) === selection.kind), [eligible, notable, selection]);
+  const byPlatform = useMemo(() => (selection.notable && (!range || notable.length) ? notable : eligible)
+    .filter(game => selection.kind === 'all' || eventKind(game) === selection.kind), [eligible, notable, selection, range]);
+  const showSupplement = !!span && range === 'week' && selectedPlatform === 'All' && view === 'All' && selection.kind === 'all' && !monthData.items.length;
+  const thisWeek = showSupplement && span ? weekly.filter(x=>x.day>=span.first && x.day<=span.last && (!future || x.day>=today)) : [];
+  const alternative = thisWeek.length ? thisWeek : showSupplement && span ? weekly.filter(x=>x.day>span.last) : [];
+  const highlights = [...alternative].sort((a,b)=>b.interest-a.interest||a.day.localeCompare(b.day));
   const filtered = selection.notable || selection.kind !== 'all' || view !== 'All' || future || selectedPlatform !== 'All';
 
   const monthIndex = monthOptions.findIndex(option=>option.key===selectedMonth);
@@ -586,13 +592,14 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
           </div>
         </div>
         </div>
+        {range && selection.notable && !notable.length && eligible.length > 0 && <p role="status">No highlights qualify. Showing all releases for this period.</p>}
         {(range || selection.notable) && <p className="mt-1 text-xs text-secondary">Notable releases include featured, trending and multi-platform launches.</p>}
         {future && <p className="mt-1 text-xs text-secondary">Includes today, {formatCalendarMetaDate(today)} UTC. Dates may change.</p>}
       </div>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <h2 className="text-lg font-semibold tracking-tight">{span ? (range === 'week' ? 'This week' : 'Last 30 days') : monthOptions[monthIndex]?.label}</h2>
         <span role="status" className="text-xs text-secondary tabular-nums">
-          {isMonthLoading ? "Loading…" : games.length && view === "All"
+          {isMonthLoading ? "Loading…" : !games.length && alternative.length ? (selection.notable ? Math.min(alternative.length,12) : alternative.length) + " IGDB releases" : games.length && view === "All"
             ? [groups.Confirmed.length && `${groups.Confirmed.length} confirmed`, groups.Scheduled.length && `${groups.Scheduled.length} upcoming`, groups.Unconfirmed.length && `${groups.Unconfirmed.length} unconfirmed`].filter(Boolean).join(' · ')
             : `${games.length} release${games.length !== 1 ? "s" : ""}`}
         </span>
@@ -762,6 +769,19 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
               Show more releases ({games.length - visible} remaining)
             </button>}
           </div>
+        ) : alternative.length ? (
+          <section className="my-6">
+            <h3 className="font-semibold">{thisWeek.length ? 'This week on IGDB' : 'No confirmed dates this week. Next releases on IGDB'}</h3>
+            <p className="mb-4 text-sm text-secondary">Confirmed dates from IGDB. These previews are outside the Verdict catalogue.</p>
+            <ul className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
+              {(selection.notable ? highlights.slice(0,12) : alternative).map(x=><li key={x.slug}>
+                <CatalogueCardArtwork image={'https://images.igdb.com/igdb/image/upload/t_cover_big/'+x.cover+'.jpg'} title={x.name} layout="portrait"/>
+                <h4 className="mt-2 font-semibold">{x.name}</h4>
+                <time className="text-secondary" dateTime={x.day}>{formatCalendarMetaDate(x.day)}</time>
+                <p className="text-xs text-secondary">{x.platforms.join(' · ')}</p>
+              </li>)}
+            </ul>
+          </section>
         ) : (
           <div
             key="empty"

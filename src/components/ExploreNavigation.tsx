@@ -72,6 +72,7 @@ function collectionGroups({ platform, activeTab, sort, activity, activeHref = '/
       ...tabs.filter(tab => !['By Genre', 'All-Time Top 250'].includes(tab.label)),
       { label: 'Popular Coming Soon', href: confirmed ? activeHref : discoveryLink('/explore?type=best-of-year&sort=confirmed', platform), active: confirmed },
       ...chartLinks.filter(link => link.label === 'Upcoming by date'),
+      { label: 'Events', href: '/events', active: false },
       { label: 'This Week', href: '/calendar?range=week', active: false },
       { label: 'Last 30 Days', href: '/calendar?range=last30', active: false },
     ] },
@@ -94,7 +95,7 @@ const icons: Record<string, typeof Heart> = {
   'Hot New Releases': Sparkles, 'By Genre': Shapes, 'Verdict Picks': Medal, 'Highest Rated': Star,
   'Hidden Gems': Gem, 'Most Reviewed': MessagesSquare, 'Trending Up': TrendingUp,
   'Most Played': Users, 'Upcoming by date': CalendarRange, 'Game developers': Building2,
-  'Popular Coming Soon': CalendarRange, 'This Week': CalendarDays, 'Last 30 Days': CalendarRange,
+  'Events': CalendarDays, 'Popular Coming Soon': CalendarRange, 'This Week': CalendarDays, 'Last 30 Days': CalendarRange,
 };
 
 function CollectionLinks({ onChoose, ...scope }: Scope & { onChoose?: () => void }) {

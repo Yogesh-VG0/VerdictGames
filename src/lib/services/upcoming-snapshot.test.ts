@@ -4,8 +4,8 @@ vi.mock('@/lib/external/rawg', () => ({ getRawgUpcoming: state.live }));
 vi.mock('next/cache', () => ({ unstable_cache: (read: unknown) => read }));
 vi.mock('@/lib/supabase/server', () => ({ getServerSupabase: () => ({ from: () => {
   const query: Record<string, unknown> = {};
-  for (const method of ['select','eq','abortSignal']) query[method] = () => query;
-  query.maybeSingle = async () => { state.reads++; return { data: state.stored, error: null }; };
+  for (const method of ['select','in']) query[method] = () => query;
+  query.abortSignal = async () => { state.reads++; return { data: state.stored ? [{feed_key:'discovery:rawg:upcoming:v1', ...state.stored}] : [], error: null }; };
   return query;
 } }) }));
 import { readPublishedOnly, readCalendarUpcomingSnapshot, readUpcomingSnapshot } from './upcoming-snapshot';

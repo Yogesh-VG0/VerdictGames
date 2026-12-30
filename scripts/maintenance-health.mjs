@@ -78,6 +78,16 @@ try {
     '| Worker | Last success (UTC) | Last success reporting changes (UTC) | Rows reported changed in 24h | Last failure or deferral (UTC) |',
     '| --- | --- | --- | --- | --- |'];
   const stale = rotationGateAlerts(process.env);
+  if (process.env.CATALOGUE_INDEPENDENT_HEALTH === 'true') {
+    try {
+      const {checkDiscovery} = await import('./lib/discovery-health.mjs');
+      const discovery = await checkDiscovery(sql,process.env.DISCOVERY_RUN_READER);
+      console.log('Saved discovery',JSON.stringify(discovery));
+      stale.push(...discovery.alerts);
+    } catch {
+      stale.push('discovery job or snapshot readback unavailable');
+    }
+  }
   if (process.env.CATALOGUE_VERCEL_ROTATION && !activeRotation)
     stale.push('Vercel enrichment pin or admission conditions changed');
   if (activeRotation) {
@@ -94,12 +104,15 @@ try {
               AND d.published_at BETWEEN r.finished_at AND now()
               AND d.slug=r.metadata#>>'{qualified_identity,record,slug}'
               AND g.slug=d.slug AND g.id IS NOT NULL AND w.game_id IS NULL AS visible
-          FROM public.scheduler_runs r
+          FROM (SELECT id,metadata,finished_at,status,started_at FROM public.scheduler_runs
+            WHERE job_name='refresh-upcoming-snapshot' AND
+              (metadata ? 'storefront_reservation' OR metadata ? 'storefront_confirmation'
+                OR finished_at BETWEEN now()-interval '30 hours' AND now()-interval '20 minutes')
+            OFFSET 0) r
           LEFT JOIN catalogue_mutation.discovery_release d ON d.run_id=r.id
           LEFT JOIN public.games g ON g.id=d.game_id
           LEFT JOIN catalogue_mutation.scoped_withdrawal w ON w.game_id=d.game_id
-          WHERE r.job_name='refresh-upcoming-snapshot'
-            AND (r.metadata ? 'storefront_reservation' OR r.metadata ? 'storefront_confirmation'
+          WHERE (r.metadata ? 'storefront_reservation' OR r.metadata ? 'storefront_confirmation'
               OR (r.finished_at BETWEEN now()-interval '30 hours' AND now()-interval '20 minutes'
                 AND r.metadata->>'nominal_slot' ~ 'T(08|20):53:00[.]000Z$'
                 AND r.metadata#>>'{identity_attempt,lane}'='igdb-storefront'
@@ -111,7 +124,8 @@ try {
       });
       summary.push(`| Scheduled storefront insertions | Matched publication and confirmation | Distinct games | ${intake.confirmed} | ${intake.invalid} unresolved |`);
       if (intake.invalid) stale.push('unresolved storefront publication receipts');
-    } catch {
+    } catch (error) {
+      console.error('Storefront receipt SQL status', /^[0-9A-Z]{5}$/.test(error?.code) ? error.code : 'unavailable');
       summary.push('| Scheduled storefront insertions | Readback unavailable | - | - | - |');
       stale.push('storefront publication readback unavailable');
     }
@@ -179,6 +193,8 @@ try {
       '', `${reviews.fresh72}/${reviews.total} within 72 hours, ${reviews.fresh45} within 45 days. Oldest confirmed cache ${reviews.oldest_hours ?? 'unknown'} hours.`,
       '', `${reviews.week} within seven days, ${reviews.unattended} without an attempt in 45 days, ${reviews.failed} with failures, ${reviews.missingOrInconsistent} missing or inconsistent. ${reviews.unverified} mappings lack a unique active owner and matching source claim.`);
     if (reviews.belowPace || reviews.unattended > 0) {
+      const required = Math.ceil(reviews.total / 45);
+      summary.push('', 'Target '+required+' verified excerpts per day. The four daily single probes cannot clear this backlog. Hourly batches need a current approved pressure receipt, live paging and a successful database probe.');
       console.warn('::warning title=Steam excerpt backlog::Check rotation throughput, eligibility, quarantines and provider failures.');
     }
   }
@@ -196,7 +212,8 @@ try {
       else if (journal.journal_bytes >= journal.journal_limit * 0.8)
         console.warn('::warning title=Refresh journal capacity::At least 80% used. Review retention and recovery before the writer reaches its limit.');
       stale.push(...journalCoverageAlerts(journal));
-    } catch {
+    } catch (error) {
+      console.error('Sealed journal SQL status', /^[0-9A-Z]{5}$/.test(error?.code) ? error.code : 'unavailable');
       summary.push('', 'Sealed journal coverage unavailable. No credit inferred from timestamps or slot counts.');
       stale.push('sealed journal coverage unavailable');
     }

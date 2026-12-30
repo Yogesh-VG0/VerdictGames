@@ -1,3 +1,5 @@
+import { savedChartTypes } from './saved-chart-types';
+import { eligibleForChart } from '../utils/chart-content.mjs';
 import { createHash } from 'node:crypto';
 import { compactPublicCache } from './compact-public-cache';
 import { movedReleases } from '../utils/store-release-history.mjs';
@@ -1295,6 +1297,8 @@ export interface HomepageAnticipatedGame {
   released: string | null;
   tba: boolean;
   image: string | null;
+  wideArt?: string | null;
+  alternateCover?: string;
   added: number;
   toplay: number;
   genres: string[];
@@ -1563,13 +1567,13 @@ const getCachedHomepageMostAnticipated = homepageCache(
         return {
           rawgId: item.rawgId, slug: item.slug, name: item.name, released: item.released, tba: item.tba,
           earlyAccess: item.earlyAccess, releaseWindow: item.releaseWindow, releaseTiming: item.releaseTiming,
-          catalogueId: item.catalogueId, image: cardPortraits(item.image, item.landscapeImage).image,
+          alternateCover: item.alternateCover, wideArt: item.landscapeImage, catalogueId: item.catalogueId, image: cardPortraits(item.image, item.landscapeImage).image,
           added: item.added, toplay: item.toplay, genres: item.genres, platforms: item.platforms,
         };
       });
     return { data: items, fetchedAt: data.fetchedAt };
   }),
-  ["homepage-most-anticipated-v16"],
+  ["homepage-most-anticipated-v17"],
   { revalidate: 300 }
 );
 
@@ -1647,12 +1651,13 @@ export async function fetchHomepageData(): Promise<HomepageData> {
     measureHomepagePhase('rail_recommendations', () => boundedHomepageRead(pageRender ? 18000 : 9000, cachedRecommendations)),
   ]);
 
+  const types = await savedChartTypes();
   const finishSelection = startHomepagePhase('candidate_selection');
   const heroRaw = (heroResult.status === 'rejected' && heroResult.reason instanceof IncompleteCatalogueRead
     ? heroResult.reason.data as Game[]
     : resolveHomepageSection(heroResult, "hero rail", [] as Game[])).filter(game => game.headerImage);
   const trendingRaw = resolveHomepageSection(trendingPrimaryResult, "trending rail", [] as GameRow[]);
-  const popularity = homeActivityPreview(trendingRaw, HOMEPAGE_RAIL_TARGET, Date.now());
+  const popularity = homeActivityPreview(trendingRaw.filter(row => eligibleForChart(row, types)), HOMEPAGE_RAIL_TARGET, Date.now());
   const topRatedRaw = resolveHomepageSection(topRatedResult, "top rated rail", [] as Game[]);
   const newReleasesRaw = resolveHomepageSection(newReleasesResult, "new releases rail", [] as Game[]);
   const recsRaw = resolveHomepageSection(recsResult, "recommendations rail", [] as Game[]);
@@ -1671,14 +1676,14 @@ export async function fetchHomepageData(): Promise<HomepageData> {
   // The combined preview preserves both Browse leaders, including hero overlaps.
   const trending = trendingCandidates.slice(0, HOMEPAGE_RAIL_TARGET);
   claim(trending, HOMEPAGE_RAIL_TARGET, "trending");
-  const topRated = claim(topRatedRaw, HOMEPAGE_RAIL_TARGET, "topRated");
+  const topRated = claim(topRatedRaw.filter(game => eligibleForChart(game, types)), HOMEPAGE_RAIL_TARGET, "topRated");
   let unrated = 0;
-  const admittedReleases = newReleaseCandidates.filter(game => !wasClaimed(game) &&
+  const admittedReleases = newReleaseCandidates.filter(game => eligibleForChart(game, types) && !wasClaimed(game) &&
     ((!game.isProvisional && game.verdictLabel !== 'NOT YET RATED' && game.score > 0 && game.reviewCount > 0) || ++unrated <= 4));
   const newReleases = claim(admittedReleases, HOMEPAGE_RAIL_TARGET, "newReleases")
     .sort((a, b) => b.releaseDate.localeCompare(a.releaseDate));
   const exclusiveRecommendations = withoutShownEditions(
-    recsRaw.filter(game => !wasClaimed(game)), [...hero, ...trending, ...topRated, ...newReleases],
+    recsRaw.filter(game => eligibleForChart(game, types) && !wasClaimed(game)), [...hero, ...trending, ...topRated, ...newReleases],
   );
   const recommendationRanks = new Map(exclusiveRecommendations.map((game, index) => [game.id, -index / 8]));
   const rankedRecommendations = diversifyRecommendations(exclusiveRecommendations, exclusiveRecommendations.length,

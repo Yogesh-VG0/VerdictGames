@@ -93,7 +93,9 @@ test("independent catalogue health runs on a native schedule without a maintenan
   const schedules = [...health.matchAll(/- cron: "([^"]+)"/g)].map(match => match[1]);
   assert.deepEqual(schedules, ["37 15 * * *"]);
   assert.ok(schedules.every(cron => !Object.hasOwn(slots, cron)));
-  assert.doesNotMatch(health, /workflow_dispatch|resolve\.mjs|claim\.mjs|CATALOGUE_EXTERNAL_CRON_PLAN/);
+  assert.match(health, /on:\r?\n  workflow_dispatch:\r?\n  schedule:/);
+  assert.match(health, /github\.repository == 'Yogesh-VG0\/VerdictGames' && github\.ref == 'refs\/heads\/main'/);
+  assert.doesNotMatch(health, /inputs:|resolve\.mjs|claim\.mjs|CATALOGUE_EXTERNAL_CRON_PLAN/);
   assert.match(health, /run: node scripts\/maintenance-health\.mjs/);
   const successor = readFileSync(new URL("../../.github/workflows/scheduled-maintenance.yml", import.meta.url), "utf8");
   for (const workflow of [health, successor]) {

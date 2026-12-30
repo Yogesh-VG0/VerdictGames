@@ -45,10 +45,14 @@ test('PostgreSQL only credits matching, current, sealed, unreverted and visible 
     INSERT INTO catalogue_mutation.scoped_withdrawal VALUES(10);
     UPDATE games SET last_enriched_at=now() WHERE id=11;
     UPDATE catalogue_mutation.rotation_undo SET prior=applied WHERE game_id=12;
+    ALTER TABLE games ALTER COLUMN id TYPE uuid USING md5(id::text)::uuid;
+    ALTER TABLE catalogue_mutation.rotation_undo ALTER COLUMN game_id TYPE uuid USING md5(game_id::text)::uuid;
+    ALTER TABLE catalogue_mutation.scoped_withdrawal ALTER COLUMN game_id TYPE uuid USING md5(game_id::text)::uuid;
+    UPDATE catalogue_mutation.rotation_undo SET due_after=due_after||jsonb_build_object('game_id',game_id);
   `);
   const report = await inspectRotationJournal({begin:async (mode,fn)=>{
     await pg.exec('BEGIN '+mode);
-    try { return await fn(async parts=>(await pg.query(parts[0])).rows); }
+    try { return await fn(async (parts,...values)=>(await pg.query(parts.reduce((s,p,i)=>s+'$'+i+p),values)).rows); }
     finally { await pg.exec('ROLLBACK'); }
   }});
   assert.deepEqual([report.total,report.fresh,report.day,report.week,report.expiring_day,report.expiring_week,report.unsealed],

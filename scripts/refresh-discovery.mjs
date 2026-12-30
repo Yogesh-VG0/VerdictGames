@@ -2,6 +2,8 @@ import {createHash} from 'node:crypto';
 import {isWithdrawn,catalogueIdentityPath} from '../src/lib/catalogue-identity.mjs';
 import postgres from 'postgres';
 import {setTimeout as pause} from 'node:timers/promises';
+import {weekSchedule,scheduleKey} from './lib/week-schedule.mjs';
+import {collectCovers,coverKey} from './lib/upcoming-covers.mjs';
 import {compact, showcases} from './lib/discovery.mjs';
 
 async function refresh(){
@@ -26,12 +28,24 @@ async function refresh(){
     const now=Math.floor(Date.now()/1000);
     const events=[];
     for(const [op,order] of [['>=','asc'],['<','desc']]){
-      events.push(...await igdb('events',`fields name,start_time,end_time,live_stream_url,games.name; where start_time ${op} ${now}; sort start_time ${order}; limit 20;`));
+      events.push(...await igdb('events',`fields name,start_time,end_time,live_stream_url,games.name,games.cover.image_id; where start_time ${op} ${now}; sort start_time ${order}; limit 20;`));
     }
     const items=showcases(events);
     if(!items.length) throw Error();
-    await sql`insert into public.discovery_snapshots(kind,source_id,payload) values('events',0,${sql.json({items})})
-      on conflict(kind,source_id) do update set payload=excluded.payload,saved_at=now()`;
+    const ids = events.flatMap(event=>(event.games??[]).map(game=>game.id)).filter(Number.isSafeInteger);
+    const featured = ids.length ? await sql`select id,slug,title,igdb_id,cover_image from public.games g
+      where g.igdb_id in ${sql(ids)} and not g.is_adult and not g.is_provisional
+        and not exists(select from catalogue_mutation.scoped_withdrawal d where d.game_id=g.id)` : [];
+    for(const item of items){
+      const games=events.find(event=>event.id===item.id)?.games??[];
+      item.links=games.flatMap(game=>{
+        const matches=featured.filter(row=>row.igdb_id===game.id && row.title.trim().toLowerCase()===game.name?.trim().toLowerCase());
+        const row=matches.length===1?matches[0]:null;
+        const path=row && catalogueIdentityPath('/game/'+row.slug);
+        return path && !isWithdrawn(createHash('sha256').update(path).digest('hex'))
+          ? [{name:game.name,slug:row.slug,image:/^[a-z0-9]+$/i.test(game.cover?.image_id??'') ? `https://images.igdb.com/igdb/image/upload/t_cover_big/${game.cover.image_id}.jpg` : row.cover_image}]:[];
+      });
+    }
     const games=await sql`select g.id,g.title,g.slug,g.igdb_id,g.steam_app_id from public.games g
       left join public.discovery_snapshots s on s.game_id=g.id
       where g.igdb_id>0 and g.is_adult is false and not coalesce(g.is_provisional,false)
@@ -62,6 +76,24 @@ async function refresh(){
         on conflict(kind,source_id) do update set payload=excluded.payload,saved_at=now() where s.game_id=excluded.game_id`;
       matched+=saved.count;
     }
+    const weekly=await weekSchedule(Date.now(),igdb);
+    if (!weekly.length || !matched) throw Error();
+    const [snapshot]=await sql`select payload from public.gx_cache where feed_key='discovery:rawg:upcoming:v1'`;
+    const upcoming=snapshot?.payload?.results??[];
+    if(!snapshot?.payload?.complete || !upcoming.length || upcoming.length>1000) throw Error();
+    const locals=await sql`select title,rawg_id,developer,steam_app_id from public.games where rawg_id in ${sql(upcoming.map(row=>row.id))} and not is_adult`;
+    const covers=await collectCovers(upcoming,locals,igdb);
+    // Publish the three feeds together only after every provider call
+    // finished. A failed daily fetch keeps the prior complete set.
+    await sql.begin(async tx => {
+      await tx`insert into public.discovery_snapshots(kind,source_id,payload) values('events',0,${tx.json({items})})
+        on conflict(kind,source_id) do update set payload=excluded.payload,saved_at=now()`;
+      await tx`insert into public.gx_cache(feed_key,payload) values(${scheduleKey},${tx.json(weekly)})
+        on conflict(feed_key) do update set payload=excluded.payload,fetched_at=now(),updated_at=now()`;
+      await tx`insert into public.gx_cache(feed_key,payload) values(${coverKey},${tx.json(covers)})
+        on conflict(feed_key) do update set payload=excluded.payload,fetched_at=now(),updated_at=now()`;
+    });
+    console.log({upcoming:upcoming.length,matchedCovers:Object.keys(covers).length,weekly:weekly.length});
     const [coverage]=await sql`select count(*) as saved,pg_total_relation_size('public.discovery_snapshots') as bytes from public.discovery_snapshots where kind='game'`;
     console.log({events:items.length,checked:games.length,matched,held:games.length-matched,...coverage});
     if(games.length&&!matched) throw Error();

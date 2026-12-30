@@ -1,3 +1,4 @@
+import { eligibleForChart } from '../../../src/lib/utils/chart-content.mjs';
 import { companyKey } from '../../../src/lib/utils/chart-filters.mjs';
 import { catalogueRankKeys } from './catalogue-rank-keys.mjs';
 import { hasLegacyWrongSteamBlend, isLegacySharedSteamListing } from '../../../src/lib/utils/steam-identity.mjs';
@@ -6,7 +7,7 @@ import { isPublicContentAllowed } from '../../../src/lib/utils/public-safety.mjs
 
 // Derive only from an accepted projection. The caller supplies a deterministic
 // as-of day, never the clock of a resumed staging process.
-export function chartPostings(games, { day, previous = [] }) {
+export function chartPostings(games, { day, previous = [], savedTypes = new Map() }) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || new Date(day).toISOString().slice(0, 10) !== day)
     throw new Error('A valid chart day is required');
   const eligible = games
@@ -17,7 +18,7 @@ export function chartPostings(games, { day, previous = [] }) {
       return { ...raw, ...metadata };
     })
     .filter((g) => {
-      if (!g) return false;
+      if (!g || !eligibleForChart(g, savedTypes)) return false;
       const date = g.reviewed_identity_release_date ?? g.release_date;
       const state = String(g.release_status ?? '')
         .toLowerCase()

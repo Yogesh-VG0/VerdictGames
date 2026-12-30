@@ -27,6 +27,13 @@ import {
   type SteamReviewsData,
 } from "@/lib/api";
 import dynamic from "next/dynamic";
+
+// Only mounted with secondary query results. Keep interactive modules out
+// of the initial server render and the first browser chunk.
+const loadingSecondary = () => <span role="status" className="text-secondary">Loading…</span>;
+const ReviewCard = dynamic(() => import("@/components/ReviewCard"), { loading: loadingSecondary });
+const CommentThread = dynamic(() => import("@/components/CommentThread"), { loading: loadingSecondary });
+const GameGrid = dynamic(() => import("@/components/GameGrid").then(module => module.default<Game>), { loading: loadingSecondary });
 import SteamObservationTime from "@/components/SteamObservationTime";
 import type { SteamNewsArticle, SteamAchievementItem } from "@/lib/api";
 import type { Game } from "@/lib/types";
@@ -40,15 +47,15 @@ import ScoreRing from "@/components/ui/ScoreRing";
 import VerdictBadge from "@/components/ui/VerdictBadge";
 import PixelButton from "@/components/ui/PixelButton";
 import MediaCarousel from "@/components/MediaCarousel";
-import ReviewCard from "@/components/ReviewCard";
-import GameGrid from "@/components/GameGrid";
+
+
 import SectionHeader from "@/components/SectionHeader";
 import FadeInSection from "@/components/FadeInSection";
 import ScoreChips from "@/components/ScoreChips";
 import { Skeleton } from "@/components/ui/Skeleton";
 import LibraryStatusSelector from "@/components/LibraryStatusSelector";
 import ReviewForm from "@/components/ReviewForm";
-import CommentThread from "@/components/CommentThread";
+
 import AuthModal from "@/components/AuthModal";
 import { getGameNotices } from "@/lib/utils/gameNotices";
 import { useAuth } from "@/hooks/useAuth";

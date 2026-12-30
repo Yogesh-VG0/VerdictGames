@@ -85,7 +85,8 @@ export async function reviewCoverage(tx) {
   const row = { total, unverified:rejected.length, failed, unattended,
     ...Object.fromEntries(keys.map(key => [key, 0])), oldest_hours: null };
   // Bound each aggregation without widening the transaction or retrying reads.
-  for (const first of [0, 4, 8, 12]) {
+  // Pipeline on the same connection to avoid four network round trips.
+  const parts = await Promise.all([0, 4, 8, 12].map(async first => {
     const lower = first.toString(16) + '0000000-0000-0000-0000-000000000000';
     const upper = (first+3).toString(16) + 'fffffff-ffff-ffff-ffff-ffffffffffff';
     const [part] = await tx`
@@ -111,6 +112,9 @@ export async function reviewCoverage(tx) {
       count(*) FILTER (WHERE observed>=now()-interval '7 days')::int AS week,
       ceil(extract(epoch FROM now()-min(observed))/3600)::int AS oldest_hours
     FROM observations`;
+    return part;
+  }));
+  for (const part of parts) {
     for (const key of keys) row[key] += part[key];
     if (part.oldest_hours != null) row.oldest_hours = Math.max(row.oldest_hours ?? 0, part.oldest_hours);
   }

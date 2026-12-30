@@ -835,6 +835,7 @@ export async function getGXCalendar(month?: string): Promise<GXCalendarMonthResp
    ═══════════════════════════════════════════════════ */
 
 export interface RawgListGameItem {
+  alternateCover?: string;
   landscapeImage?: string | null;
   landscapeImageKind?: 'cover' | 'artwork';
   catalogueId?: string;

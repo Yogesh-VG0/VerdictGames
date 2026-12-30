@@ -136,7 +136,8 @@ test('a cancelled second half invalidates the complete observation', async () =>
     return [{total:1,cached:0,unverified:1,fresh72:0,fresh45:0,week:0,failed:0,unattended:1,oldest_hours:null}];
   })};
   assert.equal(await inspectReviewSnapshot(tx), null);
-  assert.equal(calls, 4);
+  // All four ranges are queued on the same transaction before cancellation.
+  assert.equal(calls, 6);
 });
 
 test('a cache count exceeding verified owners cannot be reported as coverage',async()=>{
