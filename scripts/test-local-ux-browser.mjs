@@ -144,7 +144,13 @@ try {
       assert.ok(logos.length && logos.every(path => path === '/icon-192.png'));
       await page.waitForFunction(() => {
         const image = document.querySelector('[aria-roledescription="carousel"] img');
-        return image?.naturalWidth && image.classList.contains('opacity-0') && getComputedStyle(image).opacity === '1';
+        // Test the painted first frame before hydration, independent of
+        // the implementation used to reveal subsequent slides.
+        if (!image?.complete || !image.naturalWidth || !image.naturalHeight) return false;
+        const bounds = image.getBoundingClientRect();
+        return image.checkVisibility({ opacityProperty: true, visibilityProperty: true }) &&
+          getComputedStyle(image).opacity === '1' && bounds.width > 0 && bounds.height > 0 &&
+          bounds.bottom > 0 && bounds.top < innerHeight && bounds.right > 0 && bounds.left < innerWidth;
       }, undefined, { timeout: 10000 });
     } finally {
       await page.close();
