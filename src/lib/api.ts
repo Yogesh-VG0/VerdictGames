@@ -680,10 +680,10 @@ export async function getCalendarGames(month?: string, signal?: AbortSignal): Pr
    ═══════════════════════════════════════════════════ */
 
 /** Compare two games side by side. */
-export async function compareGames(slug1: string, slug2: string): Promise<{ game1: Game; game2: Game } | null> {
-  const query = new URLSearchParams({ g1: slug1, g2: slug2 });
+export async function compareGames(slug1: string, slug2: string, signal?: AbortSignal): Promise<{ game1: Game; game2: Game } | null> {
+  const query = new URLSearchParams({ g1: slug1, g2: slug2, view: "page" });
   const response = await fetch(`${getBaseUrl()}/api/compare?${query}`, {
-    credentials: "omit", signal: boundedClientSignal(),
+    credentials: "omit", signal: boundedClientSignal(signal), cache: "no-store",
   });
   if (response.status === 404) return null;
   if (!response.ok) throw new Error("Comparison is temporarily unavailable.");

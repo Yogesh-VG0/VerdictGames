@@ -6,7 +6,7 @@ import { hasUnavailableStatus } from "@/lib/utils/release-status";
 import type { GameRow } from "@/lib/supabase/types";
 import { applyPublishedIgdb, applyPublishedMetadata, readPreparedComparison, type PublicationProjection } from '@/lib/services/edge-prepared-browse';
 
-export const comparisonSlug = /^[a-z0-9-]{1,100}$/;
+export { comparisonSlug } from "./comparison-slug";
 
 // Keep public-safety text, release evidence and identity fields even when
 // the page does not render them. Prepared publications and API clients

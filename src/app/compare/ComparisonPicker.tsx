@@ -142,8 +142,8 @@ function GameSearchInput({ value, selectedTitle, onSelect, placeholder, inputId,
   );
 }
 
-export default function ComparisonPicker({ g1, g2, first, second, failed }: {
-  g1: string; g2: string; first?: string; second?: string; failed: boolean;
+export default function ComparisonPicker({ g1, g2, first, second, failed, retry }: {
+  g1: string; g2: string; first?: string; second?: string; failed: boolean; retry: () => void;
 }) {
   const router = useRouter();
   const [busy, start] = useTransition();
@@ -166,7 +166,7 @@ export default function ComparisonPicker({ g1, g2, first, second, failed }: {
       window.location.replace(href);
       return;
     }
-    start(() => router.replace(href, { scroll: false }));
+    start(() => router.push(href, { scroll: false }));
   }
 
   return (
@@ -185,7 +185,7 @@ export default function ComparisonPicker({ g1, g2, first, second, failed }: {
       </div>
       {busy && <p role="status" className="pt-2 text-sm text-secondary">Updating comparison…</p>}
       {failed && !busy && <p role="alert" className="mt-4 text-center text-sm">
-        Comparison could not be loaded. <button className="min-h-11 text-accent underline" onClick={() => usesCatalogueDocuments() ? window.location.reload() : start(() => router.refresh())}>Try again</button>
+        Comparison could not be loaded. <button className="min-h-11 text-accent underline" onClick={retry}>Try again</button>
       </p>}
     </div>
   );

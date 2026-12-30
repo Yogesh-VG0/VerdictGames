@@ -153,7 +153,7 @@ export default function AdminEditorialPage() {
               >
                 <div className="flex items-start gap-4">
                   {/* Game Cover */}
-                  <Link prefetch={false} href={`/game/${review.games.slug}`} className="shrink-0">
+                  <Link prefetch={false} href={`/game/${review.games.slug}`} aria-label={`View ${review.games.title}`} className="shrink-0">
                     <div className="w-16 h-20 rounded-lg overflow-hidden bg-surface-2 relative">
                       {review.games.cover_image ? (
                         <SafeImage

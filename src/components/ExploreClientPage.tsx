@@ -266,6 +266,7 @@ export default function ExplorePage({ initialDay, initialData, initialKey = '', 
       {(data?.notice || data?.degraded) && !isPending && <p role="status" className="text-sm text-secondary">{data.notice || (data.source === 'rawg' ? 'Showing saved RAWG rankings while we check for updates.' : activeTab === 'best-of-year' ? 'Showing saved games while RAWG interest counts are unavailable.' : 'Some catalogue data is temporarily unavailable.')}</p>}
 
       {(isPending || result.isLoading) && <p role="status" className="flex items-center gap-2 text-sm text-secondary"><span className="h-2 w-2 rounded-full bg-accent motion-safe:animate-pulse" aria-hidden="true" />Updating games…</p>}
+      <h2 className="sr-only">Explore results</h2>
       {/* Feedback belongs beside the results being replaced, not in a distant toast. */}
       <div aria-busy={isPending || result.isLoading} className={cn("grid gap-3 sm:gap-4", compact ? "grid-cols-1" : wide ? "grid-cols-2 md:grid-cols-3 xl:grid-cols-4" : "discovery-grid grid-cols-2")}>
         {isPending || result.isLoading ? (

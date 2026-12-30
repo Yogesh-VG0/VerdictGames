@@ -807,7 +807,7 @@ export default function GameDetailClientPage({
           {/* ─── MAIN CONTENT (ABOVE REVIEWS) ─── */}
           <div className="order-1 min-w-0 space-y-6 lg:col-span-8">
 
-            {/* ── Verdict Card / Provisional Banner ── */}
+            <h2 className="sr-only">Verdict and game information</h2>
             <FadeInSection>
               {isProvisional || isPreviewGame || game.verdictLabel === 'NOT YET RATED' ? (
                 <motion.section
@@ -898,10 +898,10 @@ export default function GameDetailClientPage({
                 {/* Pros & Cons. Two empty columns say nothing about the game. */}
                 {(game.pros.length > 0 || game.cons.length > 0) && <div className="grid grid-cols-1 sm:grid-cols-2 divide-y sm:divide-y-0 sm:divide-x divide-white/[0.06]">
                   <div className="p-5 space-y-2.5">
-                    <h4 className="text-xs font-bold text-success uppercase tracking-wider flex items-center gap-1.5">
+                    <h3 className="text-xs font-bold text-success uppercase tracking-wider flex items-center gap-1.5">
                       <svg className="w-3.5 h-3.5" fill="currentColor" viewBox="0 0 20 20"><path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clipRule="evenodd" /></svg>
                       What works
-                    </h4>
+                    </h3>
                     {!game.pros.length && <p className="text-sm text-secondary">No specific strengths have been verified yet.</p>}
                     {game.pros.map((pro, i) => (
                       <p key={i} className="text-sm text-secondary pl-3 border-l-2 border-success/30">
@@ -910,10 +910,10 @@ export default function GameDetailClientPage({
                     ))}
                   </div>
                   <div className="p-5 space-y-2.5">
-                    <h4 className="text-xs font-bold text-danger uppercase tracking-wider flex items-center gap-1.5">
+                    <h3 className="text-xs font-bold text-danger uppercase tracking-wider flex items-center gap-1.5">
                       <svg className="w-3.5 h-3.5" fill="currentColor" viewBox="0 0 20 20"><path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.707 7.293a1 1 0 00-1.414 1.414L8.586 10l-1.293 1.293a1 1 0 101.414 1.414L10 11.414l1.293 1.293a1 1 0 001.414-1.414L11.414 10l1.293-1.293a1 1 0 00-1.414-1.414L10 8.586 8.707 7.293z" clipRule="evenodd" /></svg>
                       What doesn&apos;t
-                    </h4>
+                    </h3>
                     {game.cons.map((con, i) => (
                       <p key={i} className="text-sm text-secondary pl-3 border-l-2 border-danger/30">
                         {con}
