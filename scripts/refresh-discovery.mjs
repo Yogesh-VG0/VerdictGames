@@ -35,8 +35,12 @@ async function refresh(){
     const games=await sql`select g.id,g.title,g.slug,g.igdb_id,g.steam_app_id from public.games g
       left join public.discovery_snapshots s on s.game_id=g.id
       where g.igdb_id>0 and g.is_adult is false and not coalesce(g.is_provisional,false)
-        and (s.saved_at is null or s.saved_at<now()-interval '6 days')
-      order by s.saved_at nulls first,md5(g.id::text||current_date::text) limit 1500`;
+        and (s.game_id is null or s.source_id=g.igdb_id)
+      order by case when s.saved_at<now()-interval '6 days' then 0
+                    when s.saved_at is null then 1 else 2 end,
+               s.saved_at,md5(g.id::text||current_date::text) limit 1500`;
+    // Include the oldest verified records after all new candidates. A day
+    // with only ambiguous new identities must still prove provider freshness.
     let matched=0;
     for(let i=0;i<games.length;i+=40){
       const batch=games.slice(i,i+40).filter(g=>{
@@ -59,7 +63,7 @@ async function refresh(){
       matched+=saved.count;
     }
     const [coverage]=await sql`select count(*) as saved,pg_total_relation_size('public.discovery_snapshots') as bytes from public.discovery_snapshots where kind='game'`;
-    console.log({events:items.length,checked:games.length,matched,...coverage});
+    console.log({events:items.length,checked:games.length,matched,held:games.length-matched,...coverage});
     if(games.length&&!matched) throw Error();
   } finally {await sql.end({timeout:3});}
 }
