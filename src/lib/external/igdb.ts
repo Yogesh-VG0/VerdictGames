@@ -12,6 +12,7 @@
  * Server-only — never import in client code.
  */
 
+import { editionKey } from './catalogue-credits.mjs';
 import { recordProviderUsage } from "@/lib/utils/providerUsage";
 import type { IgdbReleaseDate } from '@/lib/utils/release-timing';
 import { homepageSignal } from '@/lib/services/homepage-budget';
@@ -356,7 +357,8 @@ export async function findIgdbMatch(
             aggregated_rating, rating, total_rating,
             first_release_date, game_status.status, release_dates.date, release_dates.date_format.format, release_dates.status.name, url, cover.image_id,
             screenshots.image_id,screenshots.width,screenshots.height,artworks.image_id,artworks.width,artworks.height,artworks.alpha_channel,artworks.animated,artworks.image_type.name,
-            genres.name, platforms.name,
+            genres.name, platforms.name, ports.name, ports.game_type, ports.platforms.name,
+            involved_companies.company.name, involved_companies.developer, involved_companies.publisher,
             videos.video_id, videos.name,
             websites.url, websites.category;
      where game_type = 0;
@@ -366,14 +368,14 @@ export async function findIgdbMatch(
   if (!results?.length) return null;
 
   // Score each result for best match
-  const normalizedTitle = title.toLowerCase().trim();
+  const normalizedTitle = editionKey(title);
 
   let bestMatch = results[0];
   let bestScore = -Infinity;
 
   for (const game of results) {
     let score = 0;
-    const gameName = game.name.toLowerCase().trim();
+    const gameName = editionKey(game.name);
 
     // Exact name match gets highest score
     if (gameName === normalizedTitle) {

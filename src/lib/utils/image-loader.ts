@@ -53,7 +53,7 @@ export function heroThumbnailLoader(props: ImageLoaderProps): string {
 export function igdbHeroImageLoader({ src, width }: ImageLoaderProps): string {
   const url = new URL(src);
   const largeSource = /\/t_(1080p|screenshot_huge)\//.test(url.pathname);
-  const variant = largeSource && width > 1280 ? '1080p' : '720p';
+  const variant = width <= 640 ? 'screenshot_med' : width <= 1200 ? 'screenshot_big' : largeSource && width > 1280 ? '1080p' : '720p';
   url.pathname = url.pathname.replace(/\/t_[a-z0-9_]+\//i, `/t_${variant}/`).replace(/\.(jpg|png|webp)$/i, '.webp');
   return url.href;
 }
@@ -68,4 +68,14 @@ export function cloudinaryHeroImageLoader({ src, width }: ImageLoaderProps): str
   if (!isCloudinaryHeroArtwork(src)) return src;
   const targetWidth = width <= 828 ? 832 : width <= 1280 ? 1280 : 1920;
   return src.replace('c_fill,g_auto,h_1080,w_1920', `c_fill,g_auto,h_${targetWidth * 9 / 16},w_${targetWidth}`);
+}
+
+// Reuse the exact image identity. Do not derive URLs from a game name or
+// send editorial overrides to another service for resizing.
+export function spotlightPreview(src: string, poster?: string) {
+  if (isCloudinaryHeroArtwork(src)) {
+    return src.replace('c_fill,g_auto,h_1080,w_1920/f_auto,q_auto:good', 'c_fill,g_auto,h_36,w_64/f_auto,q_30');
+  }
+  const small = [src, poster].find(url => url?.startsWith('https://images.igdb.com/') && supportsProviderImageLoader(url));
+  return small ? heroThumbnailLoader({ src: small, width: 64 }) : undefined;
 }

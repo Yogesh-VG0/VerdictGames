@@ -22,7 +22,7 @@ export async function GET(_request: NextRequest, { params }: { params: Promise<{
     const app = game.steam_app_id;
     const available = app && !game.is_free && !isLegacySharedSteamListing(slug, app) &&
       !/^(delisted|cancelled|canceled|withdrawn)$/i.test(game.release_status ?? '');
-    const prices = available ? await readPCPrices(game.title, app) : null;
+    const prices = available ? await readPCPrices(game.title, app, game.release_date) : null;
     return jsonPrivateOk({ title: game.title, isFree: game.is_free, steamAppId: app,
       ...(prices ?? { offer: null, deals: [], priceCurrent: null, priceLowest: null, priceCurrency: null }) });
   } catch {

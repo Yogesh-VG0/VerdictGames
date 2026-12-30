@@ -7,18 +7,18 @@
 
 /* ── Dark Mode (Default — OLED Black) ── */
 :root {
-  --vg-bg: #000000;
+  --vg-bg: #08080b;
   --rail-trending: linear-gradient(90deg, #ff7373, #ff9954, #ffba72, #ff7373);
   --rail-anticipated: linear-gradient(90deg, #ffc250, #ffad85, #fb8cac, #ffc250);
   --rail-releases: linear-gradient(90deg, #54dfaa, #56ddda, #50cffb, #54dfaa);
   --rail-picks: linear-gradient(90deg, #ba9cff, #958cff, #77b5ff, #ba9cff);
   --rail-recommended: linear-gradient(90deg, #d493ff, #ef91ed, #ff8fba, #d493ff);
   --rail-news: linear-gradient(90deg, #68ccff, #79aeff, #959dff, #68ccff);
-  --vg-surface: #050507;
-  --vg-surface-2: #0a0a0c;
-  --vg-elevated: #111114;
-  --vg-border: rgba(255, 255, 255, 0.06);
-  --vg-border-hover: rgba(255, 255, 255, 0.14);
+  --vg-surface: #131318;
+  --vg-surface-2: #1b1b22;
+  --vg-elevated: #22222c;
+  --vg-border: rgb(255 255 255 / 12%);
+  --vg-border-hover: rgb(255 255 255 / 24%);
   --vg-accent: #9d8aff;
   --vg-on-accent: #08080f;
   --vg-accent-hover: #b6a8ff;
@@ -29,10 +29,10 @@
   --vg-pixel-orange: #fb923c;
   --vg-success: #10b981;
   --vg-warning: #f59e0b;
-  --vg-danger: #ef4444;
+  --vg-danger: #ff7070;
   --vg-text: #f0f2f5;
-  --vg-text-secondary: #8b95a5;
-  --vg-text-muted: #8a94a4;
+  --vg-text-secondary: #a5afbf;
+  --vg-text-muted: #9ea8b8;
   --vg-score-great: #4ade80;
   --vg-score-good: #a3e635;
   --vg-score-mixed: #facc15;
@@ -867,6 +867,26 @@ html:has(dialog.sheet[open]) { overflow: hidden; scrollbar-gutter: stable; }
   }
 }
 .catalogue-poster-frame { aspect-ratio: 3 / 4; }
+.poster-placeholder {
+  container-type: inline-size;
+  background: linear-gradient(145deg, var(--vg-accent-soft), transparent 70%), var(--vg-surface-2);
+  color: var(--vg-text);
+}
+.poster-placeholder > span {
+  padding: 0 6%;
+  text-align: center;
+  font-size: clamp(.625rem, 10cqw, 1.25rem);
+  font-weight: 700;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  overflow: hidden;
+}
+@container (max-width: 42px) {
+  .poster-placeholder > span { -webkit-line-clamp: 2; }
+}
 
 /* Fit the actual results area, including when a sticky sidebar is present. */
 .game-list { container: games / inline-size; }

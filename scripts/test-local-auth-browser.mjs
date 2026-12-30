@@ -33,7 +33,7 @@ try {
     assert.ifError(profile.error);
     identity.profileId = profile.data.id;
     if (label === 'A') assert.ifError((await admin.from('profiles').update({ role: 'admin' }).eq('id', identity.profileId)).error);
-    const game = await admin.from('games').insert({ slug: `browser-fixture-${run}-${label.toLowerCase()}`, title: identity.title,
+    const game = await admin.from('games').insert({ slug: `browser-fixture-${run}-${label.toLowerCase()}`, title: identity.title, developer: `Studio ${run}`,
       cover_image: '/icon.png', platforms: ['PC'], genres: ['Adventure'], release_date: '2025-01-01' }).select('id').single();
     assert.ifError(game.error);
     games.push(game.data.id);
@@ -59,6 +59,23 @@ try {
   const context = await browser.newContext({ viewport: { width: 1440, height: 1000 },
     extraHTTPHeaders: { 'x-forwarded-for': `127.2.${parseInt(run.slice(0, 2), 16)}.${parseInt(run.slice(2, 4), 16)}` } });
   const cataloguePath = '/game/browser-fixture-' + run + '-a';
+  // Check each public document before any client personalization.
+  // Flight streams contain request-specific IDs, so compare actual HTML markup.
+  const documentMarkup = async path => {
+    const response = await context.request.get('http://127.0.0.1:3100' + path, { maxRedirects: 0 });
+    assert.equal(response.status(), 200, 'Public catalogue fixture must render');
+    assert.equal(response.headers()['set-cookie'], undefined);
+    const html = await response.text();
+    assert.ok(users.every(user => !html.includes(user.email) && !html.includes(user.id)));
+    // Next may stream the resolved segment after </main> in a hidden div.
+    // Exclude transport scripts and normalize only React's stream markers.
+    const document = html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
+      .replace(/\bid="[BS]:[0-9a-f]+"/g, 'id="stream"');
+    assert.ok(document.includes('Ownership Adventure A'), 'Expected public game in streamed HTML');
+    return document;
+  };
+  const routes = [cataloguePath, '/developers/studio-' + run];
+  await Promise.all(routes.map(documentMarkup));
   await checkCatalogueSession(context, cataloguePath, null, 390);
   const page = await context.newPage();
   const pageErrors = [];
@@ -111,14 +128,14 @@ try {
   async function saveLibrary(title) {
     const tab = await context.newPage();
     await tab.goto('http://127.0.0.1:3100/library');
-    await tab.getByText(title, { exact: true }).waitFor();
+    await tab.getByRole('heading', { name: title, exact: true }).waitFor();
     await tab.goto('about:blank');
     return tab;
   }
   async function checkBack(tab, expected) {
     await tab.goBack({ waitUntil: 'domcontentloaded' });
     const first = tab.getByText(users[0].title, { exact: true });
-    if (expected) await tab.getByText(expected, { exact: true }).waitFor();
+    if (expected) await tab.getByRole('heading', { name: expected, exact: true }).waitFor();
     else await tab.getByRole('button', { name: 'Sign In to Get Started' }).waitFor();
     assert.equal(await first.count(), 0, 'Back must not restore the previous library');
     await tab.close();
@@ -190,7 +207,7 @@ try {
       await page.screenshot({ path: `${output}/local-auth-failure.png` });
       throw error;
     }
-    await page.getByText(identity.title, { exact: true }).waitFor();
+    await page.getByRole('heading', { name: identity.title, exact: true }).waitFor();
     assert.equal(await page.getByText(users[1 - index].title, { exact: true }).count(), 0, 'Previous/other identity library must not render');
     if (index === 0) {
       signedOutTab = await saveLibrary(identity.title);
@@ -214,6 +231,7 @@ try {
     assert.equal('userId' in exported.games[0] || 'id' in exported.games[0], false, 'Exclude account and library-row identifiers');
     const own = await page.evaluate(async () => (await (await fetch('/api/auth/me')).json()).data.id);
     assert.equal(own, identity.id, 'Browser cookie session must match current identity');
+    await Promise.all(routes.map(documentMarkup));
     await checkCatalogueSession(context, cataloguePath, identity, index ? 390 : 1366);
     await page.waitForFunction(() => [...document.querySelectorAll('.page-enter')].every(el => Number(getComputedStyle(el).opacity) > 0.99));
     await page.evaluate(async () => {
@@ -227,7 +245,7 @@ try {
       assert.ok(await page.getByText('deferred', { exact: true }).count() > 0, 'Deferred runs are visible in the actual dashboard');
       await page.screenshot({ path: `${output}/maintenance-deferred-local.png`, fullPage: true });
       await page.goto('http://127.0.0.1:3100/library');
-      await page.getByText(identity.title, { exact: true }).waitFor();
+      await page.getByRole('heading', { name: identity.title, exact: true }).waitFor();
     }
     await page.setViewportSize({ width: 390, height: 844 });
     assert.deepEqual(await page.getByRole('navigation', { name: 'Bottom navigation' }).locator('span').allTextContents(), ['Home', 'Explore', 'Browse', 'Library', 'You'], 'Signed-in destinations stay stable');
@@ -254,7 +272,7 @@ try {
       await page.screenshot({ path: `${output}/privacy-profile-recovery-local.png` });
       await page.unroute(profileEndpoint, outage);
       await page.getByRole('button', { name: 'Try again', exact: true }).click();
-      await page.getByText(identity.title, { exact: true }).waitFor();
+      await page.getByRole('heading', { name: identity.title, exact: true }).waitFor();
     }
     await page.locator('#desktop-profile-button').click();
     await page.getByRole('button', { name: 'Sign Out', exact: true }).click();

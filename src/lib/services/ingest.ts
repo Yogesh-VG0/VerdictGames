@@ -1,7 +1,7 @@
-import { catalogueCredits, catalogueDrawbacks } from '../external/catalogue-credits.mjs';
-import { editionPlatforms, switchEditions } from '@/lib/utils/reviewed-nintendo-release.mjs';
+import { catalogueDrawbacks } from '../external/catalogue-credits.mjs';
+import { importMetadata } from '../external/import-metadata.mjs';
 import { canonicalProviderTitle } from '@/lib/utils/provider-title.mjs';
-import { admissionFailure, confirmedIgdb, catalogueRelease, preserveRefreshEvidence } from '../external/catalogue-observation.mjs';
+import { admissionFailure, confirmedIgdb, preserveRefreshEvidence } from '../external/catalogue-observation.mjs';
 import { steamListingIds, steamOffer } from "@/lib/external/steam-listing.mjs";
 /**
  * VERDICT.GAMES — Multi-Source Game Ingestion Service
@@ -61,6 +61,7 @@ export interface IngestResult {
   slug: string | null;
   message: string;
   alreadyExisted: boolean;
+  metadataReceipt?: ReturnType<typeof importMetadata>['receipt'];
 }
 
 export interface IngestOptions {
@@ -183,13 +184,13 @@ export async function ingestGame(options: IngestOptions): Promise<IngestResult> 
   // ── Step 2: Check if game already exists ──
   const { data: existing, error: lookupError } = await supabase
     .from("games")
-    .select("id, slug, updated_at, developer, publisher, cover_image, header_image, media_source, release_status, release_date, tags, platforms, steam_total_count, igdb_id, rawg_id, steam_app_id, is_featured_manual, manual_score")
+    .select("id, slug, updated_at, developer, publisher, cover_image, header_image, media_source, release_status, release_date, tags, platforms, steam_total_count, igdb_id, rawg_id, steam_app_id, is_featured_manual, is_trending_manual, manual_score, genres")
     .or(`slug.eq.${slug},rawg_id.eq.${bestMatch.id}`)
     .maybeSingle()
     .overrideTypes<{
       id: string; slug: string; updated_at: string; developer: string | null; publisher: string | null; cover_image: string; header_image: string | null;
       media_source: string | null; release_status: string | null; release_date: string | null; tags: string[] | null; steam_total_count: number | null; igdb_id: number | null;
-      rawg_id: number | null; steam_app_id: number | null; is_featured_manual: boolean; manual_score: number | null; platforms: string[] | null;
+      rawg_id: number | null; steam_app_id: number | null; is_featured_manual: boolean; is_trending_manual: boolean; genres: string[]; manual_score: number | null; platforms: string[] | null;
     } | null, { merge: false }>();
 
   if (lookupError || (existing?.rawg_id != null && existing.rawg_id !== bestMatch.id)) {
@@ -338,7 +339,8 @@ export async function ingestGame(options: IngestOptions): Promise<IngestResult> 
   const steamRatingLabel = steamTotalCount != null ? steamReviewData?.review_score_desc ?? null : null;
 
   // Determine if upcoming or just released
-  const { fields: verifiedRelease } = catalogueRelease(existing, fullGame, linkedId, steamAppData, igdbData);
+  const {fields:verifiedRelease, metadata:{platforms,genres,developer,publisher}, receipt:metadataReceipt} =
+    importMetadata(existing,fullGame,steamAppId,steamAppData,igdbData,mapRawgPlatforms(fullGame.platforms));
   const releaseDate = verifiedRelease.release_date;
   const isUpcoming = releaseDate ? new Date(releaseDate) > new Date() : false;
   const isJustReleasedForLabel = releaseDate
@@ -349,13 +351,7 @@ export async function ingestGame(options: IngestOptions): Promise<IngestResult> 
 
   // ── Step 11: Build game record ──
   const screenshotUrls = screenshots.map((s) => s.image);
-  const platforms = switchEditions(editionPlatforms(fullGame, mapRawgPlatforms(fullGame.platforms)), igdbData);
-  const genres = (fullGame.genres ?? []).map((g) => g.name);
   const tags = withVerifiedEditorialModes((fullGame.tags ?? []).slice(0, 12).map((t) => t.name), igdbData?.game_modes);
-  const credits = catalogueCredits(fullGame, linkedId, steamAppData, igdbData);
-  // Credit corrections to an established identity require separate review.
-  const developer = existing?.developer?.trim() || credits.developer;
-  const publisher = existing?.publisher?.trim() || credits.publisher;
 
   // ══════════════════════════════════════════════════
   // COVER IMAGE SELECTION — NEW PRIORITY ORDER:
@@ -604,6 +600,7 @@ export async function ingestGame(options: IngestOptions): Promise<IngestResult> 
   return {
     success: true,
     gameId,
+    metadataReceipt,
     slug: guarded && existing ? existing.slug : slug,
     message: existing
       ? `Game "${fullGame.name}" refreshed successfully.`

@@ -13,7 +13,7 @@ function stub(rows: unknown, detail: unknown = info) {
   vi.stubGlobal('fetch', send);
   return send;
 }
-const read = () => readPCPrices('Hades',1145360);
+const read = () => readPCPrices('Hades',1145360,'2020-09-17');
 
 it('binds the price, redirect and observed USD low to the same Steam edition', async () => {
   const send = stub([game]);
@@ -54,4 +54,19 @@ it('withholds unsupported free claims only for reviewed identities', () => {
   expect(reviewedGameMetadata(row).monetization).toBe('Unknown');
   for (const delta of [{is_free:true},{slug:'another'},{steam_app_id:1},{id:'another'}])
     expect(reviewedGameMetadata({...row,...delta}).monetization).toBeUndefined();
+});
+
+it('suppresses lows before release or without a valid day, without discarding the current quote', async () => {
+  for (const release of ['2025-09-19', '2025-02-29', '2025', null]) {
+    stub([game]);
+    expect(await readPCPrices('Hades', 1145360, release)).toMatchObject({
+      priceCurrent: 2499, priceLowest: null, lowestDay: null,
+    });
+  }
+});
+
+it('does not look up a mixed edition via a newly assigned Steam binding', async () => {
+  const send = stub([game]);
+  expect(await readPCPrices('DELTARUNE', 1671210, '2025-06-04')).toBeNull();
+  expect(send).not.toHaveBeenCalled();
 });

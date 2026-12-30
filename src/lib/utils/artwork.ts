@@ -11,8 +11,8 @@ export function isPortraitArtwork(url: string | null | undefined): boolean {
   if (!url) return false;
   try {
     const parsed = new URL(url);
-    return parsed.protocol === 'https:' && (
-      parsed.hostname === 'images.igdb.com' && /\/t_cover_[a-z0-9_]+\//.test(parsed.pathname)
+    return !parsed.username && !parsed.password && !parsed.port && parsed.protocol === 'https:' && (
+      parsed.hostname === 'images.igdb.com' && /^\/igdb\/image\/upload\/t_cover_(?:big|small)(?:_2x)?\/[a-z0-9]+\.(?:jpg|png|webp)$/i.test(parsed.pathname)
       || isSteamPortraitArtwork(url)
     );
   } catch { return false; }
@@ -22,6 +22,14 @@ export function artworkKind(url?: string | null): 'cover' | 'artwork' | undefine
   if (isPortraitArtwork(url)) return 'cover';
   const steamLandscape = /^https:\/\/(?:[^/]+\.)?(?:steamstatic\.com|akamaihd\.net)\/(?:store_item_assets\/)?steam\/apps\/\d+\/(?:[^/]+\/)?(?:header|library_hero(?:_2x)?|ss_[a-z0-9]+)\./i;
   return url && (isProviderHeroArtwork(url) || steamLandscape.test(url)) ? 'artwork' : undefined;
+}
+
+// Each candidate comes from the same record. Never promote a landscape
+// fallback, an unrecognised host, or an inferred Steam URL to a poster.
+export function cardPortraits(...candidates: (string | null | undefined)[]) {
+  const covers = [...new Set(candidates)].filter((url): url is string => !!url && isPortraitArtwork(url));
+  const image = covers.find(url => url.startsWith('https://images.igdb.com/')) ?? covers[0] ?? null;
+  return { image, alternate: covers.find(url => url !== image) };
 }
 
 type CardArtwork = {
@@ -99,11 +107,20 @@ function matchesStoredSteamApp(value: string | null | undefined, appId: number |
   return !match || Number(match[1]) === appId;
 }
 
+// Exclude another app's Steam asset even if the stored URL looks like a
+// valid library cover. Keep other art available to the game detail header.
+export function catalogueCardCover(row: ArtworkFields & { id: string; slug: string }) {
+  const stored = matchesStoredSteamApp(row.cover_image, row.steam_app_id) ? row.cover_image : null;
+  const header = matchesStoredSteamApp(row.header_image, row.steam_app_id) ? row.header_image : null;
+  const reviewed = reviewedCataloguePortrait(row);
+  return cardPortraits(reviewed ?? stored, header).image ?? reviewed ?? stored ?? '';
+}
+
 export function portraitArtwork(row: ArtworkFields | undefined, providerBackground?: string | null) {
   const imageCandidates = [correctedEditionCover(row) ?? row?.cover_image, row?.header_image].filter(value => matchesStoredSteamApp(value, row?.steam_app_id));
   const reviewed = row?.id && row.slug && row.is_featured_manual === false
     ? reviewedCataloguePortrait({ ...row, id: row.id, slug: row.slug }) : undefined;
-  const portrait = imageCandidates.find(isPortraitArtwork) ?? reviewed;
+  const portrait = cardPortraits(...imageCandidates, reviewed).image;
   const image = portrait || imageCandidates[0] || providerBackground || null;
   const imageKind: 'cover' | 'artwork' = portrait || isPortraitArtwork(image) || image === row?.cover_image && !artworkKind(image)
     ? 'cover' : 'artwork';

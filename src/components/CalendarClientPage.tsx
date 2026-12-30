@@ -6,7 +6,6 @@ import { preferredScrollBehavior } from '@/lib/utils/motion';
 import { useState, useMemo, useRef, useEffect, useCallback } from "react";
 import CatalogueCardDestination from "@/components/CatalogueCardDestination";
 import SectionHeader from "@/components/SectionHeader";
-import { artworkKind } from "@/lib/utils/artwork";
 import { OrientedCardImage } from "@/components/CatalogueCardArtwork";
 import PlatformIcon, {
   PlatformMarks,
@@ -20,34 +19,15 @@ import { buildCalendarMonthOptions, isValidCalendarMonthKey } from "@/lib/utils/
 import { type CalendarView, calendarView, calendarDestination, calendarFilters, getCalendarStatus, matchesCalendarEntry } from "@/lib/utils/calendar-filters";
 import { type EventSelection, type EventKind, eventKind, eventKinds, eventSelection, isNotableRelease } from "@/lib/utils/calendar-filters";
 import type { CalendarGame, CalendarMonthResponse, Platform } from "@/lib/types";
-import { ChevronDown, ChevronLeft, ChevronRight, ArrowUpRight, SlidersHorizontal, CalendarDays, Gamepad2, CalendarX } from "lucide-react";
+import { ChevronDown, ChevronLeft, ChevronRight, ArrowUpRight, SlidersHorizontal, CalendarDays, CalendarX } from "lucide-react";
 
 // Keep one frame across dates. A failed wide asset can fall back to the
 // same game's portrait cover without cropping its title or stretching it.
 function CalendarArtwork({ game, priority }: { game: CalendarGame; priority: boolean }) {
-  const [failed, setFailed] = useState(false);
-  const header = game.headerImage;
-  const cover = game.coverImage;
-  const primary = artworkKind(header) === "cover" && artworkKind(cover) === "artwork" ? cover : header || cover;
-  const alternate = primary === header ? cover : header;
-  const image = failed ? alternate : primary;
-  const steamHeader = image && /\/steam\/apps\/\d+\/(?:[a-f0-9]+\/)?header\.jpg(?:\?|$)/i.test(image);
   return (
-    <div className="relative flex aspect-video w-24 shrink-0 items-center overflow-hidden rounded-lg bg-surface-2 sm:w-32"
-      onErrorCapture={event => {
-        if (!failed && alternate && alternate !== primary && event.target instanceof HTMLImageElement) setFailed(true);
-      }}>
-      {image ? (
-        <div className={steamHeader ? 'relative aspect-[460/215] w-full' : 'relative aspect-video w-full'}>
-          <OrientedCardImage key={image} priority={priority} layout="landscape" image={image} alt=""
-            sizes="(max-width: 639px) 96px, 128px"
-            fallbackClassName="bg-surface-2" />
-        </div>
-      ) : (
-        <div className="flex h-full w-full items-center justify-center text-tertiary">
-          <Gamepad2 aria-hidden="true" className="h-5 w-5" />
-        </div>
-      )}
+    <div className="catalogue-poster-frame relative w-16 shrink-0 self-start overflow-hidden rounded-lg bg-surface-2 sm:w-20">
+      <OrientedCardImage priority={priority} layout="portrait" image={game.coverImage ?? null}
+        title={game.title} alternate={game.headerImage ?? undefined} sizes="(max-width: 639px) 64px, 80px" />
     </div>
   );
 }

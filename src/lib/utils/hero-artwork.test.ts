@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { igdbHeroImageLoader } from './image-loader';
+import { igdbHeroImageLoader, spotlightPreview } from './image-loader';
 import { isPremiumHeroArtwork, matchedIgdbArtwork, reviewedHeroArtwork, selectLandscapeArtwork, verifiedSteamLibraryHero } from './artwork-policy.mjs';
 
 it('restricts the hero to high-resolution artwork and exact Steam library heroes', () => {
@@ -75,7 +75,10 @@ describe('hero artwork selection', () => {
   });
 
   it('uses fit variants and caps metadata-limited assets at 720p', () => {
-    expect(igdbHeroImageLoader({ src: igdbUrl('large'), width: 828 })).toContain('/t_720p/large.webp');
+    expect(igdbHeroImageLoader({ src: igdbUrl('large'), width: 640 })).toContain('/t_screenshot_med/large.webp');
+    expect(igdbHeroImageLoader({ src: igdbUrl('large'), width: 828 })).toContain('/t_screenshot_big/large.webp');
+    expect(spotlightPreview(igdbUrl('large'))).toContain('/t_thumb/large.webp');
+    expect(spotlightPreview('https://unknown.example/hero.jpg')).toBeUndefined();
     expect(igdbHeroImageLoader({ src: igdbUrl('large'), width: 1920 })).toContain('/t_1080p/large.webp');
     expect(igdbHeroImageLoader({ src: igdbUrl('small', '720p'), width: 1920 })).toContain('/t_720p/small.webp');
   });

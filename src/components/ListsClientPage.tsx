@@ -8,7 +8,6 @@ import { getCuratedListSummaries } from "@/lib/api";
 import type { ListSummaries } from '@/lib/services/lists';
 import Pagination from '@/components/ui/Pagination';
 import { useAuth } from "@/hooks/useAuth";
-import SafeImage from "@/components/ui/SafeImage";
 import { OrientedCardImage } from "@/components/CatalogueCardArtwork";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { ListPlus, Loader2, BookOpen } from "lucide-react";
@@ -107,45 +106,14 @@ export default function ListsPage({ initialData }: { initialData?: ListSummaries
                 className="group h-full rounded-2xl border border-border bg-surface overflow-hidden hover:border-border-hover hover:shadow-lg hover:shadow-accent/5 transition-all duration-300 block"
               >
                 <div className="relative aspect-[3/1] overflow-hidden">
-                  {(() => {
-                    const coverGames = list.games
-                      .filter((g) => g.coverImage)
-                      .slice(0, 4);
-                    if (coverGames.length > 0) {
-                      return (
-                        <div className="flex h-full w-full justify-center gap-0.5 bg-surface-2">
-                          {coverGames.map((g) => (
-                            <div key={g.id} className="relative h-full min-w-0 max-w-[33.33%] flex-1 overflow-hidden">
-                              <OrientedCardImage
-                                image={g.coverImage}
-                                layout="portrait"
-                                alt="" priority={index === 0}
-                                sizes="(max-width: 640px) 25vw, (max-width: 1024px) 12vw, 9vw"
-                                className="object-cover transition-transform duration-200 motion-safe:group-hover:scale-[1.03]"
-                                fallbackClassName="flex items-center justify-center bg-surface-2"
-                              />
-                            </div>
-                          ))}
-                        </div>
-                      );
-                    } else if (list.coverImage) {
-                      return (
-                        <SafeImage
-                          src={list.coverImage}
-                          alt={list.title}
-                          fill
-                          sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 33vw"
-                          className="object-cover transition-transform duration-300 group-hover:scale-105"
-                        />
-                      );
-                    } else {
-                      return (
-                        <div className="w-full h-full bg-surface-2 flex items-center justify-center">
-                          <ListPlus className="w-8 h-8 text-tertiary" />
-                        </div>
-                      );
-                    }
-                  })()}
+                  <div className="flex size-full justify-center gap-0.5 bg-surface-2">
+                    {(list.games.length ? list.games.slice(0, 4) : [list]).map(game => (
+                      <div key={game.id} className="catalogue-poster-frame relative h-full min-w-0 overflow-hidden">
+                        <OrientedCardImage image={game.coverImage ?? null} title={game.title}
+                          layout="portrait" priority={index === 0} sizes="(max-width: 640px) 25vw, (max-width: 1024px) 12vw, 9vw" />
+                      </div>
+                    ))}
+                  </div>
                 </div>
                 <div className="p-4 space-y-2 sm:p-5">
                   <div className="flex items-center justify-between gap-2 text-xs font-medium">

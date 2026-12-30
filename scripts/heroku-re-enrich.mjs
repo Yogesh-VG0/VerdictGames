@@ -33,6 +33,7 @@ try {
 
 import { startRun, finishRun, acquireLock, releaseLock, checkMinInterval } from './lib/scheduler-logger.mjs';
 import { connectDb, closeDb } from './lib/db-connect.mjs';
+import { metadataReport } from './lib/metadata-report.mjs';
 import { rotateMetadata } from './lib/metadata-rotation.mjs';
 import { reEnrichBatch, queryIgdbDirect } from './lib/ingest-pipeline.mjs';
 
@@ -110,7 +111,7 @@ try {
     error_message: outcome === 'error' ? message : null,
     rows_skipped: data.coverage.locked,
     rows_updated: data.refreshed,
-    metadata: { ...(admittedRotation?.fullOnly ? { fullOnly:true, fullReadback, providerBudget:readMaintenanceBudget() } : {}), ...source, rotation, budgetDeferred:data.budgetDeferred, elapsed, failed: data.failed, limit: LIMIT, selectedMetadataCoverage: data.coverage, catalogueBeforeRefresh: data.catalogue },
+    metadata: { ...(admittedRotation?.fullOnly ? { fullOnly:true, fullReadback, providerBudget:readMaintenanceBudget() } : {}), ...source, metadataReport:metadataReport(data.metadataReceipts), rotation, budgetDeferred:data.budgetDeferred, elapsed, failed: data.failed, limit: LIMIT, selectedMetadataCoverage: data.coverage, catalogueBeforeRefresh: data.catalogue },
   });
   // Finalize once before signalling a failed step. Never overwrite partial counts.
   if (outcome === 'error') process.exitCode = 1;

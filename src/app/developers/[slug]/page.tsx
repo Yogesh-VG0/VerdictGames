@@ -33,5 +33,5 @@ export default async function DeveloperPage({ params }: Props) {
       score, verdictLabel, confidence, scoreSource, isProvisional, releaseStatus, releaseTiming,
       rawgId, isPreview, trendingReason };
   });
-  return <DeveloperClientPage slug={hub.slug} initialHub={{ name, gameCount, averageScore, games }} />;
+  return <DeveloperClientPage initialHub={{ name, gameCount, averageScore, games }} />;
 }

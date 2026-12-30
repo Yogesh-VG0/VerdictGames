@@ -32,10 +32,10 @@ export default function HomepageMostAnticipatedSection({ games }: HomepageMostAn
             {games.map((game) => {
               const timing = game.releaseTiming ?? resolveReleaseTiming(game.released, { upcoming: true, tba: game.tba });
               return (
-                <article key={game.slug} className="group flex w-60 shrink-0 snap-start flex-col overflow-hidden rounded-2xl border border-border bg-surface hover:border-border-hover sm:w-64 lg:w-[17rem]">
+                <article key={game.slug} className="group flex w-44 shrink-0 snap-start flex-col overflow-hidden rounded-2xl border border-border bg-surface hover:border-border-hover sm:w-52 md:w-56 lg:w-60">
                 <CatalogueCardDestination href={upcomingGameHref(game)}
                   className="flex flex-1 flex-col focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent">
-                  <CatalogueCardArtwork image={game.image} imageKind={game.imageKind} layout="landscape" sizes="(max-width: 639px) 240px, (max-width: 1023px) 256px, 272px" />
+                  <CatalogueCardArtwork image={game.image} title={game.name} layout="portrait" belowHero sizes="(max-width: 639px) 176px, (max-width: 1023px) 224px, 240px" />
                   <div className="flex flex-1 flex-col gap-1.5 px-3 py-2.5">
                     <h3 className="min-h-10 line-clamp-2 text-sm font-bold leading-5 text-foreground" title={game.name}>{game.name}</h3>
                     <div className="mt-auto flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1 text-xs leading-4">
