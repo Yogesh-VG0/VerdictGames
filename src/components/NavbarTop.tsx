@@ -11,12 +11,14 @@ import {
   ShieldCheck, LogOut, ChevronDown, X, Menu,
 } from "lucide-react";
 import ThemeToggle from "./ThemeToggle";
-import AuthModal from "./AuthModal";
+import dynamic from "next/dynamic";
 import SafeImage from "@/components/ui/SafeImage";
 import UserAvatar from "./UserAvatar";
 import { useAuth } from "@/hooks/useAuth";
 import { cn } from "@/lib/utils";
 import { BROWSE_QUERY_EVENT, buildSearchPagePath, normalizeSearchGamesState, parseSearchPageState, SITE_SEARCH_EVENT } from "@/lib/search";
+
+const AuthModal = dynamic(() => import("./AuthModal"), { ssr: false });
 
 const subscribeClientReady = () => () => {};
 
@@ -690,7 +692,7 @@ export default function NavbarTop() {
       </header>
 
       {/* Auth Modal */}
-      <AuthModal isOpen={authModalOpen} onClose={() => setAuthModalOpen(false)} />
+      {authModalOpen && <AuthModal isOpen={authModalOpen} onClose={() => setAuthModalOpen(false)} />}
 
       {/* Sign Out Confirmation Dialog */}
       <AnimatePresence>

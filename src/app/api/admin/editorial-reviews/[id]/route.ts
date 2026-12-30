@@ -1,3 +1,4 @@
+import { validId } from "@/lib/api/valid-id";
 import { NextRequest } from "next/server";
 import { jsonOk, jsonError } from "@/lib/api/response";
 import { requireAdmin } from "@/lib/admin";
@@ -13,6 +14,7 @@ export async function GET(
     if (authError) return authError;
     
     const { id } = await params;
+    if (!validId(id)) return jsonError("Invalid ID", 400);
     const supabase = await getServerSupabase();
 
     const { data, error } = await supabase
@@ -44,6 +46,7 @@ export async function PATCH(
     if (authError) return authError;
     
     const { id } = await params;
+    if (!validId(id)) return jsonError("Invalid ID", 400);
     const supabase = await getServerSupabase();
     const body = await request.json();
 
@@ -98,6 +101,7 @@ export async function DELETE(
     if (authError) return authError;
     
     const { id } = await params;
+    if (!validId(id)) return jsonError("Invalid ID", 400);
     const supabase = await getServerSupabase();
 
     const { error } = await supabase

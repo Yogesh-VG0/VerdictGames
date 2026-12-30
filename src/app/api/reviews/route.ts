@@ -6,8 +6,9 @@ import { visibleCatalogueGame } from "@/lib/catalogue-withdrawal-fallback";
  * Query params (GET): sort (newest|helpful), platform, page
  */
 
+import { validId } from "@/lib/api/valid-id";
 import { NextRequest } from "next/server";
-import { jsonPrivateOk as jsonOk, jsonError, jsonBadRequest } from "@/lib/api/response";
+import { jsonPrivateOk as jsonOk, jsonError, jsonBadRequest, jsonUnavailable } from "@/lib/api/response";
 import { mapReviewRow } from "@/lib/db/mappers";
 import { attachReviewVoteFields, getReviewVoteAggregates, getUserReviewVotes } from "@/lib/reviewVotes";
 import type { PaginatedResponse, Review } from "@/lib/types";
@@ -25,8 +26,7 @@ export async function GET(request: NextRequest) {
 
   try {
     if (!process.env.NEXT_PUBLIC_SUPABASE_URL || !process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY) {
-      const empty: PaginatedResponse<Review> = { items: [], total: 0, page, pageSize: PAGE_SIZE, hasMore: false };
-      return jsonOk(empty);
+      return jsonUnavailable("Reviews temporarily unavailable.");
     }
 
     const { getAuthSupabase, getCurrentUser } = await import("@/lib/supabase/auth");
@@ -91,10 +91,8 @@ export async function GET(request: NextRequest) {
     };
 
     return jsonOk(result);
-  } catch (err) {
-    console.error("[API] /reviews error:", err);
-    const empty: PaginatedResponse<Review> = { items: [], total: 0, page, pageSize: PAGE_SIZE, hasMore: false };
-    return jsonOk(empty);
+  } catch {
+    return jsonUnavailable("Reviews temporarily unavailable.");
   }
 }
 
@@ -110,7 +108,7 @@ export async function POST(request: NextRequest) {
     const titleText = typeof title === "string" ? title.trim() : "";
     const reviewBody = typeof bodyText === "string" ? bodyText.trim() : "";
 
-    if (!gameId) return jsonBadRequest("gameId is required");
+    if (!validId(gameId)) return jsonBadRequest("gameId is required");
     if (typeof rating !== "number" || !Number.isInteger(rating) || rating < 0 || rating > 100) return jsonBadRequest("rating must be an integer 0–100");
     if (!titleText || titleText.length < 3) return jsonBadRequest("title must be at least 3 characters");
     if (titleText.length > 200) return jsonBadRequest("title must be 200 characters or less");

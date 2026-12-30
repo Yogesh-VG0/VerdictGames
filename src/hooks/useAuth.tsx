@@ -11,7 +11,6 @@ import { passwordAttemptGate } from '@/lib/auth/password-attempt';
 
 import { createContext, useContext, useEffect, useState, useCallback, useRef, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { createBrowserClient } from "@supabase/ssr";
 import type { AuthUser } from "@/lib/types";
 import type { Database } from "@/lib/supabase/types";
 import { loadOwnProfile } from '@/lib/auth/own-profile';
@@ -45,10 +44,11 @@ const AuthContext = createContext<AuthContextType | null>(null);
 
 type AuthAction = "login" | "signup" | "oauth" | "password_reset" | "password_update" | "resend_confirmation";
 
-function getSupabaseBrowser() {
+async function getSupabaseBrowser() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
   if (!url || !key) return null;
+  const { createBrowserClient } = await import("@supabase/ssr");
   return createBrowserClient<Database>(url, key);
 }
 
@@ -140,7 +140,46 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [sessionEmail, setSessionEmail] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [profileLoading, setProfileLoading] = useState(false);
-  const [supabase] = useState(() => getSupabaseBrowser());
+  type BrowserClient = Awaited<ReturnType<typeof getSupabaseBrowser>>;
+  const [supabase, setSupabase] = useState<BrowserClient | undefined>();
+  const pending = useRef<ReturnType<typeof getSupabaseBrowser> | null>(null);
+  const loadClient = useCallback(() => {
+    pending.current ??= getSupabaseBrowser().catch(() => {
+      pending.current = null;
+      return null;
+    });
+    return pending.current.then(client => {
+      setSupabase(client);
+      return client;
+    });
+  }, []);
+
+  useEffect(() => {
+    if (supabase) return;
+    const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+    const key = url && "sb-" + new URL(url).hostname.split(".")[0] + "-auth-token";
+    const check = () => {
+      if (key && document.cookie.split(";").some(c => c.trim().startsWith(key))) {
+        void loadClient();
+      } else if (supabase === undefined) {
+        setSupabase(null);
+      }
+    };
+    if (location.hash.includes("access_token=") || new URLSearchParams(location.search).has("code")) {
+      void loadClient();
+    } else check();
+    const channel = key && typeof BroadcastChannel !== "undefined" ? new BroadcastChannel(key) : null;
+    channel?.addEventListener("message", check);
+    window.addEventListener("focus", check);
+    window.addEventListener("pageshow", check);
+    document.addEventListener("visibilitychange", check);
+    return () => {
+      channel?.close();
+      window.removeEventListener("focus", check);
+      window.removeEventListener("pageshow", check);
+      document.removeEventListener("visibilitychange", check);
+    };
+  }, [supabase, loadClient]);
   const queryClient = useQueryClient();
   const profileRequest = useRef(0);
   const [attemptPassword] = useState(passwordAttemptGate);
@@ -193,6 +232,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
+    if (supabase === undefined) return;
     // eslint-disable-next-line react-hooks/set-state-in-effect
     if (!supabase) { setLoading(false); return; }
 
@@ -274,6 +314,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [supabase, fetchProfile, activateIdentity]);
 
   const signInWithEmail = async (email: string, password: string) => {
+    const supabase = await loadClient();
     if (!supabase) return { error: "Auth not configured" };
     const error = await attemptPassword(() =>
       supabase.auth.signInWithPassword({ email: normalizeEmail(email), password }));
@@ -284,6 +325,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   const signUpWithEmail = async (email: string, password: string, username: string, options?: { nextPath?: string }) => {
+    const supabase = await loadClient();
     if (!supabase) return { error: "Auth not configured" };
     const validationError = getPasswordValidationError(password) || getUsernameValidationError(username);
     if (validationError) return { error: validationError };
@@ -301,6 +343,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   const signInWithOAuth = async (provider: "google" | "discord", options?: { nextPath?: string }) => {
+    const supabase = await loadClient();
     if (!supabase) return { error: "Auth not configured" };
     const redirectTo = buildAuthCallbackRedirect(options?.nextPath);
     const { error } = await supabase.auth.signInWithOAuth({
@@ -314,6 +357,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   const sendPasswordResetEmail = async (email: string) => {
+    const supabase = await loadClient();
     if (!supabase) return { error: "Auth not configured" };
     const redirectTo = buildPasswordResetRedirect();
     const { error } = await supabase.auth.resetPasswordForEmail(normalizeEmail(email), redirectTo ? { redirectTo } : undefined);
@@ -322,6 +366,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   const resendConfirmationEmail = async (email: string, options?: { nextPath?: string }) => {
+    const supabase = await loadClient();
     if (!supabase) return { error: "Auth not configured" };
     const emailRedirectTo = buildAuthCallbackRedirect(options?.nextPath);
     const { error } = await supabase.auth.resend({
@@ -336,6 +381,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   const updatePassword = async (password: string) => {
+    const supabase = await loadClient();
     if (!supabase) return { error: "Auth not configured" };
     const validationError = getPasswordValidationError(password);
     if (validationError) return { error: validationError };
@@ -346,6 +392,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   const verifyEmailCode = async (email: string, code: string, purpose: EmailCodePurpose) => {
+    const supabase = await loadClient();
     if (!supabase) return { error: 'Auth not configured' };
     if (!isEmailCode(code)) return { error: 'Enter the complete numeric code from your email.' };
     const { data, error } = await supabase.auth.verifyOtp({
@@ -358,6 +405,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   const verifyConfirmationLink = async (tokenHash: string) => {
+    const supabase = await loadClient();
     if (!supabase) return { error: 'Auth not configured' };
     // Only email confirmation is accepted here; never trust a type/redirect
     // supplied by the link. The provider owns expiry and single-use checks.

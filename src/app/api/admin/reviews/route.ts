@@ -1,3 +1,4 @@
+import { validId } from "@/lib/api/valid-id";
 import { NextRequest } from "next/server";
 import { jsonOk, jsonError } from "@/lib/api/response";
 import { requireAdmin } from "@/lib/admin";
@@ -34,7 +35,7 @@ export async function POST(request: NextRequest) {
   const body = await request.json();
   const { gameId, rating, title, bodyText, pros, cons, platform } = body;
 
-  if (!gameId || !rating || !title || !bodyText) {
+  if (!validId(gameId) || !rating || !title || !bodyText) {
     return jsonError("Missing required fields: gameId, rating, title, bodyText", 400);
   }
 
@@ -73,7 +74,7 @@ export async function DELETE(request: NextRequest) {
   if (error) return error;
 
   const { reviewId } = await request.json();
-  if (!reviewId) return jsonError("reviewId required", 400);
+  if (!validId(reviewId)) return jsonError("reviewId required", 400);
 
   const supabase = getServerSupabase();
 

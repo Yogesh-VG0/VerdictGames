@@ -7,7 +7,9 @@ import { usePathname, useRouter } from 'next/navigation';
 import { Home, Compass, LayoutGrid, Gamepad2, User } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
 import { cn } from '@/lib/utils';
-import AuthModal from './AuthModal';
+import dynamic from "next/dynamic";
+
+const AuthModal = dynamic(() => import("./AuthModal"), { ssr: false });
 
 const destinations = [
   { href: '/', label: 'Home', icon: Home },
@@ -63,7 +65,7 @@ function BottomNavContent() {
       className="hidden [&:popover-open]:block fixed inset-auto right-3 bottom-[calc(5rem+env(safe-area-inset-bottom))] m-0 rounded-xl border border-border bg-surface px-4 py-3 text-sm font-medium text-foreground shadow-lg">
       Loading your account…
     </div>
-    <AuthModal isOpen={authOpen} onClose={() => setAuthOpen(false)} message="Sign in to manage your profile and library." />
+    {authOpen && <AuthModal isOpen={authOpen} onClose={() => setAuthOpen(false)} message="Sign in to manage your profile and library." />}
   </>;
 }
 

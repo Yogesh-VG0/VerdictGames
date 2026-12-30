@@ -1,3 +1,4 @@
+import { validId } from "@/lib/api/valid-id";
 /**
  * DELETE /api/admin/games/[id]/delete
  *
@@ -20,6 +21,7 @@ export async function DELETE(
   if (authErr) return authErr;
 
   const { id } = await params;
+  if (!validId(id)) return jsonError("Invalid ID", 400);
   if (process.env.CATALOGUE_SOURCE_MUTATION_GUARD === "1") {
     const commandId = request.headers.get("Idempotency-Key") ?? "";
     const expectedSlug = request.headers.get("X-Verdict-Expected-Slug") ?? "";
