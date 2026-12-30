@@ -116,3 +116,36 @@ test('daily monitor flags a missed slot even after yesterday ran eight hours lat
   for(const invalid of [{event:'workflow_dispatch'},{head_branch:'other'},{workflow_id:1},{updated_at:'2030-01-01'}])
     assert.throws(()=>dailyHealth([{...fresh,...invalid}],now));
 });
+
+import { duplicateDeliveryProbe } from './observe-vercel.mjs';
+
+test('only the duplicate scheduled maintenance CLI probe is retired',()=>{
+  const env={GITHUB_ACTIONS:'true',GITHUB_JOB:'public-expiry',VERDICT_VERCEL_HOME_CHUNK:chunk,
+    GITHUB_WORKFLOW_REF:'Yogesh-VG0/VerdictGames/.github/workflows/scheduled-maintenance.yml@refs/heads/main'};
+  assert.equal(duplicateDeliveryProbe(env),true);
+  for(const key of Object.keys(env)) assert.equal(duplicateDeliveryProbe({...env,[key]:''}),false);
+  assert.equal(duplicateDeliveryProbe({...env,CATALOGUE_PAIR_POLICY_ENABLED:'yes'}),false);
+});
+
+test('an overdue STALE Home gets one fully validated confirmation only in timing checks',async()=>{
+  for(const age of ['23','3601']){
+    const calls=[];
+    let waits=0;
+    const attempt=measuredObservation({chunk},async url=>{
+      const path=new URL(url).pathname;
+      calls.push(path);
+      const i=['/','/game/palworld','/api/auth/me'].indexOf(path);
+      return new Response(pages[i],{status:i===2?401:200,headers:{
+        'x-vercel-id':'test','content-type':'text/html',age:calls.length===1?'3601':age,
+        'x-vercel-cache':i===2?'MISS':'STALE','cache-control':i===2?'private, no-store':'public'}});
+    },()=>0,async ms=>{assert.equal(ms,8000);waits++});
+    if(age==='23'){
+      assert.equal((await attempt).age,23);
+      assert.deepEqual(calls,['/','/','/game/palworld','/api/auth/me']);
+    }else{
+      await assert.rejects(attempt,/home regeneration/);
+      assert.deepEqual(calls,['/','/']);
+    }
+    assert.equal(waits,1);
+  }
+});
