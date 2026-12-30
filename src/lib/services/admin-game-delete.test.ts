@@ -57,11 +57,11 @@ vi.mock('@/lib/supabase/server', () => ({
   }),
 }));
 
-const game = { id: 'fixture-game', slug: 'sample-game', title: 'Sample Game' };
+const game = { id: '00000000-0000-4000-8000-000000000022', slug: 'sample-game', title: 'Sample Game' };
 const children = ['list_items', 'game_sources', 'user_games'];
 
 function request() {
-  return DELETE(new NextRequest('http://localhost/api/admin/games/fixture-game/delete', { method: 'DELETE' }), {
+  return DELETE(new NextRequest('http://localhost/api/admin/games/00000000-0000-4000-8000-000000000022/delete', { method: 'DELETE' }), {
     params: Promise.resolve({ id: game.id }),
   });
 }
@@ -85,7 +85,7 @@ describe('admin game deletion', () => {
     expect(response.status).toBe(500);
     expect(state.game).toEqual(game);
     expect([...state.children]).toEqual(children);
-    expect(state.calls).toEqual(['delete:games:fixture-game']);
+    expect(state.calls).toEqual(['delete:games:00000000-0000-4000-8000-000000000022']);
     expect(state.audit).not.toHaveBeenCalled();
   });
 
@@ -97,7 +97,7 @@ describe('admin game deletion', () => {
     });
     expect(state.game).toBeNull();
     expect(state.children.size).toBe(0);
-    expect(state.calls).toEqual(['delete:games:fixture-game']);
+    expect(state.calls).toEqual(['delete:games:00000000-0000-4000-8000-000000000022']);
     expect(state.audit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
       entity_id: game.id, action: 'delete', edited_by: 'admin@example.invalid',
     }));

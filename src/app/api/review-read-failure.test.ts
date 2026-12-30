@@ -13,14 +13,14 @@ vi.mock("@/lib/supabase/auth", () => ({ getCurrentUser: vi.fn(), getAuthSupabase
 const request = new NextRequest("http://localhost");
 const routes = [
   { label: "profile reviews", get: () => readProfileReviews(request, { params: Promise.resolve({ username: "test-user" }) }) },
-  { label: "review comments", get: () => readComments(request, { params: Promise.resolve({ id: "test-review" }) }) },
+  { label: "review comments", get: () => readComments(request, { params: Promise.resolve({ id: "00000000-0000-4000-8000-000000000033" }) }) },
 ];
 
 function databaseResponse(data: unknown, error: unknown = null) {
   const result = Promise.resolve({ data, error });
   const chain = {
     select: () => chain, eq: () => chain, order: () => chain,
-    limit: () => result, maybeSingle: () => result,
+    range: () => result, limit: () => result, maybeSingle: () => result,
   };
   mocks.from.mockReturnValue(chain);
 }
