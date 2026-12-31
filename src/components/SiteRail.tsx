@@ -42,7 +42,7 @@ export default function SiteRail() {
         }}><PanelLeft size={19}/></button>
     </div>
     {groups.map(([name,links]) => <div key={name} className="rail-group">
-      {name && <h2>{name}</h2>}
+      {name && <p className="rail-label">{name}</p>}
       {links.map(([label,href,Icon]) => <Link key={href} prefetch={false} href={href} title={label} aria-label={label}
         aria-current={(active ? active === label : path === href || (href !== '/' && path.startsWith(href+'/'))) ? 'page' : undefined}>
         <Icon size={18} aria-hidden="true"/><span>{label}</span>

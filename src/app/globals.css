@@ -1080,14 +1080,14 @@ input.vg-select {
     border-right:1px solid var(--color-border); background:var(--color-background);
   }
   .rail-wordmark { min-height:44px; padding-left:6px }
-  .rail-group h2 { margin:14px 12px 4px; font-size:12px; font-weight:600; color:var(--color-secondary) }
+  .rail-group .rail-label { margin:14px 12px 4px; font-size:12px; font-weight:600; color:var(--color-secondary) }
   .rail-group a {
     display:flex; align-items:center; gap:12px; min-height:44px; padding:0 12px;
     border-radius:10px; color:var(--color-secondary); font-size:14px; font-weight:500;
   }
   .rail-group a:hover { background:var(--color-surface); color:var(--color-foreground) }
   .rail-group a[aria-current] { background:color-mix(in srgb,var(--color-accent) 14%,transparent); color:var(--color-accent); font-weight:650 }
-  .rail-small .rail-wordmark, .rail-small .rail-group span, .rail-small .rail-group h2 { display:none }
+  .rail-small .rail-wordmark, .rail-small .rail-group span, .rail-small .rail-group .rail-label { display:none }
   .rail-small .rail-group { margin-top:8px; padding-top:8px; border-top:1px solid var(--color-border) }
   .rail-small .rail-group a { justify-content:center }
 }
