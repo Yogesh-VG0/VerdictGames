@@ -289,6 +289,9 @@ async function queryExplore(type: RawgListType, page = 1, pageSize = 24, year = 
         const signal=item.anticipation;
         return Math.log1p(count(item.added)) + 2*Math.log1p(count(signal?.interest)) + 3*Math.log1p(count(signal?.gain));
       };
+      // Legacy art snapshots have no provider timestamps. Once the daily
+      // enrichment publishes them, require recent evidence on every ranked item.
+      const datedFeed = response.results.some(item => Number.isFinite(item.anticipation?.updated));
       const ordered = safeUpcoming
         .filter(item => {
           // The developer announced a hold. A database edit is not a resumption.
@@ -296,8 +299,11 @@ async function queryExplore(type: RawgListType, page = 1, pageSize = 24, year = 
           if(item.slug==='in-the-valley-of-gods' || item.anticipation?.igdb===76883) return false;
           if (/cancelled|canceled|on[ _-]?hold/i.test(item.anticipation?.status || '')) return false;
           if (options?.calendar) return true;
-          if (!options?.dateBrowse && sort !== 'confirmed' && item.anticipation?.updated &&
-             item.anticipation.updated*1000 < Date.parse(today)-3*365.25*86400000) return false;
+          if (!options?.dateBrowse && datedFeed) {
+            const updated = item.anticipation?.updated;
+            if (!updated || !Number.isFinite(updated) || updated*1000 < Date.parse(today)-3*365.25*86400000
+              || updated*1000 >= Date.parse(today)+86400000) return false;
+          }
           if (sort !== 'confirmed' && !options?.dateBrowse && count(item.added) < 2) return false;
           if (sort === 'with-early-access') return true;
           const local = byId.get(item.id);
@@ -387,10 +393,10 @@ async function queryExplore(type: RawgListType, page = 1, pageSize = 24, year = 
         ...(matchesUnavailable ? {notice:'Some catalogue details are temporarily unavailable. Showing upcoming provider records.'} : {}),
         definition:sort === 'want-to-play'
           ? 'Games in the upcoming RAWG selection with a positive want-to-play count. Higher counts rank first, then more library additions.'
-          : sort === 'confirmed' ? 'Upcoming releases with a calendar day, ranked by RAWG library additions.'
-          : sort === 'with-early-access' ? 'Upcoming games including Early Access, ranked by RAWG library additions.'
+          : sort === 'confirmed' ? 'Upcoming releases with a calendar day, ranked by verified interest, recent activity and library additions.'
+          : sort === 'with-early-access' ? 'Upcoming games including Early Access, ranked by verified interest, recent activity and library additions.'
           : options?.dateBrowse || options?.calendar ? 'Upcoming games by release date.'
-          : 'Upcoming games with at least two RAWG library additions. Library additions count all reported library statuses. Want-to-play counts are shown separately. Dates can change.'};
+          : 'Ranked by verified interest, recent activity and library additions. Dates can change.'};
 
     } catch (error) {
       if(options?.snapshotOnly || sort === 'want-to-play' || error && typeof error === 'object' && 'code' in error) throw error;

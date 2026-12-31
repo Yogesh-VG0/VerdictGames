@@ -25,6 +25,15 @@ import { loadExplore, sortExploreItems } from './explore';
 import type { RawgListGameItem } from '@/lib/api';
 
 describe('Explore catalogue regressions', () => {
+  it('requires a recent provider update after the first dated feed and rejects holds',async()=>{
+    const updated=Math.floor(Date.now()/1000);
+    const signals=[{updated},{updated:1},undefined,{updated,status:'On Hold'},{updated,status:'Cancelled'}];
+    state.upcoming.mockResolvedValue({count:signals.length,results:signals.map((anticipation,index)=>({
+      id:312751+index,name:'Light '+index,slug:'light-'+index,released:'2099-04-02',tba:false,
+      rating:0,ratings_count:0,tags:[],genres:[],platforms:[],added:10,anticipation
+    }))});
+    expect((await loadExplore('best-of-year')).items.map(x=>x.slug)).toEqual(['light-0']);
+  });
   it('keeps low-interest titles available by date but excludes expansions in both views',async()=>{
     const fixture={id:112375,name:'Sunlit',slug:'sunlit',released:'2099-04-02',tba:false,rating:0,ratings_count:0,tags:[],genres:[],platforms:[],added:1};
     state.upcoming.mockResolvedValue({count:3,results:[fixture,{...fixture,id:112376,name:'Skylit',slug:'skylit',added:2},

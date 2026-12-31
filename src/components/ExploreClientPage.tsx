@@ -185,7 +185,8 @@ export default function ExplorePage({ initialDay, initialData, initialKey = '', 
   const data = currentData ?? result.data;
   const wide = activeTab === 'best-of-year';
   const sorts = visibleExploreSorts(activeTab, data)
-    .filter(entry => entry.value !== 'confirmed' && entry.value !== 'with-early-access');
+    .filter(entry => entry.value !== 'confirmed' && entry.value !== 'with-early-access')
+    .map(entry => wide && entry.value === 'default' && data?.source === 'rawg' ? {...entry,label:'Player interest'} : entry);
   const selectedSort = sorts.find(option => option.value === sort);
   const offset = (page - 1) * PAGE_SIZE;
   const calendarPlatform = calendarPlatformOption(platform);
