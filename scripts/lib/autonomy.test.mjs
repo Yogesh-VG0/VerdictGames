@@ -45,3 +45,40 @@ test('review reservations stop at the boundary and only accelerate after January
     assert.equal(await fits(async()=>[{charged}],t),allowed);
   assert.equal(forecast({a:150},{a:160},10).a.year,525);
 });
+
+import {reviewPaging} from './supabase-host-metrics.mjs';
+import {confirmedRole} from './qualified-discovery-identity.mjs';
+
+test('repeated provider samples never count; rates use actual source time and both intervals pass',async()=>{
+  const sample=(t,n)=>`node_time_seconds{host="test"} ${t}\nnode_vmstat_pswpin ${n}\nnode_vmstat_pswpout 0\nnode_vmstat_pgmajfault ${n}\n`;
+  const run=async samples=>{
+    const logs=[];
+    const result=await reviewPaging('fixture',{read:async()=>{
+      const next=samples.shift();if(next instanceof Error)throw next;return next;
+    },now:()=>clock*1000,sleep:async()=>{clock+=31;},log:x=>logs.push(x)});
+    return {result,logs};
+  };
+  let clock=1037;
+  const good=await run([sample(1000,0),sample(1068,2020),sample(1068,2020),sample(1128,3800)]);
+  assert.equal(good.result,true);
+  assert.equal(JSON.parse(good.logs[0]).rates.majorFaultsPerSecond,2020/68);
+  assert.equal(good.logs.length,3);
+  clock=1037;
+  const bad=await run([sample(1000,0),sample(1068,2800)]);
+  assert.equal(bad.result,false);
+  assert.equal(JSON.parse(bad.logs[0]).limits.majorFaultsPerSecond,39.71);
+  clock=1037;
+  assert.equal((await run([sample(1000,0),sample(1068,100),sample(1098,3000)])).result,false);
+  for(const error of [{name:'TimeoutError'},{status:403},{}]){
+    const result=await run([Object.assign(Error('private'),error)]);
+    assert.equal(result.result,false);
+    assert.doesNotMatch(result.logs.join(''),/private/);
+  }
+});
+test('multiple credits are compared by role, editions stay out, a single matching credit is insufficient',()=>{
+  const game={involved_companies:['Alpha','Beta'].map(name=>({company:{name},developer:true}))};
+  assert.equal(confirmedRole(game,{developers:['Beta','Alpha LLC']},'developer'),true);
+  assert.equal(confirmedRole(game,{developers:['Alpha'],publishers:['Beta']},'developer'),false);
+  const child={id:3,name:'Example',first_release_date:100};
+  assert.deepEqual(rankIntake([{...child,parent_game:4},{...child,id:5,version_parent:1}],[],[],110),[]);
+});

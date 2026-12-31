@@ -2,7 +2,7 @@ import { appendFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { connectDb, closeDb } from './lib/db-connect.mjs';
 import { readEgress } from './lib/project-egress.mjs';
-import { checkLivePaging, pagingWithinBudget } from './lib/supabase-host-metrics.mjs';
+import { reviewPaging, checkLivePaging, pagingWithinBudget } from './lib/supabase-host-metrics.mjs';
 
 const lowerPriority = new Set([
   'seed-curated-lists', 'refresh-steam-reviews', 'backfill-mobile-android', 'backfill-mobile-ios',
@@ -57,23 +57,41 @@ export async function assessMaintenance(job, { adaptiveRequested, receipt, liveP
 }
 
 // Exclusive to the four-game companion. Never issue a host receipt to another job.
+function transferReady(meter,now) {
+  const age=now-Date.parse(meter.at);
+  return age>=0 && age<=3*3600000 && meter.trailingDay>=0 && meter.trailingDay<0.044 &&
+    meter.used>=0 && meter.used<4.999;
+}
 export async function reviewReadiness({paging,probe,usage,now=Date.now()}) {
   try {
-    const meter=await usage();
-    const age=now-Date.parse(meter.at);
-    if(!(age>=0&&age<=3*3600000&&meter.trailingDay>=0&&meter.trailingDay<0.044
-        &&meter.used>=0&&meter.used<4.999))return false;
-    return (await paging())===true && (await probe())===true;
+    return transferReady(await usage(),now) && (await paging())===true && (await probe())===true;
   } catch { return false; }
 }
 
-async function localReviewReady() {
-  const sql=connectDb('review-allowance');
+async function automaticReviewReady() {
+  let stage='rolling transfer reservation';
   try {
     const {fits}=await import('./lib/review-allowance.mjs');
-    return await fits(sql) && await checkLivePaging(process.env.SUPABASE_METRICS_API_KEY) && await probeDatabase();
-  } catch { return false; }
-  finally { await closeDb(sql,'review-allowance'); }
+    const sql=connectDb('review-allowance');
+    try {
+      if(!await fits(sql)) { console.warn('Steam review daily allowance exhausted');return false; }
+    } finally { await closeDb(sql,'review-allowance'); }
+    if(process.env.SUPABASE_USAGE_READ_TOKEN){
+      stage='project transfer';
+      const measured=transferReady(await readEgress({org:process.env.USAGE_ORG,
+        project:process.env.USAGE_PROJECT,token:process.env.SUPABASE_USAGE_READ_TOKEN}),Date.now());
+      if(!measured){console.warn('Steam review project transfer unavailable or over budget');return false;}
+    }
+    stage='paging';
+    if(!await reviewPaging(process.env.SUPABASE_METRICS_API_KEY))return false;
+    stage='database probe';
+    if(!await probeDatabase()) {console.warn('Steam review database probe rejected load or recent timeouts');return false;}
+    return true;
+  } catch(error) {
+    const reason=['57014','25P04','55P03','CONNECT_TIMEOUT'].includes(error?.code)?error.code:'unavailable';
+    console.warn('Steam review '+stage+' failed: '+reason);
+    return false;
+  }
 }
 
 export async function probeDatabase() {
@@ -115,11 +133,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     probe: probeDatabase,
     now: Date.now(),
   });
-  const reviewReady=reviewRequested && (!process.env.SUPABASE_USAGE_READ_TOKEN ? await localReviewReady() : await reviewReadiness({
-    paging:()=>checkLivePaging(process.env.SUPABASE_METRICS_API_KEY),
-    probe:probeDatabase,
-    usage:()=>readEgress({org:process.env.USAGE_ORG,project:process.env.USAGE_PROJECT,token:process.env.SUPABASE_USAGE_READ_TOKEN}),
-  }));
+  const reviewReady=reviewRequested && await automaticReviewReady();
   if (reviewRequested && !reviewReady)
     console.warn('::warning::Hourly Steam review rotation deferred. Check project egress, live paging, recent timeouts and database probe.');
   if (!verdict.runJob) {

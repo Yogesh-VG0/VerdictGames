@@ -7,6 +7,7 @@ import { selectLandscapeArtwork } from "../../src/lib/utils/artwork-policy.mjs";
 import { slugify } from "../../src/lib/utils/slug-format.mjs";
 import { readQualifiedSteamPortrait } from "./steam-portrait-artwork.mjs";
 import { developerSlug } from "../../ops/catalogue/database/catalogue-d1.mjs";
+import {igdbRoleNames} from '../../src/lib/external/catalogue-credits.mjs';
 import { igdbEssentialRecord } from "../../src/lib/external/igdb-record.mjs";
 import { metroidRavenousRelease } from "../../src/lib/utils/reviewed-nintendo-release.mjs";
 
@@ -317,6 +318,15 @@ export async function prepareNintendoDiscoveryIdentity(sql, game, url, {
   return sealUnclaimedIdentity(sql, record, [['igdb', String(record.igdb_id)], ['nintendo', store.id]]);
 }
 
+// Match each credited company separately using the catalogue's existing legal
+// suffix normalization. Never split a company name on commas or cross roles.
+export function confirmedRole(game,steam,role) {
+  const expected=igdbRoleNames(game,role);
+  const names=labels(steam[role+'s'],name=>({name}));
+  const official=igdbRoleNames({involved_companies:names.map(name=>({company:{name},[role]:true}))},role);
+  return expected.size>0 && [...expected.keys()].every(key=>official.has(key));
+}
+
 function igdbStorefrontIdentity(game, now) {
   const metadata = igdbEssentialRecord(game, now);
   if (!metadata || !(game.game_type === 0 || game.game_type?.id === 0)) return null;
@@ -339,7 +349,13 @@ export async function prepareIgdbStorefrontIdentity(sql, game, {
 } = {}) {
   const defer = reason => { onDeferred(reason); return null; };
   const identity = igdbStorefrontIdentity(game, now);
-  if (!identity) return defer('igdb-identity');
+  if (!identity) {
+    const m=igdbEssentialRecord(game,now);
+    if(m && !m.developer) return defer('no-credited-developer');
+    if(m && !m.publisher) return defer('no-credited-publisher');
+    if(m && !m.release_date) return defer('no-exact-release-day');
+    return defer('igdb-identity');
+  }
   const { metadata, slug, appId } = identity;
   if (!hasCapacity(steamOrigin, 1)) return defer('provider-budget');
   const steam = await readStore(appId, true);
@@ -347,8 +363,7 @@ export async function prepareIgdbStorefrontIdentity(sql, game, {
       slugify(steam.name ?? '') !== slug || !Array.isArray(steam.content_descriptors?.ids) ||
       hasSteamAdultOnlyDescriptor(steam, appId)) return defer('steam-identity');
   if (inEarlyAccess(steam)) return defer('steam-early-access');
-  if (!labels(steam.developers, name => ({ name })).some(name => slugify(name) === slugify(metadata.developer)) ||
-      !labels(steam.publishers, name => ({ name })).some(name => slugify(name) === slugify(metadata.publisher))) {
+  if (!confirmedRole(game,steam,'developer') || !confirmedRole(game,steam,'publisher')) {
     return defer('company-evidence');
   }
   const release = steam.release_date;
