@@ -72,7 +72,8 @@ export async function reviewCoverage(tx) {
   // sorts a claims join. Neither check may be restricted to cached games.
   const [{mismatched}] = await tx`
     SELECT coalesce(array_agg(id),'{}'::uuid[]) AS mismatched FROM (
-      SELECT g.id FROM public.games g LEFT JOIN public.game_sources m
+      SELECT g.id FROM (SELECT id,steam_app_id FROM public.games WHERE steam_app_id>0) g
+      LEFT JOIN (SELECT source_name,source_game_id,game_id FROM public.game_sources WHERE source_name='steam') m
         ON m.source_name='steam' AND m.source_game_id COLLATE "C"=g.steam_app_id::text
       WHERE g.steam_app_id>0
       GROUP BY g.id
@@ -99,7 +100,10 @@ export async function reviewCoverage(tx) {
       SELECT game_id, min(steam_app_id) AS lo, max(steam_app_id) AS hi,
         min(fetched_at) AS oldest, max(fetched_at) AS newest,
         bool_and(fetched_at IS NOT NULL AND steam_app_id IS NOT NULL) AS complete
-      FROM public.steam_reviews WHERE game_id BETWEEN ${lower}::uuid AND ${upper}::uuid GROUP BY game_id
+      FROM (
+        SELECT game_id,steam_app_id,fetched_at FROM public.steam_reviews
+        WHERE game_id BETWEEN ${lower}::uuid AND ${upper}::uuid ORDER BY game_id
+      ) ordered_reviews GROUP BY game_id
     ), observations AS (
       SELECT c.oldest AS observed
       FROM cached c JOIN inventory g ON g.id=c.game_id

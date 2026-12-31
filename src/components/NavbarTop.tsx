@@ -355,6 +355,7 @@ export default function NavbarTop() {
                     type="search"
                     value={query}
                     onChange={event => { setQuery(event.target.value); setSuggesting(event.target.id); }}
+                    onFocus={event => setSuggesting(event.currentTarget.id)}
                     onBlur={() => setSuggesting('')}
                     onKeyDown={(e) => {
                       if (e.key === "Escape") {

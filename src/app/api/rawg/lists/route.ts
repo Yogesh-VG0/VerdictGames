@@ -1,9 +1,12 @@
+import { sharePending } from '@/lib/services/saved-snapshot';
 import { dailyCacheControl } from '@/lib/utils/utc-day';
 import { NextRequest } from 'next/server';
 import { jsonOk, jsonError } from '@/lib/api/response';
 import { loadExplore } from '@/lib/services/explore';
 import { EXPLORE_TYPES, EXPLORE_GENRES, EXPLORE_MAX_PAGE, EXPLORE_PAGE_SIZE, EXPLORE_PLATFORMS, defaultExploreSort, normalizeExploreSort } from '@/lib/utils/explore-filters';
 import type { RawgListType } from '@/lib/api';
+
+const pending = sharePending<Awaited<ReturnType<typeof loadExplore>>>(24);
 
 export async function GET(request: NextRequest) {
   const sp = request.nextUrl.searchParams;
@@ -25,9 +28,10 @@ export async function GET(request: NextRequest) {
     return response;
   };
   try {
-    const data = await loadExplore(type, page, pageSize, year, genre, sort, platform, (phase, milliseconds) => {
+    const key = JSON.stringify([type,page,pageSize,year,genre,sort,platform,Math.floor(requestedAt/86400000)]);
+    const data = await pending(key, async () => loadExplore(type, page, pageSize, year, genre, sort, platform, (phase, milliseconds) => {
       if (timings.length < 8 && /^[a-z_]{1,24}$/.test(phase) && Number.isFinite(milliseconds)) timings.push(`${phase};dur=${Math.max(0,Math.round(milliseconds))}`);
-    });
+    }));
     const lifetime = data.degraded ? dailyCacheControl(requestedAt, 60, 300)
       : dailyCacheControl(requestedAt, 3600, 86400);
     const cacheControl = type === 'all-time' && data.source === 'catalogue'

@@ -197,7 +197,12 @@ export async function rotationReach(sql) {
       await tx`SELECT set_config('lock_timeout','250ms',true),
         set_config('statement_timeout','1200ms',true),set_config('transaction_timeout','4500ms',true)`;
       const [row] = await tx`
-        WITH scope AS (
+        WITH inventory AS MATERIALIZED (
+          SELECT id,last_enriched_at,is_adult,rawg_id,igdb_id,steam_app_id FROM public.games
+        ), claims AS MATERIALIZED (
+          SELECT game_id,source_name,source_game_id FROM public.game_sources
+          WHERE source_name IN ('rawg','igdb','steam')
+        ), scope AS MATERIALIZED (
           SELECT g.last_enriched_at AS at, coalesce(s.failures,0) AS failures,
             g.is_adult IS DISTINCT FROM false OR EXISTS (
               SELECT FROM catalogue_mutation.scoped_withdrawal w WHERE w.game_id=g.id) AS unsafe,
@@ -208,14 +213,14 @@ export async function rotationReach(sql) {
             coalesce(g.rawg_id,0)<=0 OR coalesce(g.igdb_id,0)<=0 AS unmapped,
             r.game_id IS NULL OR i.game_id IS NULL OR
               (g.steam_app_id IS NOT NULL AND (g.steam_app_id<=0 OR t.game_id IS NULL)) AS unclaimed,
-            (g.rawg_id IN (SELECT rawg_id FROM public.games GROUP BY rawg_id HAVING count(*)>1)
-              OR g.igdb_id IN (SELECT igdb_id FROM public.games GROUP BY igdb_id HAVING count(*)>1)
-              OR g.steam_app_id IN (SELECT steam_app_id FROM public.games GROUP BY steam_app_id HAVING count(*)>1)
+            (g.rawg_id IN (SELECT rawg_id FROM inventory GROUP BY rawg_id HAVING count(*)>1)
+              OR g.igdb_id IN (SELECT igdb_id FROM inventory GROUP BY igdb_id HAVING count(*)>1)
+              OR g.steam_app_id IN (SELECT steam_app_id FROM inventory GROUP BY steam_app_id HAVING count(*)>1)
             ) IS TRUE AS shared
-          FROM public.games g
-          LEFT JOIN public.game_sources r ON r.source_name='rawg' AND r.source_game_id=g.rawg_id::text AND r.game_id=g.id
-          LEFT JOIN public.game_sources i ON i.source_name='igdb' AND i.source_game_id=g.igdb_id::text AND i.game_id=g.id
-          LEFT JOIN public.game_sources t ON t.source_name='steam' AND t.source_game_id=g.steam_app_id::text AND t.game_id=g.id
+          FROM inventory g
+          LEFT JOIN claims r ON r.source_name='rawg' AND r.source_game_id COLLATE "C"=g.rawg_id::text AND r.game_id=g.id
+          LEFT JOIN claims i ON i.source_name='igdb' AND i.source_game_id COLLATE "C"=g.igdb_id::text AND i.game_id=g.id
+          LEFT JOIN claims t ON t.source_name='steam' AND t.source_game_id COLLATE "C"=g.steam_app_id::text AND t.game_id=g.id
           LEFT JOIN public.maintenance_item_due_state s ON s.game_id=g.id AND s.job='re-enrich'
         )
         SELECT count(*)::int AS total, count(*) FILTER (WHERE unsafe)::int AS unsafe,

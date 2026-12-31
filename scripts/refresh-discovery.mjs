@@ -6,9 +6,15 @@ import {weekSchedule,scheduleKey} from './lib/week-schedule.mjs';
 import {collectCovers,coverKey} from './lib/upcoming-covers.mjs';
 import {compact, showcases} from './lib/discovery.mjs';
 
+let phase = 'credentials';
+let selected;
+let completed = 0;
+let matched = 0;
 async function refresh(){
+  phase = 'credentials';
   const {TWITCH_CLIENT_ID:client_id,TWITCH_CLIENT_SECRET:client_secret,SUPABASE_DB_URL:url}=process.env;
   if(!client_id||!client_secret||!url||process.env.GITHUB_REF!=='refs/heads/main') throw Error();
+  phase = 'authentication';
   const auth=await fetch('https://id.twitch.tv/oauth2/token',{method:'POST',body:new URLSearchParams({client_id,client_secret,grant_type:'client_credentials'}),signal:AbortSignal.timeout(10000)});
   if(!auth.ok) throw Error();
   const {access_token}=await auth.json();
@@ -23,8 +29,10 @@ async function refresh(){
   }
   const sql=postgres(url,{ssl:'require',prepare:false,max:1,connect_timeout:8,connection:{statement_timeout:4000,lock_timeout:1000}});
   try {
+    phase = 'database capacity';
     const [budget]=await sql`select pg_database_size(current_database()) as bytes`;
     if(Number(budget.bytes)>296000000) throw Error();
+    phase = 'events';
     const now=Math.floor(Date.now()/1000);
     const events=[];
     for(const [op,order] of [['>=','asc'],['<','desc']]){
@@ -33,6 +41,7 @@ async function refresh(){
     const items=showcases(events);
     if(!items.length) throw Error();
     const ids = events.flatMap(event=>(event.games??[]).map(game=>game.id)).filter(Number.isSafeInteger);
+    phase = 'event matching';
     const featured = ids.length ? await sql`select id,slug,title,igdb_id,cover_image from public.games g
       where g.igdb_id in ${sql(ids)} and not g.is_adult and not g.is_provisional
         and not exists(select from catalogue_mutation.scoped_withdrawal d where d.game_id=g.id)` : [];
@@ -46,7 +55,8 @@ async function refresh(){
           ? [{name:game.name,slug:row.slug,image:/^[a-z0-9]+$/i.test(game.cover?.image_id??'') ? `https://images.igdb.com/igdb/image/upload/t_cover_big/${game.cover.image_id}.jpg` : row.cover_image}]:[];
       });
     }
-    const games=await sql`select g.id,g.title,g.slug,g.igdb_id,g.steam_app_id from public.games g
+    phase = 'detail selection';
+    const games=selected ??= await sql`select g.id,g.title,g.slug,g.igdb_id,g.steam_app_id from public.games g
       left join public.discovery_snapshots s on s.game_id=g.id
       where g.igdb_id>0 and g.is_adult is false and not coalesce(g.is_provisional,false)
         and (s.game_id is null or s.source_id=g.igdb_id)
@@ -55,13 +65,14 @@ async function refresh(){
                s.saved_at,md5(g.id::text||current_date::text) limit 1500`;
     // Include the oldest verified records after all new candidates. A day
     // with only ambiguous new identities must still prove provider freshness.
-    let matched=0;
     for(let i=0;i<games.length;i+=40){
+      if (i < completed) continue;
       const batch=games.slice(i,i+40).filter(g=>{
         const path=catalogueIdentityPath('/game/'+g.slug);
         return typeof path==='string' && !isWithdrawn(createHash('sha256').update(path).digest('hex'));
       });
       if(!batch.length) continue;
+      phase = 'detail fetch';
       const rows=await igdb('games',`fields name,game_type.type,themes.name,game_modes.name,player_perspectives.name,websites.url,franchises.name,collections.name,dlcs.name,expansions.name,remakes.name,standalone_expansions.name,bundles.name,similar_games,external_games.uid,external_games.external_game_source,hypes; where id=(${batch.map(g=>Number(g.igdb_id)).join(',')}); limit 40;`);
       const updates=[];
       for(const g of batch){
@@ -69,22 +80,30 @@ async function refresh(){
         if(payload) updates.push({id:g.id,source:g.igdb_id,title:g.title,steam:g.steam_app_id,payload});
       }
       if(!updates.length) continue;
+      phase = 'detail save';
       const saved=await sql`insert into public.discovery_snapshots as s(kind,source_id,game_id,payload)
         select 'game',x.source,x.id,x.payload from jsonb_to_recordset(${sql.json(updates)}) as x(id uuid, source integer,title text,steam bigint,payload jsonb)
         join public.games g on g.id=x.id and g.igdb_id=x.source and g.title=x.title and g.steam_app_id is not distinct from x.steam
         where g.is_adult is false and not coalesce(g.is_provisional,false)
         on conflict(kind,source_id) do update set payload=excluded.payload,saved_at=now() where s.game_id=excluded.game_id`;
       matched+=saved.count;
+      if (matched) completed=i+40;
     }
+    phase = 'detail matching';
+    if (!matched) throw Error();
+    phase = 'weekly schedule';
     const weekly=await weekSchedule(Date.now(),igdb);
-    if (!weekly.length || !matched) throw Error();
+    if (!weekly.length) throw Error();
+    phase = 'upcoming snapshot';
     const [snapshot]=await sql`select payload from public.gx_cache where feed_key='discovery:rawg:upcoming:v1'`;
     const upcoming=snapshot?.payload?.results??[];
     if(!snapshot?.payload?.complete || !upcoming.length || upcoming.length>1000) throw Error();
     const locals=await sql`select title,rawg_id,developer,steam_app_id from public.games where rawg_id in ${sql(upcoming.map(row=>row.id))} and not is_adult`;
+    phase = 'upcoming art';
     const covers=await collectCovers(upcoming,locals,igdb);
     // Publish the three feeds together only after every provider call
     // finished. A failed daily fetch keeps the prior complete set.
+    phase = 'snapshot commit';
     await sql.begin(async tx => {
       await tx`insert into public.discovery_snapshots(kind,source_id,payload) values('events',0,${tx.json({items})})
         on conflict(kind,source_id) do update set payload=excluded.payload,saved_at=now()`;
@@ -94,9 +113,17 @@ async function refresh(){
         on conflict(feed_key) do update set payload=excluded.payload,fetched_at=now(),updated_at=now()`;
     });
     console.log({upcoming:upcoming.length,matchedCovers:Object.keys(covers).length,weekly:weekly.length});
+    phase = 'coverage readback';
     const [coverage]=await sql`select count(*) as saved,pg_total_relation_size('public.discovery_snapshots') as bytes from public.discovery_snapshots where kind='game'`;
     console.log({events:items.length,checked:games.length,matched,held:games.length-matched,...coverage});
-    if(games.length&&!matched) throw Error();
   } finally {await sql.end({timeout:3});}
 }
-refresh().catch(()=>{console.error('Discovery refresh incomplete. Check identity coverage, credentials and database capacity.');process.exitCode=1;});
+// Only idempotent upserts. Never print provider bodies, SQL or credentials.
+for (let attempt=1;attempt<=2;attempt++) {
+  try { await refresh(); break; }
+  catch {
+    console.error('Discovery failed during '+phase+' (attempt '+attempt+' of 2)');
+    if (attempt===2) process.exitCode=1;
+    else await pause(5000);
+  }
+}

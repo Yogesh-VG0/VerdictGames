@@ -550,7 +550,7 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
               aria-pressed={highlights === selection.notable}
               onClick={() => changeFilters(selectedPlatform, future, view, {...selection, notable: highlights})}>
               {highlights ? 'Notable releases' : range ? 'Show all' : 'All releases'}
-              {!isMonthLoading && <span className="ml-1 tabular-nums">{highlights ? notable.length : eligible.length}</span>}
+              {!isMonthLoading && <span className="ml-1 tabular-nums">{alternative.length ? (highlights ? Math.min(12, alternative.length) : alternative.length) : highlights ? notable.length : eligible.length}</span>}
             </button>)}
         </div>
         <div className="flex w-full flex-wrap items-center gap-2 text-xs text-secondary lg:w-auto">

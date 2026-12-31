@@ -36,3 +36,23 @@ it('accepts a reviewed PC edition even when its purchaser count decreased',async
     expect(await purchaserSummary({...fallGuys,...change},get)).toBeUndefined();
   expect(get).toHaveBeenCalledTimes(1);
 });
+
+it('admits only a visible, single Steam owner and verifies the saved aggregate',async()=>{
+  const {refreshReference} = await import('../../../scripts/lib/purchaser-reference.mjs');
+  const value=await collectPurchaserSummary(933110,respond(sample));
+  let conflict=false;
+  let writes=0;
+  const tx=Object.assign(async (parts:TemplateStringsArray)=>{
+    const query=parts.join('?');
+    if(query.includes('FOR SHARE') && query.includes('public.games')) return [{...row,is_adult:false}];
+    if(query.includes('game_sources')) return conflict ? [] : [{game_id:row.id}];
+    if(query.includes('AND NOT is_adult')) return [row];
+    if(query.includes('INSERT INTO public.gx_cache')) {writes++;return [{payload:value}];}
+    return [];
+  },{json:JSON.stringify});
+  const db={begin:(fn:(t:typeof tx)=>unknown)=>fn(tx)};
+  expect(await refreshReference(db,()=>false)).toBe('deferred');
+  expect(await refreshReference(db,()=>true,async()=>value)).toBe('saved');
+  expect(await refreshReference(db,()=>true,async()=>{conflict=true;return value;})).toBe('blocked');
+  expect(writes).toBe(1);
+});

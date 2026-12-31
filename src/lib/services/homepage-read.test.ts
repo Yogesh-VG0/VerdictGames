@@ -71,7 +71,11 @@ describe('homepage trending read failures',()=>{
    expect(cached.map(game=>game.id)).toEqual(rail.map(game=>game.id));
    expect(state.responses).toHaveLength(0);
  });
- it('uses discovery to select a hero without replacing the canonical Verdict or adding reads per slide',async()=>{
+ it('uses discovery to select a hero without replacing the canonical Verdict or adding reads per slide',async({onTestFinished})=>{
+   // December 31 is intentionally treated as an imprecise provider date.
+   vi.useFakeTimers({toFake:['Date']});
+   onTestFinished(()=>{vi.useRealTimers();});
+   vi.setSystemTime(new Date('2026-12-30T12:00:00Z'));
    const today=new Date().toISOString().slice(0,10);
    const base={release_date:today,description:'A standalone action adventure with substantial review coverage.',
     cover_image:'https://images.igdb.com/co123.jpg',header_image:'https://images.igdb.com/igdb/image/upload/t_1080p/scene.jpg',

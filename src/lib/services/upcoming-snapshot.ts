@@ -17,7 +17,7 @@ async function readPublishedUpcomingSnapshot() {
     try {
       const artKey = 'discovery:upcoming:art:v1';
       const { data: rows, error } = await getServerSupabase().from('gx_cache').select('feed_key,payload,fetched_at')
-        .in('feed_key', [UPCOMING_SNAPSHOT_KEY, artKey]).abortSignal(homepageSignal(AbortSignal.timeout(renderingCachedHome() ? 4500 : 1500)));
+        .in('feed_key', [UPCOMING_SNAPSHOT_KEY, artKey]).abortSignal(homepageSignal(AbortSignal.timeout(renderingCachedHome() ? 4500 : 3000)));
       const data = rows?.find(r => r.feed_key === UPCOMING_SNAPSHOT_KEY);
       const art = rows?.find(r => r.feed_key === artKey)?.payload as Record<string, {name:string; released:string|null; cover?:string; app?:string}> | undefined;
       if (!error && data && isUpcomingSnapshot(data.payload) && Number.isFinite(Date.parse(data.fetched_at))) {
@@ -36,8 +36,9 @@ async function readPublishedUpcomingSnapshot() {
   return stored;
 }
 
+const publishedSource = coalesceCatalogueRead(readPublishedUpcomingSnapshot);
 const readCachedPublishedUpcomingSnapshot = compactPublicCache(async () => {
-  const stored = await readPublishedUpcomingSnapshot();
+  const stored = await publishedSource();
   if (!stored?.complete) throw new Error('Published upcoming snapshot unavailable');
   return stored;
 }, ['published-upcoming-v2'], { revalidate: 300, tags: ['public-explore'] });

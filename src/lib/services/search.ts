@@ -764,7 +764,10 @@ async function readSearchResults(state: SearchGamesState): Promise<PaginatedResp
       return {...fallback,totalIsExact:false,notice:'Showing a limited selection while the catalogue reloads.'};
     }
   }
-  const expandedQuery = expandGameSearchAlias(state.query);
+  const alias = expandGameSearchAlias(state.query);
+  // ASCII ILIKE, slug and title matching are case-insensitive. Share the
+  // same bounded cohort and cache entry across suggestion and Browse reads.
+  const expandedQuery = state.sort === 'relevance' && /^[ -~]+$/.test(alias) ? alias.toLowerCase() : alias;
   if (expandedQuery !== state.query) state = { ...state, query: expandedQuery };
   if (state.sort === 'trending') return measureBrowsePhase('browse_activity', () => readPublicActivitySelection(state));
   if(state.sort==='upcoming'){
