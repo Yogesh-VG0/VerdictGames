@@ -84,5 +84,5 @@ export function spotlightPreview(src: string, poster?: string) {
 export function compactGameHero(src:string) {
   if (/^https:\/\/(?:cdn\.akamai|shared\.akamai)\.steamstatic\.com\/(?:store_item_assets\/)?steam\/apps\/[1-9]\d*\/library_hero\.jpg$/.test(src))
     return src.replace(/library_hero\.jpg$/, 'header.jpg');
-  if (/^https:\/\/play-lh\.googleusercontent\.com\/[a-zA-Z0-9_-]+$/.test(src)) return src+'=w640';
+  if (/^https:\/\/play-lh\.googleusercontent\.com\/[a-zA-Z0-9_-]+$/.test(src)) return src+'=w480-rw';
 }

@@ -42,7 +42,7 @@ it.each([
     expect(html).toMatch(/<button[^>]*aria-haspopup="dialog"[^>]*>.*?Explore collections.*?<\/button>/);
     expect(html).toContain('aria-label="Explore collections"');
     for (const group of ['Popular','Top Rated','Releases','Genres','More']) {
-      expect(html).toContain('>' + group + '</button>');
+      expect(html).toMatch(new RegExp('<h3[^>]*><a[^>]*href="/explore[^"]*"[^>]*>' + group + '</a></h3>'));
     }
     expect(html).toContain('Popular Coming Soon');
     expect(html).not.toContain('Most Wishlisted');

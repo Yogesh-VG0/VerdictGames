@@ -46,6 +46,7 @@ function HeroImageContent({
   fallback,
   fallbackClassName,
 }: HeroImageProps) {
+  const [compactFailed,setCompactFailed]=useState(false);
   const [useAlternate, setUseAlternate] = useState(false);
   const [decodedSrc, setDecodedSrc] = useState<string>();
   const activeSrc = useAlternate && alternate ? alternate : src;
@@ -63,7 +64,7 @@ function HeroImageContent({
     );
   }
 
-  const compact = detail && !useAlternate ? compactGameHero(activeSrc) : undefined;
+  const compact = detail && !useAlternate && !compactFailed ? compactGameHero(activeSrc) : undefined;
   const image = (
     <SafeImage
       src={activeSrc}
@@ -73,7 +74,7 @@ function HeroImageContent({
       style={{ objectFit: useAlternate && alternateFit ? alternateFit : fit }}
       sizes={sizes}
       preload={!compact && priority && !eager && !revealAfterDecode && !useAlternate}
-      loading={compact || eager || revealAfterDecode ? "eager" : undefined}
+      loading={background ? "lazy" : compact || eager || revealAfterDecode ? "eager" : undefined}
       fetchPriority={background ? "low" : compact || eager ? "high" : undefined}
       loader={cloudinary ? cloudinaryHeroImageLoader
         : activeSrc.startsWith('https://images.igdb.com/') && isProviderHeroArtwork(activeSrc) ? igdbHeroImageLoader : undefined}
@@ -86,8 +87,8 @@ function HeroImageContent({
           if (image.isConnected && image.complete && image.naturalWidth > 0) setDecodedSrc(activeSrc);
         });
       } : undefined}
-      onError={alternate && !useAlternate ? () => setUseAlternate(true) : undefined}
-      quality={85}
+      onError={compact ? () => setCompactFailed(true) : alternate && !useAlternate ? () => setUseAlternate(true) : undefined}
+      quality={75}
       fallback={fallback ?? <Gamepad2 className="w-8 h-8 text-accent/35" />}
       fallbackClassName={cn(
         "absolute inset-0 flex items-center justify-center bg-gradient-to-br from-accent/10 via-surface-2 to-pixel-cyan/10",

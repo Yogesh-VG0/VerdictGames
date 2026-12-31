@@ -47,7 +47,7 @@ export function cardBackdrop(...sources: (string | null | undefined)[]) {
       if (url.protocol !== 'https:' || url.username || url.password || url.port) continue;
       const { hostname, pathname } = url;
       if ((hostname === 'media.rawg.io' && /^\/media\/(games|screenshots)\//.test(pathname)) ||
-          (hostname === 'images.igdb.com' && pathname.startsWith('/igdb/image/upload/') && !pathname.includes('/t_screenshot')) ||
+          (hostname === 'images.igdb.com' && pathname.startsWith('/igdb/image/upload/') && (!pathname.includes('/t_screenshot') || /\/t_screenshot_[a-z0-9_]+\/(?:sc[a-z0-9]{4,}|[a-z0-9]{16,})\.(?:jpg|webp|png)$/i.test(pathname))) ||
           (hostname === 'images.ctfassets.net' && pathname.startsWith('/er9ta1axz3q5/')) ||
           (hostname === 'is1-ssl.mzstatic.com' && pathname.startsWith('/image/thumb/')) ||
           hostname === 'play-lh.googleusercontent.com' ||

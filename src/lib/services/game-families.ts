@@ -6,9 +6,10 @@ import type { Relative } from '@/lib/utils/game-families';
 
 type Family = {source:number;direct:[number,string][];series:string[]};
 export async function relatives(id:string): Promise<Relative[]> {
-  const db=getServerSupabase();
+
   const signal=AbortSignal.timeout(1800);
   try {
+    const db=getServerSupabase();
     const {data}=await db.from('discovery_groups').select('payload').eq('key','family:'+id).abortSignal(signal).maybeSingle();
     const root=data?.payload as unknown as Family;
     if(!root?.source)return [];
@@ -28,10 +29,10 @@ export async function relatives(id:string): Promise<Relative[]> {
     if(local.error||!local.data?.some(g=>g.id===id&&g.igdb_id===root.source))return [];
     const index=new Map((cards.data??[]).map(c=>{const card=c.payload as unknown as Relative;return [card.id,card]}));
     const result:Relative[]=[];
-    const seen=new Set<string>();
+    const seen=new Set([local.data.find(g=>g.id===id)!.title.trim().toLowerCase()]);
     for(const source of ids){
       const card=index.get(source);
-      if(!card||!isPublicContentAllowed(card)||!visibleCatalogueGame({slug:slugify(card.name)}))continue;
+      if(!card?.name||!isPublicContentAllowed(card)||!visibleCatalogueGame({slug:slugify(card.name)}))continue;
       const matches=local.data.filter(g=>g.igdb_id===source);
       if(matches.length>1||matches.some(g=>!visibleCatalogueGame(g)||!isPublicContentAllowed(g)||g.is_provisional))continue;
       const key=card.name.trim().toLowerCase();

@@ -57,7 +57,7 @@ export default async function CalendarPage({ searchParams }: CalendarPageProps) 
   const tabs=<nav aria-label="Calendar views" className="mx-auto flex max-w-7xl gap-3 px-5 pt-5">
     {['Releases','Events'].map((label,i)=><Link key={label} prefetch={false} href={i?'/calendar?view=events':'/calendar'}
       aria-current={eventsOnly===!!i?'page':undefined}
-      className="inline-flex min-h-11 items-center rounded-xl border border-border px-4 font-semibold aria-current:bg-accent/15 aria-current:text-accent">{label}</Link>)}
+      className="inline-flex min-h-11 items-center rounded-xl border border-border px-4 font-semibold aria-[current=page]:bg-accent/15 aria-[current=page]:text-accent">{label}</Link>)}
   </nav>;
   const events=calendarEvents();
   if(eventsOnly)return <>{tabs}<div className="mx-auto max-w-7xl px-5 py-6"><h1 className="text-3xl font-bold">Game showcases</h1>

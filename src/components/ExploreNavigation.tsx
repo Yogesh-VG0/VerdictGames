@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useCallback, useState, useRef } from 'react';
+import { useCallback, useState } from 'react';
 import GradientText from './ui/GradientText';
 import { ChevronDown, LayoutGrid, Swords, Compass, Crosshair, Car, Volleyball, Puzzle, Gamepad2, WandSparkles, Castle, Joystick, Target, Footprints, SlidersHorizontal, CalendarDays, CalendarRange, Heart, Trophy, Sparkles, Shapes, TrendingUp, Users, Clock, Gem, MessagesSquare, Star, Medal, Check } from 'lucide-react';
 import type { RawgListType } from '@/lib/api';
@@ -89,25 +89,24 @@ const icons: Record<string, typeof Heart> = {
 
 function CollectionLinks({ onChoose, ...scope }: Scope & { onChoose?: () => void }) {
   const groups=collectionGroups(scope);
-  const first = useRef<Record<string, HTMLAnchorElement | null>>({});
   const current=groups.find(g=>g.links.some(x=>x.active))?.title || groups[0].title;
   return <nav aria-label="Explore collections" className="space-y-3">
     <h2 className="sr-only">Discover</h2>
     <Link scroll={false} href={discoveryLink('/explore?type=genre&genre=action', scope.platform)} prefetch={false} onClick={onChoose}
       className="sr-only focus:not-sr-only focus:inline-flex focus:min-h-11 focus:items-center focus:px-3 focus:outline-accent">By Genre</Link>
     <div role="group" aria-label="Collection groups" className="flex flex-wrap gap-1 border-b border-border">
-      {groups.map(({title})=><h3 key={title}><button type="button" aria-pressed={title===current}
-        onClick={()=>first.current[title]?.click()}
+      {groups.map(({title,links})=><h3 key={title}><Link href={links[0].href} scroll={false} prefetch={false}
+        aria-current={title===current?'location':undefined} onClick={onChoose}
         className={cn('inline-flex items-center min-h-11 border-b-2 px-3 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-accent',
-        title===current?'border-accent text-accent':'border-transparent text-secondary hover:text-foreground')}>{title}</button></h3>)}
+        title===current?'border-accent text-accent':'border-transparent text-secondary hover:text-foreground')}>{title}</Link></h3>)}
     </div>
     {groups.map(group=><div key={group.title} hidden={group.title!==current}>
       <ul className="flex flex-wrap gap-2">
-        {group.links.map(({ label, href, active }, index) => {
+        {group.links.map(({ label, href, active }) => {
           const tile = genres[label];
           const Icon = tile?.[0] ?? icons[label];
           return <li key={label}>
-            <Link ref={index===0 ? node=>{first.current[group.title]=node;} : undefined} href={href} scroll={false} prefetch={false} aria-current={active ? 'page' : undefined} onClick={onChoose}
+            <Link href={href} scroll={false} prefetch={false} aria-current={active ? 'page' : undefined} onClick={onChoose}
               className={cn("flex min-h-11 items-center gap-2 rounded-xl border px-3 py-1 text-sm focus-visible:outline-2 focus-visible:outline-accent",
                 active ? "border-accent/60 bg-accent/15 font-semibold text-accent" : "border-border bg-surface text-foreground hover:bg-surface-2")}>
               {tile ? <span className="grid size-8 place-items-center rounded-lg" style={{backgroundColor:tile[1]+'29'}}>

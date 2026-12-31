@@ -49,16 +49,20 @@ try {
     await tx`SET LOCAL transaction_timeout='4500ms'`;
     const rows = await tx`
     SELECT job_name,
-      min(started_at) FILTER (WHERE status IN ('skipped','deferred')) as first_skip,
+      min(started_at) FILTER (WHERE status IN ('skipped','deferred') AND (latest IS NULL OR started_at>latest)) as first_skip,
       max(started_at) FILTER (WHERE status IN ('skipped','deferred')) as last_skip,
       max(finished_at) FILTER (WHERE status = 'success') AS last_success,
       max(finished_at) FILTER (WHERE status = 'success' AND (rows_created>0 OR rows_updated>0)) AS last_change,
       sum(coalesce(rows_created,0)::bigint+coalesce(rows_updated,0))
         FILTER (WHERE status='success' AND finished_at>=now()-interval '24 hours') AS changes_day,
       max(finished_at) FILTER (WHERE status IN ('error', 'deferred')) AS last_problem
-    FROM public.scheduler_runs
-    WHERE job_name = ANY(${Object.keys(expectations)}::text[]) AND started_at >= now() - interval '10 days'
-      AND finished_at BETWEEN started_at AND now()
+    FROM (
+      SELECT job_name,started_at,finished_at,status,rows_created,rows_updated,
+             max(finished_at) FILTER (WHERE status='success') OVER (PARTITION BY job_name) AS latest
+      FROM public.scheduler_runs
+      WHERE job_name = ANY(${Object.keys(expectations)}::text[]) AND started_at >= now() - interval '10 days'
+        AND finished_at BETWEEN started_at AND now()
+    ) AS recent
     GROUP BY job_name
     `;
     const receipts = activeRotation ? await tx`

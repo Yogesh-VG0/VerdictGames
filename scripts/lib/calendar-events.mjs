@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto';
 import {link} from './discovery.mjs';
 import {isPublicContentAllowed} from '../../src/lib/utils/public-safety.mjs';
 const key=name=>name.normalize('NFKD').toLowerCase().replace(/[^\p{L}\p{N}]/gu,'');
@@ -24,7 +25,8 @@ export function combineEvents(items,calendar) {
       ||promo.test([name,row.ctaLabel,row.url].join(' ')))continue;
     const logo=/^https:\/\/proxy\.gxcorner\.games\/resizer\/assets\//.test(row.cover)?row.cover:undefined;
     accepted++;
-    add({id:-accepted,name,start,end:null,logo,url:link(row.url,true)||null,games:[],links:[]});
+    const id=-1-Number.parseInt(createHash('sha256').update(JSON.stringify([key(name),start])).digest('hex').slice(0,12),16);
+    add({id,name,start,end:null,logo,url:link(row.url,true)||null,games:[],links:[]});
   }
   return {events,merged,accepted};
 }

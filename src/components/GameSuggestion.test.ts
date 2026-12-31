@@ -21,3 +21,11 @@ it('shows the studio, supported platforms, year precision and a titled cover fal
   expect(html).not.toContain('12-31');
   expect(html).not.toContain('scene.jpg');
 });
+
+it('retains a supported IGDB screenshot as artwork without calling it a portrait',async()=>{
+  const {cardBackdrop,isPortraitArtwork}=await import('@/lib/utils/artwork');
+  const src='https://images.igdb.com/igdb/image/upload/t_screenshot_big/sckp1x.jpg';
+  expect(cardBackdrop(src)).toBe(src);
+  expect(isPortraitArtwork(src)).toBe(false);
+  expect(cardBackdrop(src.replace('images.igdb.com','untrusted.example'))).toBeNull();
+});

@@ -142,7 +142,9 @@ export async function loadExplore(type: RawgListType, page = 1, pageSize = 20, y
   if (options || renderingCachedHome() || process.env.VERCEL_ENV !== 'production') return read();
   const key = JSON.stringify([type,page,pageSize,year,genre,sort,platform,new Date().toISOString().slice(0,10)]);
   try {
-    const value = await boundedHomepageRead(3700, read);
+    // The transport owns its abort signal. A late subscriber keeps its own budget.
+    const pending=read();
+    const value = await boundedHomepageRead(3700, () => pending);
     if (!value.degraded && value.items.length) {
       if (previousPages.size >= 24) previousPages.delete(previousPages.keys().next().value!);
       previousPages.set(key,{at:Date.now(),value});

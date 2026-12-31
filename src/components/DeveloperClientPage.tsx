@@ -27,7 +27,7 @@ export default function DeveloperClientPage({ initialHub: hub, logo }: Props) {
       {/* Hero */}
       <FadeInSection>
         <div
-          className="flex items-center justify-between gap-4"
+          className="flex items-center gap-3"
         >
           <StudioLogo name={hub.name} logo={logo}/>
           <div className="min-w-0">
@@ -35,7 +35,7 @@ export default function DeveloperClientPage({ initialHub: hub, logo }: Props) {
             <p className="mt-1 text-sm text-secondary">{hub.gameCount} game{hub.gameCount !== 1 ? "s" : ""}{!(hub.averageScore != null && hub.averageScore > 0) && " · No rated games yet"}</p>
           </div>
           {hub.averageScore != null && hub.averageScore > 0 && (
-            <div className="flex shrink-0 items-center gap-2.5">
+            <div className="ml-auto flex shrink-0 items-center gap-2.5">
               <span className="text-right text-xs leading-tight text-secondary">Average<br />Verdict</span>
               <ScoreRing score={Math.round(hub.averageScore)} size={60} strokeWidth={4} />
             </div>

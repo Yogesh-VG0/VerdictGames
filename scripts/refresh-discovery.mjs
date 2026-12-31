@@ -5,7 +5,7 @@ import {setTimeout as pause} from 'node:timers/promises';
 import {weekSchedule,scheduleKey} from './lib/week-schedule.mjs';
 import {collectCovers,coverKey} from './lib/upcoming-covers.mjs';
 import {combineEvents} from './lib/calendar-events.mjs';
-import {relationFields, saveGroups} from './lib/discovery-groups.mjs';
+import {relationFields, saveGroups, verifiedBundle} from './lib/discovery-groups.mjs';
 import {compact, showcases} from './lib/discovery.mjs';
 
 let phase = 'credentials';
@@ -76,14 +76,21 @@ async function refresh(){
     if(!items.length) throw Error();
     console.log({gxEvents:combined.accepted,duplicatesMerged:combined.merged});
     phase = 'detail selection';
-    const games=selected ??= await sql`select g.id,g.title,g.slug,g.igdb_id,g.steam_app_id,g.developer from public.games g
+    // Reserve one provider batch for previously proven matches. Revalidate them as usual.
+    const games=selected ??= await sql`with anchors as (
+      select game_id from public.discovery_snapshots
+      where kind='game' and game_id is not null order by saved_at asc,game_id limit 40
+    )
+    select g.id,g.title,g.slug,g.igdb_id,g.steam_app_id,g.developer from public.games g
       left join public.discovery_snapshots s on s.game_id=g.id
       left join public.discovery_groups a on a.key='attempt:'||g.id::text
       where g.igdb_id>0 and g.is_adult is false and not coalesce(g.is_provisional,false)
         and (s.game_id is null or s.source_id=g.igdb_id)
-      order by date_trunc('day',a.saved_at) nulls first,coalesce(g.current_players,0) desc,
+      order by case when g.id in (select game_id from anchors) then -1 when s.saved_at<now()-interval '6 days' and
+                   (a.saved_at is null or a.saved_at<now()-interval '6 days') then 0 else 1 end,
+               date_trunc('day',a.saved_at) nulls first,coalesce(g.current_players,0) desc,
                coalesce(g.review_count,0) desc,g.id limit 1500`;
-    // Include the oldest verified records after all new candidates. A day
+    // Include the oldest verified records before new candidates. A day
     // with only ambiguous new identities must still prove provider freshness.
     for(let i=0;i<games.length;i+=40){
       if (i < completed) continue;
@@ -100,12 +107,14 @@ async function refresh(){
         if(payload) updates.push({id:g.id,source:g.igdb_id,title:g.title,steam:g.steam_app_id,developer:g.developer,payload});
       }
       // A provider response counts for queue fairness only. It cannot certify a match.
-      await sql`insert into public.discovery_groups(key,payload)
+      if(Number(budget.bytes)<294000000)await sql`insert into public.discovery_groups(key,payload)
         select 'attempt:'||id,'{}'::jsonb from jsonb_array_elements_text(${sql.json(batch.map(g=>g.id))}::jsonb) as t(id)
         on conflict(key) do update set saved_at=now()`;
-      if(!updates.length) continue;
+      const bundles=batch.filter(g=>!updates.some(u=>u.id===g.id)&&verifiedBundle(g,rows.find(x=>x.id===g.igdb_id)))
+        .map(g=>({id:g.id,source:g.igdb_id,developer:g.developer}));
       phase = 'series and studio artwork';
-      await saveGroups(sql,igdb,updates,rows,knownGroups);
+      if(updates.length||bundles.length)await saveGroups(sql,igdb,[...updates,...bundles],rows,knownGroups);
+      if(!updates.length) continue;
       phase = 'detail save';
       const saved=await sql`insert into public.discovery_snapshots as s(kind,source_id,game_id,payload)
         select 'game',x.source,x.id,x.payload from jsonb_to_recordset(${sql.json(updates)}) as x(id uuid, source integer,title text,steam bigint,payload jsonb)

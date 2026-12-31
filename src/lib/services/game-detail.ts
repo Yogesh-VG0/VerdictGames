@@ -564,14 +564,14 @@ export function loadGameDetail(args: { slug: string; rawgId?: number | null; inc
 
 export type RelatedGameTarget = Pick<Game,
   "id" | "slug" | "title" | "genres" | "tags" | "platforms" | "developer" | "publisher" | "franchise" | "releaseDate" | "isPreview"
->;
+> & {providerId?:number|null};
 
 async function fetchRelatedGameTarget(slug: string): Promise<RelatedGameTarget | null> {
   if (hasPublicSupabaseEnv()) {
     const signal = AbortSignal.timeout(2_200);
     const overall = currentHomepageSignal();
     const { data, error } = await getPublicSupabase().from("games")
-      .select("id,slug,title,genres,tags,platforms,developer,publisher,franchise,release_date,description,steam_app_id,is_adult")
+      .select("id,slug,title,genres,tags,platforms,developer,publisher,franchise,release_date,description,steam_app_id,igdb_id,is_adult")
       .eq("slug", slug).abortSignal(homepageSignal(signal)).maybeSingle()
       .then(result => result, error => { throw relatedDatabaseError(error, signal, overall); });
     if (error) throw relatedDatabaseError(error, signal, overall);
@@ -579,7 +579,7 @@ async function fetchRelatedGameTarget(slug: string): Promise<RelatedGameTarget |
       const row = data as GameRow;
       if (!isPublicSafeGame(row)) return null;
       return {
-        id: row.id, slug: row.slug, title: row.title, genres: row.genres, tags: row.tags,
+        id: row.id, providerId: row.igdb_id, slug: row.slug, title: row.title, genres: row.genres, tags: row.tags,
         platforms: normalizePlatforms(row.platforms as string[]), developer: relatedDeveloperFor(row), publisher: row.publisher,
         franchise: row.franchise ?? undefined, releaseDate: row.release_date ?? "",
       };

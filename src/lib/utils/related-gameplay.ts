@@ -12,7 +12,7 @@ const GAMEPLAY_TAGS = new Set([
   'dungeoncrawler', 'farmingsim', 'management', 'metroidvania', 'rhythm',
   'roguelike', 'roguelite', 'soulslike', 'stealth', 'survival', 'tacticalrpg', 'towerdefense',
   'turnbasedcombat', 'visualnovel', 'openworld', 'sandbox', 'thirdperson',
-  'fps', 'teambased', 'competitive', 'offroad', 'racing', 'driving', 'heroshooter',
+  'fps', 'teambased', 'competitive', 'offroad', 'racing', 'driving', 'heroshooter', 'hackandslash', '2d', 'thirdpersonshooter',
 ]);
 
 export function isRelatedGameplayTag(tag: string) {

@@ -13,7 +13,7 @@ import { hasUnreleasedStatus } from "@/lib/utils/release-status";
 import { confidenceWeightedScore, isQualityGame } from "@/lib/utils/quality";
 import { normalizeTitle } from "@/lib/utils/slugify";
 import { createBudgetedPublicRead, currentHomepageSignal, homepageSignal } from "@/lib/services/homepage-budget";
-import {relatedBonus} from './discovery-snapshots';
+import {bonus,relatedSignals,type Signal} from './discovery-snapshots';
 import type { RelatedGameTarget } from "@/lib/services/game-detail";
 import { RelatedDependencyError, relatedDatabaseError, type RelatedCandidateSource } from "@/lib/services/related-errors";
 import { isRelatedGameplayTag, relatedDeveloperFor } from "@/lib/utils/related-gameplay";
@@ -211,6 +211,8 @@ type CandidateSelection = {
   exact?: { column: "franchise" | "developer"; value: string };
   contains?: { column: "genres" | "tags"; value: string };
   limit: number;
+  providerIds?: number[];
+  requiredTags?: string[];
   releasedBy?: string;
 };
 
@@ -223,13 +225,17 @@ async function fetchCandidateSelection(args: CandidateSelection): Promise<GameRo
     .from("games")
     .select(SELECT_COLUMNS)
     .not("cover_image", "is", null)
-    .neq("cover_image", "")
+    .neq("cover_image", "");
+  if (args.requiredTags) query=query.order('review_count',{ascending:false,nullsFirst:false});
+  query=query
     .order("verdict_score", { ascending: false, nullsFirst: false })
     .order("confidence", { ascending: false, nullsFirst: false })
     .order("score", { ascending: false })
     .order("updated_at", { ascending: false })
     .order("id", { ascending: true });
 
+  if (args.requiredTags) query=query.contains('tags',args.requiredTags);
+  if (args.providerIds) query = query.in('igdb_id',args.providerIds);
   if (args.exact) query = query.eq(args.exact.column, args.exact.value);
   if (args.contains) query = query.contains(args.contains.column, [args.contains.value]);
   if (args.releasedBy) query = query.lte("release_date", args.releasedBy);
@@ -299,9 +305,26 @@ function candidateSelections(game: RelatedGameTarget, today: string) {
   return queries;
 }
 
-async function fetchCandidateRows(game: RelatedGameTarget, today: string): Promise<RelatedCandidateBucket[]> {
+async function fetchCandidateRows(game: RelatedGameTarget, today: string, source?:Signal, strict=false): Promise<RelatedCandidateBucket[]> {
   if (!hasPublicSupabaseEnv()) throw new RelatedDependencyError("database-unavailable");
   const queries = candidateSelections(game, today);
+  if(strict){
+    const tags=mechanics(game.tags,game.title);
+    const required: string[][]=[];
+    if(tags.has('fps')&&tags.has('multiplayer')&&tags.has('pvp'))required.push(['Multiplayer','FPS','Free to Play'],['Multiplayer','FPS','PvP']);
+    else if(tags.has('openworld')&&(tags.has('thirdperson')||tags.has('sandbox')))required.push(['Open World','Third Person','FPS'],['Open World','Third Person','Sandbox'],['Open World','Third-Person Shooter']);
+    else if(tags.has('2d'))required.push(['2D','Difficult','Exploration'],['2D','Hack and Slash']);
+    else if(tags.has('hackandslash'))required.push(['Hack and Slash','Difficult','2D'],['Hack and Slash','Roguelike']);
+    else if(tags.has('offroad'))required.push(['Offroad'],['Open World','Driving']);
+    // Replace broad tag reads rather than expanding the request fan-out.
+    for(const q of queries)if(q.source==='tag'&&required.length){
+      q.requiredTags=required.shift();
+      q.limit=26;
+      delete q.contains;
+    }
+  }
+  const providerIds=[...new Set(source?.similar.filter(x=>Number.isSafeInteger(x)&&x>0)??[])];
+  if(providerIds.length)queries.unshift({source:'igdb',providerIds,limit:providerIds.length});
   const groups: Array<{ source: RelatedCandidateSource; rows: GameRow[] }> = [];
   const firstGenre = queries.find(q => q.source === "genre");
   const fallback = queries.find(q => q.source === "fallback");
@@ -443,7 +466,10 @@ async function fetchRelatedRankings(game: RelatedGameTarget): Promise<RelatedRan
   const now = Date.now();
   const today = new Date(now).toISOString().slice(0, 10);
   const candidates = await fetchCandidateRows(game,today);
-  const scores = await relatedBonus(game.id,candidates.map(x=>x.row.id));
+  const signals = await relatedSignals([game.id,...candidates.map(x=>x.row.id)]);
+  const scores=new Map<string,number>();
+  const target=signals.get(game.id);
+  if(target)for(const [key,value] of signals)if(value.source_id)scores.set(key,bonus(target,value,value.source_id));
   const rankings = rankCandidates(game, candidates, now, today, candidateSignals, mapGameRowAt, scores, 24);
   // Every supported limit selects quality when it is full. Keep the same
   // cache shape and key so existing entries and rollback readers still work.
@@ -493,7 +519,7 @@ export function precomputeRelatedRankings(rows: GameRow[], now: number, requeste
     }));
     const pool = mergeCandidateGroups(groups);
     return [row.id, rankCandidates(game, pool, now, today, projectSignals, projectCard,
-      scores?.(row,pool.slice(0,40).map(x=>x.row)))] as const;
+      scores?.(row,pool.map(x=>x.row)))] as const;
   });
 }
 
@@ -501,6 +527,100 @@ export function precomputeRelatedGames(rows: GameRow[], now: number) {
   return precomputeRelatedRankings(rows, now).map(([id, rankings]) =>
     [id, (rankings.quality.length >= 4 ? rankings.quality : rankings.all).slice(0, 4).map(game => game.id)] as const);
 }
+
+// Similar Games requires evidence beyond genre, shared publisher or popularity.
+// Scores below 32 are deliberately left empty. Never pad with the broad pool.
+const gameplayWeights: Record<string,number> = {
+  roguelike:54, rogue:54, metroidvania:54, offroad:52, heroshooter:52,
+  racing:34, driving:30, fps:20, competitive:16, tactical:14, hackandslash:25,
+  difficult:8, '2d':10, thirdperson:14, openworld:18, sandbox:13, stealth:15,
+  teambased:20, pvp:12, multiplayer:4, exploration:8, sideview:10, simulation:12,
+  deckbuilding:48, basebuilding:42, survival:21, citybuilder:48, crafting:15,
+  soulslike:49, towerdefense:48, visualnovel:44, rhythm:45, turnbasedcombat:36,
+};
+function mechanics(tags:string[],title:string) {
+  const result=signalKeys(tags);
+  if(result.has('roguelite')||result.has('actionroguelike'))result.add('roguelike');
+  if(result.has('thirdpersonshooter'))result.add('thirdperson');
+  if(result.has('firstpersonshooter'))result.add('fps');
+  if(/\boff[ -]?road\b/i.test(title))result.add('offroad');
+  return result;
+}
+export function similarityScore(game:RelatedGameTarget,row:GameRow,a?:Signal,b?:Signal) {
+  const x=mechanics([...game.tags,...game.genres],game.title);
+  const y=mechanics([...(row.tags??[]),...(row.genres??[])],row.title);
+  const shared=(k:string)=>x.has(k)&&y.has(k);
+  let matching=0;
+  for(const tag of x)if(y.has(tag))matching+=gameplayWeights[tag]??0;
+  if(shared('openworld')&&shared('thirdperson'))matching+=38;
+  if(shared('fps')&&shared('multiplayer')&&shared('freetoplay'))matching+=48;
+  if(shared('fps')&&shared('pvp'))matching+=32;
+  if(shared('fps')&&shared('multiplayer')&&shared('shooter'))matching+=19;
+  if(shared('platformer')&&shared('2d'))matching+=24;
+  if(shared('racing')&&shared('openworld'))matching+=20;
+  const id=row.igdb_id??0;
+  const own=a??{themes:[],modes:[],similar:[],interest:0,source_id:game.providerId??undefined};
+  const peer=b??{themes:[],modes:[],similar:[],interest:0};
+  const metadata=bonus(own,peer,id);
+  if(!matching && metadata<90)return 0;
+  if(shared('fps')&&shared('multiplayer')&&shared('freetoplay')&&shared('firstperson'))matching+=70;
+  if(x.has('2d')&&x.has('platformer')&&metadata<90&&!shared('platformer'))return 0;
+  if(x.has('hackandslash')&&x.has('difficult')&&shared('hackandslash')&&shared('difficult')&&
+    (y.has('roguelike')||y.has('2d')))matching+=74;
+  if(x.has('multiplayer')&&x.has('fps')&&x.has('pvp')){
+    if(!y.has('fps')||!y.has('shooter')||!(y.has('multiplayer')||b?.modes.includes('Multiplayer')))return 0;
+    if(metadata<90&&!shared('pvp')&&!shared('freetoplay')&&!shared('competitive'))return 0;
+  }
+  if(x.has('openworld')&&(x.has('thirdperson')||x.has('sandbox'))){
+    if(!y.has('openworld')&&!b?.themes.includes('Open world'))return 0;
+    if(!y.has('action')&&!y.has('shooter'))return 0;
+    if(x.has('thirdperson')&&(!y.has('thirdperson')||y.has('strategy')||y.has('survival')||y.has('sports')))return 0;
+    if(x.has('firstperson')&&y.has('storyrich')&&y.has('singleplayer'))matching+=29;
+    if(x.has('thirdperson')&&!(y.has('sandbox')||y.has('thirdpersonshooter')||y.has('firstperson')||y.has('driving')))return 0;
+    if(metadata<90&&b?.themes.length&&!b.themes.includes('Open world')&&!y.has('sandbox'))return 0;
+    if(shared('firstperson')&&shared('thirdperson'))matching+=24;
+    if(!y.has('sandbox')&&!y.has('thirdpersonshooter')&&!y.has('fps')&&!y.has('driving')&&metadata<90)return 0;
+    if(y.has('sandbox')||y.has('thirdpersonshooter'))matching+=32;
+    if(y.has('thirdperson')&&y.has('fps'))matching+=36;
+  }
+  if(metadata<90){
+    if(x.has('hackandslash')&&!x.has('openworld')&&(!shared('hackandslash')||!shared('difficult')))return 0;
+    if(x.has('platformer')&&x.has('2d')&&(!y.has('platformer')||!shared('difficult')))return 0;
+    if(x.has('offroad')&&!y.has('offroad')&&!y.has('driving')&&!y.has('openworld'))return 0;
+    if(x.has('2d')&&x.has('platformer')&&!y.has('2d')&&!y.has('metroidvania'))return 0;
+    if(x.has('fps')&&x.has('pvp')&&!shared('multiplayer'))return 0;
+    if(x.has('openworld')&&x.has('thirdperson')&&!shared('openworld'))return 0;
+    if(x.has('racing')&&!y.has('racing')&&!y.has('offroad'))return 0;
+  }
+  const score=matching+metadata;
+  if(score<32)return 0;
+  if(metadata<90&&x.has('2d')&&x.has('platformer')&&score<45)return 0;
+  if(metadata<90&&x.has('hackandslash')&&x.has('difficult')&&score<60)return 0;
+  const genres=game.genres.filter(g=>row.genres?.includes(g)).length;
+  return score+Math.min(5,genres)/10+Math.min(8,Math.log10(1+Math.max(0,row.review_count??0)))/100;
+}
+
+async function fetchSimilar(game:RelatedGameTarget) {
+  const now=Date.now(),today=new Date(now).toISOString().slice(0,10);
+  const saved=(await relatedSignals([game.id])).get(game.id);
+  const source=saved?.source_id===game.providerId?saved:undefined;
+  const candidates=await fetchCandidateRows(game,today,source,true);
+  const signals=await relatedSignals(candidates.map(c=>c.row.id));
+  return candidates.map(c=>c.row).filter(row=>isEligibleCandidate(game,row,today))
+    .map(row=>{
+      const saved=signals.get(row.id);
+      const peer=saved?.source_id===row.igdb_id?saved:undefined;
+      return {row,peer,score:similarityScore(game,row,source,peer)};
+    })
+    .filter(x=>x.score>0)
+    .sort((a,b)=>b.score-a.score||a.row.id.localeCompare(b.row.id))
+    .slice(0,24).map(({row,peer})=>{
+      const card=mapGameRowAt(row,now);
+      return {...card,franchise:card.franchise||peer?.series?.[0]};
+    });
+}
+const readSimilar=compactPublicCache(fetchSimilar,['specific-similar-v1'],
+  {revalidate:RELATED_GAMES_REVALIDATE_SECONDS},createBudgetedPublicRead<Game[]>(32));
 
 const readCachedRelatedRankings = compactPublicCache(
   fetchRelatedRankings,
@@ -510,11 +630,12 @@ const readCachedRelatedRankings = compactPublicCache(
 );
 
 export async function getRelatedGamesForGame(game: RelatedGameTarget, limit = 4, expandForSeries = false): Promise<Game[]> {
+  if(expandForSeries)return (await readSimilar(game)).filter(item=>!withdrawnCatalogueFallback('/game/'+item.slug));
   const safeLimit = clampLimit(limit);
   // Ranking inputs invalidate previously scored lists for the same identity
   // after the shorter tracked target refresh has observed their update.
   const rankings = await readCachedRelatedRankings(game);
   const visible = (item: Game) => !withdrawnCatalogueFallback('/game/' + item.slug);
   const quality = rankings.quality.filter(visible);
-  return (quality.length >= safeLimit ? quality : rankings.all.filter(visible)).slice(0, expandForSeries ? 24 : safeLimit);
+  return (quality.length >= safeLimit ? quality : rankings.all.filter(visible)).slice(0, safeLimit);
 }

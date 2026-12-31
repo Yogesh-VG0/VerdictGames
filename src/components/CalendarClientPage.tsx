@@ -613,7 +613,7 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
         {filtered && <button type="button" onClick={() => changeFilters('All', false, 'All', allEvents)}
           className="ml-auto min-h-10 text-xs font-medium text-accent underline underline-offset-4">Clear filters</button>}
       </div>
-      {!isMonthLoading && monthData.unavailable && games.length > 0 && (
+      {!isMonthLoading && monthData.unavailable && (games.length > 0 || (showDays.size>0 && !alternative.length)) && (
         <p role="status" className="text-sm text-secondary">Some release sources are incomplete. Showing available dates.{' '}
           <button type="button" className="min-h-10 text-accent underline underline-offset-4" onClick={() => void loadMonth(selectedMonth, range ? { range, day: today } : undefined)}>Retry calendar</button>
         </p>

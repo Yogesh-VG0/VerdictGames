@@ -40,6 +40,6 @@ it('limits phone hero substitutions to the exact Steam and Play paths',async()=>
   const app='https://cdn.akamai.steamstatic.com/steam/apps/3240220/';
   expect(compactGameHero(app+'library_hero.jpg')).toBe(app+'header.jpg');
   expect(compactGameHero(app+'other/library_hero.jpg')).toBeUndefined();
-  expect(compactGameHero('https://play-lh.googleusercontent.com/id')).toMatch(/=w640$/);
+  expect(compactGameHero('https://play-lh.googleusercontent.com/id')).toMatch(/=w480-rw$/);
   expect(compactGameHero('https://play-lh.googleusercontent.com.example.org/id')).toBeUndefined();
 });

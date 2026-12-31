@@ -32,7 +32,7 @@ export default function GXDealCard({ deal, priority = false }: GXDealCardProps) 
       <OrientedCardImage layout="portrait"
         image={deal.cover ?? null} alternate={deal.alternateCover ?? undefined} wideArt={deal.wideArt}
         alt={deal.title}
-        sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 20vw"
+        sizes="(max-width: 640px) calc(50vw - 22px), (max-width: 1024px) 31vw, (max-width: 1280px) 18vw, 206px"
         className="transition-transform duration-200 motion-safe:group-hover:scale-[1.03]"
         priority={priority}
         fallbackClassName="bg-surface-2"
