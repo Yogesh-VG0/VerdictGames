@@ -6,6 +6,7 @@ import FadeInSection from "@/components/FadeInSection";
 import ScoreRing from "@/components/ui/ScoreRing";
 import { StudioLogo } from './StudioLogo';
 import Link from "next/link";
+import { useState } from "react";
 
 type DeveloperPageHub = Pick<DeveloperHub, "name" | "gameCount" | "averageScore"> & {
   games: Omit<DeveloperHub["games"][number], "verdictSummary">[];
@@ -19,6 +20,14 @@ interface Props {
 // The server has already loaded and validated this public snapshot. Do not
 // replace it on mount with a previous navigation's browser query cache.
 export default function DeveloperClientPage({ initialHub: hub, logo }: Props) {
+  const [requested, setPage] = useState(1);
+  const pages = Math.max(1, Math.ceil(hub.games.length / 24));
+  const page = Math.min(requested, pages);
+  function changePage(next: number) {
+    setPage(next);
+    document.getElementById('studio-games')?.focus({preventScroll:true});
+    document.getElementById('studio-games')?.scrollIntoView({block:'start'});
+  }
   return (
     <div className="max-w-6xl mx-auto px-4 py-3 space-y-4 sm:py-8 sm:space-y-6 page-enter">
       {process.env.NEXT_PUBLIC_VERDICT_CHARTS === '1' && (
@@ -45,14 +54,19 @@ export default function DeveloperClientPage({ initialHub: hub, logo }: Props) {
 
       {/* Games */}
       <FadeInSection>
-        <h2 className="sr-only">Games by {hub.name}</h2>
-        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
-          {hub.games.map((game, i) => (
+        <h2 className="sr-only" aria-live="polite">Games by {hub.name}, page {page} of {pages}</h2>
+        <div id="studio-games" tabIndex={-1} className="vg-game-grid scroll-mt-24">
+          {hub.games.slice((page-1)*24,page*24).map((game, i) => (
             <div key={game.id}>
-              <GameCard game={game} priority={i < 4} className="h-full" />
+              <GameCard game={game} priority={i === 0} className="h-full" />
             </div>
           ))}
         </div>
+        {pages>1 && <nav aria-label="Studio games" className="mt-6 flex items-center justify-center gap-5">
+          <button className="text-accent disabled:text-secondary" disabled={page===1} onClick={()=>changePage(page-1)}>Previous</button>
+          <span>{page} / {pages}</span>
+          <button className="text-accent disabled:text-secondary" disabled={page===pages} onClick={()=>changePage(page+1)}>Next</button>
+        </nav>}
       </FadeInSection>
     </div>
   );

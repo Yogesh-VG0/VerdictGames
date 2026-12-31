@@ -1071,7 +1071,7 @@ function SearchClientPageContent({
                   animate={{ opacity: 1, y: 0 }}
                   transition={{ delay: Math.min(index * 0.03, 0.5), duration: 0.4 }}
                 >
-                  <GXDealCard deal={deal} priority={index < 5} />
+                  <GXDealCard deal={deal} priority={index === 0} />
                 </motion.div>
               ))}
             </>}</FeedGrid>
@@ -1133,7 +1133,7 @@ function SearchClientPageContent({
                           alt={game.title}
                           sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 20vw"
                           className="transition-transform duration-200 motion-safe:group-hover:scale-[1.03]"
-                          priority={index < 5}
+                          priority={index === 0} belowHero={index > 0}
                           fallbackClassName="bg-surface-2"
                         />
                         <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent" />
@@ -1237,7 +1237,7 @@ function SearchClientPageContent({
                           alt={game.title}
                           sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 20vw"
                           className="transition-transform duration-200 motion-safe:group-hover:scale-[1.03]"
-                          priority={index < 5}
+                          priority={index === 0} belowHero={index > 0}
                           fallbackClassName="bg-surface-2"
                         />
                         <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent" />

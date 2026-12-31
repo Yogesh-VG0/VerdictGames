@@ -32,6 +32,15 @@ const defaults = {
   'Genres':'?type=genre'
 };
 
+function revealGroup(link: HTMLAnchorElement | null) {
+  const strip=link?.parentElement;
+  if (!link || !strip || !strip.clientWidth) return;
+  const bounds=strip.getBoundingClientRect();
+  const tab=link.getBoundingClientRect();
+  if (tab.left<bounds.left || tab.right>bounds.right)
+    strip.scrollBy({left:tab.left-bounds.left-(bounds.width-tab.width)/2,behavior:'instant'});
+}
+
 export function ExploreSidebar(scope:Scope) {
   const {sort,platform,activity,activeTab:type}=scope;
   const group=section(scope);
@@ -51,7 +60,10 @@ export function ExploreSidebar(scope:Scope) {
   const url=(query:string)=>scope.scopedHref && query.startsWith('?sort=') ? scope.scopedHref(discoveryLink('/explore'+query,platform)) : discoveryLink('/explore'+query,platform==='All'?'':platform);
   return <nav className="min-w-0" aria-label="Discover">
     <div className="vg-tabs lg:hidden">{Object.entries(defaults).map(([name,query])=>
-      <Link key={name} href={url(query)} prefetch={false} scroll={false} aria-current={group===name?'page':undefined}>{name}</Link>)}</div>
+      <Link key={name} href={url(query)} prefetch={false} scroll={false}
+        ref={group===name?revealGroup:undefined}
+        onFocus={event=>revealGroup(event.currentTarget)}
+        aria-current={group===name?'page':undefined}>{name}</Link>)}</div>
     <div className={group==='Genres'?'my-4 flex flex-wrap gap-2':'vg-tabs'}>
       {choices.map(([label,query,active])=>{
         const tile=group==='Genres'?genres[label]:null;
