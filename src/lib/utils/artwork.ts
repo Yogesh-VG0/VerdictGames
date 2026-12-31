@@ -13,8 +13,11 @@ export function gxAsset(value?: string | null, vertical=false): string | null {
   if (!value) return null;
   try {
     const u = new URL(value);
-    if (u.origin !== 'https://proxy.gxcorner.games' || u.username || u.password ||
-        !u.pathname.startsWith('/resizer/assets/')) return null;
+    if (u.origin !== 'https://proxy.gxcorner.games' || u.username || u.password) return null;
+    // Subscription entries can wrap the IGDB cover key instead of an asset URL.
+    const key = vertical && /^\/resizer\/igdb\/cover_big_2x%2F(co[a-z0-9]+)$/.exec(u.pathname);
+    if (key) return 'https://images.igdb.com/igdb/image/upload/t_cover_big_2x/' + key[1] + '.webp';
+    if (!u.pathname.startsWith('/resizer/assets/')) return null;
     u.hash = vertical ? 'gx-vertical' : '';
     return u.href;
   } catch { return null; }

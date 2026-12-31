@@ -75,6 +75,11 @@ it('replaces only the known Bannerlord deluxe mismatch on the exact base game', 
 it('admits only the vertical GX field from the exact asset origin',()=>{
   const url='https://proxy.gxcorner.games/resizer/assets/dummy_a1.jpg';
   const igdb='https://images.igdb.com/igdb/image/upload/t_cover_big/coabc.jpg';
+  const wrapped='https://proxy.gxcorner.games/resizer/igdb/cover_big_2x%2Fco28ha';
+  expect(cardPortraits(gxAsset(wrapped,true)).image).toBe('https://images.igdb.com/igdb/image/upload/t_cover_big_2x/co28ha.webp');
+  expect(gxAsset(wrapped)).toBeNull();
+  expect(gxAsset(wrapped+'%2Fevil',true)).toBeNull();
+  expect(gxAsset(wrapped.replace('proxy.', 'other.'),true)).toBeNull();
   expect(cardPortraits(gxAsset(url,true)).image).toBe(url+'#gx-vertical');
   expect(cardPortraits(gxAsset(url)).image).toBeNull();
   expect(cardPortraits(igdb,gxAsset(url,true))).toMatchObject({image:igdb,alternate:url+'#gx-vertical'});

@@ -207,6 +207,6 @@ export const loadGXFreeToPlay = unstable_cache(
 
 export const loadGXTopGames = unstable_cache(
   async () => boundedHomepageRead(8000, loadGXTopGamesUncached),
-  ["gx-feeds-v4", "top-games"],
+  ["gx-feeds-v5", "top-games"],
   { revalidate: GX_FEEDS_REVALIDATE_SECONDS }
 );
