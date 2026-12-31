@@ -1,3 +1,4 @@
+import {igdbEssentialRecord} from '../../src/lib/external/igdb-record.mjs';
 import {isPublicContentAllowed} from '../../src/lib/utils/public-safety.mjs';
 import {slugify} from '../../src/lib/utils/slug-format.mjs';
 import {discoveryFields} from './igdb-fallback.mjs';
@@ -17,7 +18,7 @@ export function rankIntake(games,rawg,ranks,now) {
   const added = new Map(rawg.map(g=>[slugify(g.name??''),Number(g.added)||0]));
   const chart = new Map(ranks.map((g,i)=>[g.appid,100-i]));
   const unique = new Map(games.map(g=>[g.id,g]));
-  return [...unique.values()].filter(g=>g.id>0 && g.name && g.first_release_date>now-90*86400 &&
+  return [...unique.values()].filter(g=>g.id>0 && !g.parent_game && !g.version_parent && g.name && g.first_release_date>now-90*86400 &&
       isPublicContentAllowed({title:g.name,description:g.summary??'',tags:(g.themes??[]).map(t=>t.name)}))
     .map(game=>{
       const slug=slugify(game.name),app=steamId(game);
@@ -31,10 +32,10 @@ export function rankIntake(games,rawg,ranks,now) {
 // may subsequently pass the same origin, withdrawal, reservation and readback gates.
 export async function popularIntake(sql,slot,query,steamJson,rawg,attempts) {
   const now=Math.floor(Date.now()/1000);
-  const fields=discoveryFields()+',total_rating_count,hypes,external_games.uid,external_games.external_game_source.name';
+  const fields=discoveryFields()+',version_parent,parent_game,total_rating_count,hypes,external_games.uid,external_games.external_game_source.name';
   const read=(where,sort,limit)=>query('games',`fields ${fields}; where game_type = 0 & ${where}; sort ${sort} desc; limit ${limit};`);
   if(!room('https://api.igdb.com',4)) throw Error('No intake allowance');
-  const recent=await read(`first_release_date > ${now-90*86400} & first_release_date <= ${now}`,'total_rating_count',100);
+  const recent=await read(`first_release_date > ${now-90*86400} & first_release_date <= ${now}`,'total_rating_count',150);
   const fresh=await read(`first_release_date > ${now-3*86400} & first_release_date <= ${now}`,'hypes',50);
   const next=await read(`first_release_date > ${now} & first_release_date < ${now+180*86400} & hypes >= 10`,'hypes',50);
   let chart=[];
@@ -42,7 +43,14 @@ export async function popularIntake(sql,slot,query,steamJson,rawg,attempts) {
     try { chart=(await steamJson(new URL('https://api.steampowered.com/ISteamChartsService/GetMostPlayedGames/v1/'))).response.ranks.slice(0,100); }
     catch { attempts.push({reason:'charts-unavailable'}); }
   }
-  const ranked=rankIntake([...recent,...fresh,...next],rawg,chart,now);
+  const pool=[...recent,...fresh,...next];
+  const ranked=rankIntake(pool,rawg,chart,now);
+  const released=ranked.filter(({game,released})=>{
+    if(!released) return false;
+    const record=igdbEssentialRecord(game,new Date(now*1000));
+    return record?.release_status==='released' && record.release_date &&
+      Date.parse(record.release_date)>=(now-90*86400)*1000;
+  });
   const candidates=ranked.map(({game,slug,app})=>({id:game.id,slug,app}));
   const rows=await sql.begin('read only',async tx=>{
     await tx.unsafe("SET LOCAL lock_timeout='250ms'; SET LOCAL statement_timeout='1400ms'").simple();
@@ -61,14 +69,17 @@ export async function popularIntake(sql,slot,query,steamJson,rawg,attempts) {
       'source-identity-or-ownership','official-store-or-identity-unverified') AND a->>'providerId' ~ '^[0-9]{1,9}$'`;
   const retry=new Set(history?.recent??[]);
   const status=new Map(rows.map(r=>[r.id,r]));
-  const top=ranked.filter(r=>r.released).slice(0,50);
+  const top=released.filter(({slug,app})=>ranked.filter(r=>r.slug===slug || (app&&r.app===app)).length===1).slice(0,50);
   const missing=top.filter(r=>!status.get(r.game.id)?.present);
   const coverage={sample:top.length,present:top.length-missing.length,
     games:top.map(({game,slug})=>({id:game.id,slug,present:status.get(game.id)?.present===true}))};
   const qualified=[];
-  const queue=new Set([...missing,...ranked.filter(r=>!r.released || r.game.first_release_date>=now-2*86400),...ranked]);
+  const queue=new Set([...missing,...ranked.filter(r=>!r.released || released.includes(r))]);
   for(const {game,slug,app} of queue) {
-    if(qualified.length>=intakeLimit(slot)) break;
+    if(qualified.length>=intakeLimit(slot)) {
+      if(missing.some(r=>r.game.id===game.id)) attempts.push({slug,providerId:game.id,reason:'slot-filled'});
+      continue;
+    }
     if(status.get(game.id)?.present) continue;
     const attempt={slug,providerId:game.id,lane:app?'igdb-storefront':'igdb-nintendo'};
     attempts.push(attempt);
@@ -78,6 +89,10 @@ export async function popularIntake(sql,slot,query,steamJson,rawg,attempts) {
     }
     try {
       let proof;
+      if(!app && !game.websites?.some(w=>w.url?.startsWith('https://www.nintendo.com/us/store/products/'))) {
+        attempt.reason='no-supported-official-store';continue;
+      }
+      if(!app && !igdbEssentialRecord(game)?.developer){attempt.reason='no-credited-developer';continue;}
       if(app) proof=await prepareIgdbStorefrontIdentity(sql,game,{onDeferred:why=>{attempt.reason=why;}});
       else if(process.env.CATALOGUE_HOSTED_DISCOVERY_CONSOLE_STOREFRONT==='true' && room('https://www.nintendo.com')) {
         const match=await pickNintendoCandidate(sql,[game],0);
