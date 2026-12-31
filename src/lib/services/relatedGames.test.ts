@@ -57,7 +57,7 @@ vi.mock("@/lib/supabase/public", () => ({
 import { decodePublic } from "./compact-public-cache";
 import { boundedHomepageRead } from "./homepage-budget";
 import * as mappers from "@/lib/db/mappers";
-import { similarityScore, getRelatedGamesForGame, precomputeRelatedGames, precomputeRelatedRankings } from "./relatedGames";
+import { savedSimilar, getRelatedGamesForGame, precomputeRelatedGames, precomputeRelatedRankings } from "./relatedGames";
 import type { GameRow } from "@/lib/supabase/types";
 import { RelatedDependencyError, relatedDatabaseError, relatedFailureReason } from "./related-errors";
 
@@ -364,11 +364,21 @@ describe("related-games candidate", () => {
   });
 });
 
-it('does not pad recommendations with popular genre matches and rewards either direction',()=>{
-  const target={...game,tags:['Roguelike'],genres:['Action'],providerId:9};
-  const peer={...row('candidate','Other',true),igdb_id:8,tags:[],genres:['Action'],review_count:500000} as unknown as Parameters<typeof similarityScore>[1];
-  const base={themes:[],modes:[],interest:0,similar:[]};
-  expect(similarityScore(target,peer)).toBe(0);
-  expect(similarityScore(target,peer,{...base,similar:[8]})).toBeGreaterThan(119);
-  expect(similarityScore(target,peer,undefined,{...base,similar:[9]})).toBeGreaterThan(89);
+it('hydrates a saved list once, rechecking safety, availability and release',async()=>{
+  const read=vi.fn().mockResolvedValue({data:{cards:[
+    row('one','Released',true,{is_adult:false}),row('two','Hidden',true,{is_adult:true}),
+    row('three','Preview',true,{is_adult:false,is_provisional:true}),
+    row('four','Future',true,{is_adult:false,release_date:'2040-01-01'}),
+    row('five','Cancelled',true,{is_adult:false,release_status:'cancelled'}),
+    row('six','Bad path',true,{is_adult:false,slug:'bad%2fslug'}),
+  ]}});
+  const query={select:()=>query,eq:()=>query,abortSignal:()=>query,maybeSingle:read};
+  const server=await import('@/lib/supabase/server');
+  const spy=vi.spyOn(server,'getServerSupabase').mockReturnValue({from:()=>query} as unknown as ReturnType<typeof server.getServerSupabase>);
+  try{
+    expect((await savedSimilar(game))?.map(x=>x.id)).toEqual(['one']);
+    expect(read).toHaveBeenCalledTimes(1);
+    read.mockResolvedValue({data:null,error:new Error('unavailable')});
+    expect(await savedSimilar(game)).toBeUndefined();
+  }finally{spy.mockRestore();}
 });

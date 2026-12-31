@@ -86,11 +86,14 @@ const fetchCatalogueChunk = async (type: RawgListType, year: number, genre: stri
 const readRecentChunk = compactPublicCache(fetchCatalogueChunk, ['explore-recent-v3'], { revalidate: 21600, tags: ['public-explore'] });
 const readCatalogueChunk = compactPublicCache(fetchCatalogueChunk, ['explore-catalogue-chunk-v6'], { revalidate: 21600 });
 
-async function readCataloguePool(type: RawgListType, year: number, genre: string, day: string) {
+async function readCataloguePool(type: RawgListType, year: number, genre: string, day: string, deadline:number) {
   const rows: GameRow[] = [];
   let fetchedAt = new Date().toISOString();
   const recent = type === 'recent';
   for (let offset = 0; offset < 20000; offset += recent ? 250 : 500) {
+    // Stop this caller between chunks. An in-flight cache read can still
+    // satisfy another subscriber and has its own transport timeout.
+    if(Date.now()>=deadline)throw new DOMException('Explore deadline','TimeoutError');
     const chunks = recent ? [await readRecentChunk(type,year,genre,day,offset)]
       : await Promise.all([offset,offset + 250].map(start => readCatalogueChunk(type,year,genre,day,start)));
     for (const chunk of chunks) {
@@ -143,7 +146,7 @@ export async function loadExplore(type: RawgListType, page = 1, pageSize = 20, y
   const key = JSON.stringify([type,page,pageSize,year,genre,sort,platform,new Date().toISOString().slice(0,10)]);
   try {
     // The transport owns its abort signal. A late subscriber keeps its own budget.
-    const pending=read();
+    const pending=queryExplore(type,page,pageSize,year,genre,sort,platform,onTiming,options,Date.now()+3700);
     const value = await boundedHomepageRead(3700, () => pending);
     if (!value.degraded && value.items.length) {
       if (previousPages.size >= 24) previousPages.delete(previousPages.keys().next().value!);
@@ -157,7 +160,7 @@ export async function loadExplore(type: RawgListType, page = 1, pageSize = 20, y
   }
 }
 
-async function queryExplore(type: RawgListType, page = 1, pageSize = 20, year = new Date().getUTCFullYear() - 1, genre = 'action', sort: ExploreSort = defaultExploreSort(type), platform = '', onTiming?: (phase: ExplorePhase, milliseconds: number) => void, options?: { snapshotOnly?: boolean; publishedOnly?: boolean; releaseMonth?: string; calendar?: boolean; dateBrowse?: boolean }): Promise<RawgListResponse> {
+async function queryExplore(type: RawgListType, page = 1, pageSize = 20, year = new Date().getUTCFullYear() - 1, genre = 'action', sort: ExploreSort = defaultExploreSort(type), platform = '', onTiming?: (phase: ExplorePhase, milliseconds: number) => void, options?: { snapshotOnly?: boolean; publishedOnly?: boolean; releaseMonth?: string; calendar?: boolean; dateBrowse?: boolean },deadline=Infinity): Promise<RawgListResponse> {
   const communityDefault = (type === 'all-time' || type === 'popular-in-year') && sort === 'default';
   if (!options?.snapshotOnly && !options?.calendar &&
       process.env.VERCEL_ENV === "preview" && process.env.VERDICT_PREVIEW_EDGE_GX === "1") {
@@ -227,6 +230,7 @@ async function queryExplore(type: RawgListType, page = 1, pageSize = 20, year = 
       // eligibility, edition reconciliation, sorting and pagination.
       const upcoming = matching;
       let matchesUnavailable = false;
+      const unverified=new Set<number>();
       const ids = upcoming.map(item => item.id).filter(id => Number.isSafeInteger(id) && id > 0);
       const includeReviewedNintendo = upcoming.some(matchReviewedNintendoPreview);
       const matches = await measure('matches', () => options?.calendar
@@ -240,7 +244,11 @@ async function queryExplore(type: RawgListType, page = 1, pageSize = 20, year = 
           })
         : ids.length <= 100 ? readUpcomingMatches(ids, includeReviewedNintendo)
           : Promise.all(Array.from({length:Math.ceil(ids.length/100)},(_,i) =>
-              readUpcomingMatches(ids.slice(i*100,i*100+100),i===0 && includeReviewedNintendo))).then(pages=>pages.flat())).catch(() => {matchesUnavailable=true;return [];});
+              readUpcomingMatches(ids.slice(i*100,i*100+100),i===0 && includeReviewedNintendo).catch(()=>{
+                matchesUnavailable=true;
+                for(const id of ids.slice(i*100,i*100+100))unverified.add(id);
+                return [];
+              }))).then(pages=>pages.flat())).catch(() => {matchesUnavailable=true;return [];});
       const byId = new Map((matches || []).map(item => [item.rawg_id, item]));
       const reviewed = metroidRavenousRelease;
       const nintendoCatalogue = includeReviewedNintendo ? matches.find(row =>
@@ -251,6 +259,7 @@ async function queryExplore(type: RawgListType, page = 1, pageSize = 20, year = 
         row.eligible) : undefined;
       if (nintendoCatalogue) byId.set(reviewed.previewRawgId, nintendoCatalogue);
       const eligibleUpcoming = upcoming.filter(item => {
+        if(unverified.has(item.id))return false;
         const local = byId.get(item.id);
         return !local || local.eligible
           && (options?.calendar || !local.release_date || local.release_date > today
@@ -426,7 +435,7 @@ async function queryExplore(type: RawgListType, page = 1, pageSize = 20, year = 
       return {count:compact.count,page,pageSize,hasNext:page*pageSize<compact.count,items:visible,source:'catalogue',
         fetchedAt:compact.fetchedAt,degraded:false,definition:definitions[type]};
     }
-    const pool = await measure('legacy_pool', () => readCataloguePool(type, type === 'popular-in-year' ? year : 0, type === 'genre' ? genre : '', today));
+    const pool = await measure('legacy_pool', () => readCataloguePool(type, type === 'popular-in-year' ? year : 0, type === 'genre' ? genre : '', today,deadline));
     fetchedAt = pool.fetchedAt;
     items = pool.rows.filter(row=>type!=="genre" || genrePlacement(genre,row.genres,row.tags)).filter(row=>visibleCatalogueGame(row) && !hasDisputedSteamEdition(row.slug,row.steam_app_id,row.id)).map(row => ({
       catalogueId:row.id,rawgId: row.rawg_id || 0, slug: row.slug, name: row.title, ...selectCatalogueArtwork(row),tags:row.tags || [],

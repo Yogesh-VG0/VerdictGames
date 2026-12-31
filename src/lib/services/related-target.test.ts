@@ -48,7 +48,7 @@ it("reads only the related ranking projection and normalizes the existing alias"
   expect(mocks.from.mock.calls).toEqual([["games"]]);
   expect(mocks.select.mock.calls[0][0].split(",")).toEqual([
     "id", "slug", "title", "genres", "tags", "platforms", "developer", "publisher",
-    "franchise", "release_date", "description", "steam_app_id", "igdb_id", "is_adult",
+    "franchise", "release_date", "description", "steam_app_id", "is_adult",
   ]);
   expect(mocks.getRawgGame).not.toHaveBeenCalled();
 });

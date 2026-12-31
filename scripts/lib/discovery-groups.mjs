@@ -19,6 +19,14 @@ export function verifiedBundle(row,g) {
     g.involved_companies?.some(c=>c.developer && key(c.company?.name)===key(row.developer)) &&
     !!member(g);
 }
+// Do not return a store, a rating or any entitlement from this match.
+export function editionSignal(row,g) {
+  const name=s=>s?.normalize('NFKC').trim().toLowerCase();
+  if(!g||!Number.isSafeInteger(row.igdb_id)||row.igdb_id!==g.id||!name(row.title)||name(row.title)!==name(g.name)||!member(g))return;
+  const names=items=>[...new Set(items.map(i=>i.name).filter(Boolean))].slice(0,12);
+  return {source:g.id,title:row.title,similar:(g.similar_games??[]).filter(Number.isSafeInteger).slice(0,15),
+    series:names([...(g.collections??[]),...(g.franchises??[])]),themes:names(g.themes??[])};
+}
 export function family(g) {
   const direct=new Map(), series=new Map();
   for (const [field,kind] of Object.entries(relations)) {
@@ -43,13 +51,15 @@ export function companyLogo(g,name) {
 }
 export async function saveGroups(sql,igdb,batch,rows,known) {
   const changes=new Map(), wanted=new Set();
+  for(const item of batch)if(item.signal)changes.set('signal:'+item.id,item.signal);
   const bundles=rows.filter(g=>g.game_type?.type==='Bundle'&&batch.some(item=>item.source===g.id)).map(g=>g.id);
   const parts=bundles.length?await igdb('games','fields bundles,collections.games,franchises.games; where bundles=('+bundles.join(',')+'); limit 200;'):[];
   for(const item of batch){
     const g=rows.find(x=>x.id===item.source);
     const {direct,series}=family(g);
-    for(const part of parts.filter(p=>ids(p.bundles).includes(g.id))){
-      if(part.id!==g.id && !direct.some(([id])=>id===part.id))direct.push([part.id,'Standalone']);
+    if(item.seriesOnly)direct.length=0;
+    if(!item.seriesOnly)for(const part of parts.filter(p=>ids(p.bundles).includes(g.id))){
+      if(part.id!==g.id && !direct.some(([id])=>id===part.id))direct.push([part.id,'']);
       for(const [key,members] of family(part).series)series.set(key,members);
     }
     for(const [key,members] of series) {
@@ -58,6 +68,7 @@ export async function saveGroups(sql,igdb,batch,rows,known) {
     }
     for(const [id] of direct)wanted.add(id);
     changes.set('family:'+item.id,{source:g.id,direct,series:[...series.keys()]});
+    if(item.seriesOnly)continue;
     for(const name of (item.developer||'').split(/[,;|]/).map(x=>x.trim()).filter(Boolean)){
       const logo=companyLogo(g,name);
       if(logo&&name.length<120)changes.set('studio:'+studioDisplayName(name).toLowerCase(),{logo});

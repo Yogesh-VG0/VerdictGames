@@ -40,3 +40,35 @@ test('studio aliases, unsafe replacements and space reserve are independent',asy
   assert.deepEqual(writes[1],['member:2']);
   assert.equal(writes.length,2);
 });
+
+import {editionSignal} from './discovery-groups.mjs';
+import {rankCatalogue} from './catalogue-similarity.mjs';
+import {validateLists} from './publish-similar.mjs';
+test('edition mismatches only produce isolated similarity evidence',()=>{
+  const game={title:'Example',igdb_id:9,steam_app_id:11};
+  const source={id:9,name:'Example',themes:[{name:'History'}],similar_games:[7],
+    external_games:[{uid:'88'}],websites:[{url:'https://store.steampowered.com/app/88/'}],rating:80};
+  assert.deepEqual(editionSignal(game,source),{source:9,title:'Example',series:[],themes:['History'],similar:[7]});
+  assert.equal(editionSignal({...game,title:'Example II'},source),undefined);
+  assert.equal(editionSignal(game,{...source,id:11}),undefined);
+});
+test('both directions count, public eligibility is mandatory and partial results cannot publish',()=>{
+  const make=(id,extra={})=>({id:String(id),title:'Example '+String.fromCharCode(65+id),igdb_id:id,
+    release_date:'2022-01-01',has_cover:true,tags:['Specific'],...extra});
+  const rows=[make(1,{signal:{similar:[2]}}),make(2),make(3,{withdrawn:true}),make(4,{is_adult:true}),
+    make(5,{release_date:'2030-01-01'}),make(6,{is_provisional:true})];
+  const result=rankCatalogue(rows,'2026-12-31');
+  assert.deepEqual(result.lists.get('1'),['2']);
+  assert.deepEqual(result.lists.get('2'),['1']);
+  assert.equal(result.lists.size,3);
+  validateLists([rows[0],rows[1],rows[4]],result);
+  assert.throws(()=>validateLists(rows,result));
+  assert.throws(()=>validateLists(rows,{...result,top:{total:2,empty:1}}));
+});
+test('rare common mechanics outweigh feature overlap and famous but unrelated games',()=>{
+  const rows=Array.from({length:40},(_,i)=>({id:'id'+i,igdb_id:i+1,title:'Title '+i,has_cover:true,
+    tags:i<2?['Factory automation','Co-op']:['Co-op','Controller Support','Gore'],
+    release_date:'2020-01-01',review_count:i*10000}));
+  const {lists}=rankCatalogue(rows,'2026-12-31');
+  assert.deepEqual(lists.get('id0'),['id1']);
+});

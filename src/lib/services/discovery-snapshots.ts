@@ -10,30 +10,23 @@ export async function details(id:string, source:number) {
   } catch { /* Extra details are optional. */ }
 }
 
-export type Signal={source_id?:number;game_id?:string;perspectives?:string[];themes:string[];modes:string[];similar:number[];interest:number;series?:string[]};
+type Signal={themes:string[], modes:string[], similar:number[], interest:number};
 export function bonus(a:Signal,b:Signal,id:number) {
-  const direct=a.similar.includes(id);
-  const reverse=!!a.source_id && b.similar.includes(a.source_id);
-  const themes=a.themes.filter(t=>t!=='Action'&&b.themes.includes(t)).length;
-  const mode=a.modes.some(m=>b.modes.includes(m));
-  const perspective=a.perspectives?.some(p=>b.perspectives?.includes(p));
-  return (direct?120:0)+(reverse?90:0)+(perspective?9:0)+Math.min(3,themes)*6+(mode?3:0);
+  const theme = a.themes.some(t=>b.themes.includes(t));
+  const mode = a.modes.some(m=>b.modes.includes(m));
+  const direct = a.similar.includes(id);
+  return (direct?14:0)+(theme?5:0)+(mode?2:0)+(direct||theme ? Math.min(2,Math.log10(1+b.interest)):0);
 }
 
-export async function relatedSignals(ids:string[]) {
-  const out=new Map<string,Signal>();
-  if(!ids.length)return out;
+export async function relatedBonus(target:string,ids:string[]) {
+  const scores=new Map<string,number>();
+  if(!ids.length) return scores;
   try {
-    const db=getServerSupabase();
-    const signal=AbortSignal.timeout(1100);
-    // Bound URL length without cutting off the final candidates.
-    await Promise.all(Array.from({length:Math.ceil(ids.length/65)},async(_,i)=>{
-      const {data}=await db.from('discovery_snapshots')
-        .select('game_id,source_id,themes:payload->themes,modes:payload->modes,perspectives:payload->perspectives,similar:payload->similar,series:payload->series')
-        .eq('kind','game').in('game_id',ids.slice(i*65,i*65+65)).abortSignal(signal);
-      for(const row of data??[]) if(row.game_id&&[row.similar,row.modes,row.themes].every(Array.isArray))
-        out.set(row.game_id,row as unknown as Signal);
-    }));
-  } catch { /* Tag evidence remains available independently. */ }
-  return out;
+    const {data}=await getServerSupabase().from('discovery_snapshots')
+      .select('game_id,source_id,themes:payload->themes,modes:payload->modes,similar:payload->similar,interest:payload->interest')
+      .eq('kind','game').in('game_id',[target,...ids.slice(0,40)]).abortSignal(AbortSignal.timeout(800));
+    const source=data?.find(x=>x.game_id===target);
+    if(source) for(const row of data??[]) if(row.game_id) scores.set(row.game_id,bonus(source as unknown as Signal,row as unknown as Signal,row.source_id));
+  } catch { scores.clear(); }
+  return scores;
 }

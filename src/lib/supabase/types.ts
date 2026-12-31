@@ -10,6 +10,13 @@ export type Json = string | number | boolean | null | { [key: string]: Json | un
 export interface Database {
   public: {
     Tables: {
+      // Service-only, read-only projection of the saved graph.
+      discovery_similar_cards: {
+        Row: { key:string; cards:Json };
+        Insert: never;
+        Update: never;
+        Relationships: [];
+      };
       discovery_groups: {
         Row: { key: string; payload: Json; saved_at: string };
         Insert: never;

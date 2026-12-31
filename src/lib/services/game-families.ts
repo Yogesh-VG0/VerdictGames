@@ -7,6 +7,7 @@ import type { Relative } from '@/lib/utils/game-families';
 type Family = {source:number;direct:[number,string][];series:string[]};
 export async function relatives(id:string): Promise<Relative[]> {
 
+  if(process.env.VERDICT_RELATED_CONTENT==='off')return [];
   const signal=AbortSignal.timeout(1800);
   try {
     const db=getServerSupabase();

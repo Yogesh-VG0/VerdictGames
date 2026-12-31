@@ -5,7 +5,8 @@ import {setTimeout as pause} from 'node:timers/promises';
 import {weekSchedule,scheduleKey} from './lib/week-schedule.mjs';
 import {collectCovers,coverKey} from './lib/upcoming-covers.mjs';
 import {combineEvents} from './lib/calendar-events.mjs';
-import {relationFields, saveGroups, verifiedBundle} from './lib/discovery-groups.mjs';
+import {publishSimilar} from './lib/publish-similar.mjs';
+import {relationFields, saveGroups, verifiedBundle, editionSignal} from './lib/discovery-groups.mjs';
 import {compact, showcases} from './lib/discovery.mjs';
 
 let phase = 'credentials';
@@ -86,7 +87,9 @@ async function refresh(){
       left join public.discovery_groups a on a.key='attempt:'||g.id::text
       where g.igdb_id>0 and g.is_adult is false and not coalesce(g.is_provisional,false)
         and (s.game_id is null or s.source_id=g.igdb_id)
-      order by case when g.id in (select game_id from anchors) then -1 when s.saved_at<now()-interval '6 days' and
+      order by case when g.id in (select game_id from anchors) then -2
+               when g.id in (select id from public.games where not is_adult and not is_provisional order by review_count desc nulls last,id limit 500)
+                 and (a.saved_at is null or a.saved_at<now()-interval '6 days') then -1 when s.saved_at<now()-interval '6 days' and
                    (a.saved_at is null or a.saved_at<now()-interval '6 days') then 0 else 1 end,
                date_trunc('day',a.saved_at) nulls first,coalesce(g.current_players,0) desc,
                coalesce(g.review_count,0) desc,g.id limit 1500`;
@@ -110,10 +113,17 @@ async function refresh(){
       if(Number(budget.bytes)<294000000)await sql`insert into public.discovery_groups(key,payload)
         select 'attempt:'||id,'{}'::jsonb from jsonb_array_elements_text(${sql.json(batch.map(g=>g.id))}::jsonb) as t(id)
         on conflict(key) do update set saved_at=now()`;
-      const bundles=batch.filter(g=>!updates.some(u=>u.id===g.id)&&verifiedBundle(g,rows.find(x=>x.id===g.igdb_id)))
-        .map(g=>({id:g.id,source:g.igdb_id,developer:g.developer}));
+      const extra=batch.flatMap(g=>{
+        if(updates.some(u=>u.id===g.id))return [];
+        const provider=rows.find(x=>x.id===g.igdb_id);
+        const signal=editionSignal(g,provider);
+        return signal?[{id:g.id,source:g.igdb_id,signal,developer:g.developer,seriesOnly:!verifiedBundle(g,provider)}]:[];
+      });
       phase = 'series and studio artwork';
-      if(updates.length||bundles.length)await saveGroups(sql,igdb,[...updates,...bundles],rows,knownGroups);
+      if(updates.length||extra.length){
+        try {await saveGroups(sql,igdb,[...updates,...extra],rows,knownGroups);}
+        catch {console.warn('::warning::Optional series and logo batch unavailable');}
+      }
       if(!updates.length) continue;
       phase = 'detail save';
       const saved=await sql`insert into public.discovery_snapshots as s(kind,source_id,game_id,payload)
@@ -150,6 +160,9 @@ async function refresh(){
         on conflict(feed_key) do update set payload=excluded.payload,fetched_at=now(),updated_at=now()`;
     });
     console.log({upcoming:upcoming.length,matchedCovers:Object.keys(covers).length,weekly:weekly.length});
+    phase = 'weekly recommendations';
+    try {await publishSimilar(sql,day,!fallback&&process.env.GITHUB_EVENT_NAME==='workflow_dispatch');}
+    catch {console.warn('::warning::Weekly recommendations unavailable. Previous publication retained.');}
     phase = 'coverage readback';
     const [coverage]=await sql`select count(*) as saved,pg_total_relation_size('public.discovery_snapshots') as bytes from public.discovery_snapshots where kind='game'`;
     console.log({events:items.length,gxAccepted:combined.accepted,duplicates:combined.merged,checked:games.length,matched,held:games.length-matched,...coverage});

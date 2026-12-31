@@ -31,9 +31,8 @@ it('requires more than popularity before boosting a candidate',()=>{
   const target={themes:['Science fiction'],modes:['Multiplayer'],similar:[7],interest:0};
   const other={themes:[],modes:[],similar:[],interest:999};
   expect(bonus(target,other,6)).toBe(0);
-  expect(bonus(target,other,7)).toBe(120);
-  expect(bonus({...target,source_id:3},{...other,similar:[3]},6)).toBe(90);
-  expect(bonus(target,target,6)).toBe(9);
+  expect(bonus(target,other,7)).toBe(16);
+  expect(bonus(target,target,6)).toBe(7);
 });
 it('distinguishes untested collections from verified empty and mismatched results',()=>{
   const result=reviewSaved({day:'2026-12-30',expected:['calendar','features','genre'],
