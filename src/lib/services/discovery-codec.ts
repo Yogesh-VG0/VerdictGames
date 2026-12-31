@@ -33,7 +33,7 @@ export function packSnapshot<T extends Index>({ rows, ...rest }: T) {
     return [id,slug,publisher,year,score,refs];
   });
   const bytes = Buffer.from(JSON.stringify({...rest,values,rows:compact}));
-  if (bytes.length > maxOutputLength || !rows.length || rows.length > 12000) return null;
+  if (bytes.length > maxOutputLength || !rows.length || rows.length > 40000) return null;
   const encoded = brotliCompressSync(bytes, {params:{[constants.BROTLI_PARAM_QUALITY]:4}});
   const packed = 'b1.' + digest(encoded) + '.' + encoded.toString('base64');
   return packed.length <= cacheLimit ? packed : null;
@@ -49,7 +49,7 @@ export function unpackSnapshot(packed:string) {
   if (digest(encoded) !== packed.slice(3,67)) throw Error('Discovery snapshot damaged');
   const bytes = brotliDecompressSync(encoded,{maxOutputLength});
   const {rows,values,...rest} = JSON.parse(bytes.toString('utf8'));
-  if (!Array.isArray(rows) || !rows.length || rows.length > 12000 || !Array.isArray(values) ||
+  if (!Array.isArray(rows) || !rows.length || rows.length > 40000 || !Array.isArray(values) ||
       values.some(v => !Array.isArray(v) || v.length !== 2 || typeof v[0] !== 'string' || typeof v[1] !== 'string'))
     throw Error('Invalid discovery dictionary');
   const expand = (ref: Ref) => {

@@ -13,12 +13,19 @@ export function buildDiscoveryIndex(games, evidence, day, savedTypes = new Map()
   if (!games.length || !(evidence instanceof Map)) throw new Error('Missing discovery snapshot');
   const witnesses = new Set();
   const slugs = new Set();
+  let skipped = 0;
   const rows = [];
   const hash = createHash('sha256').update(JSON.stringify(['public-discovery-v1',day]));
   for (const { game, facets } of catalogueRows(games, [], evidence, { day, savedTypes })) {
     const [id,slug,,,,publisher,,card,source,fields] = game;
-    if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id) ||
-        !/^[a-z0-9-]{1,100}$/.test(slug) || slugs.has(slug)) throw new Error('Invalid discovery identity');
+    if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id)) throw new Error('Invalid discovery identity');
+    // One malformed address must not take down every chart, genre and studio.
+    if (slugs.has(slug)) throw new Error('Invalid discovery identity');
+    if (!/^[a-z0-9-]{1,100}$/.test(slug)) {
+      console.warn('[Discovery] Skipped a game with an unusable address', id);
+      if (++skipped > 25) throw new Error('Invalid discovery identity');
+      continue;
+    }
     slugs.add(slug);
     hash.update(JSON.stringify([source,facets]));
     const postings = [];

@@ -4,7 +4,9 @@ export type Relative = {id:number;name:string;year:number|null;kind:string;cover
 export type Panels = { similar:Game[]; familyPending?:boolean; family:Relative[] };
 
 export function tabFor(kind:string) {
-  if (/DLC|expansion|add.on|season|pack/i.test(kind)) return 'DLC and expansions';
+  if (/\bmods?\b|companion|standalone mod/i.test(kind)) return null;
+  if (/bundle/i.test(kind)) return 'Editions';
+  if (/update|DLC|expansion|add.on|season|pack/i.test(kind)) return 'DLC and expansions';
   if (/edition|remake|remaster|port|bundle|version|expanded/i.test(kind)) return 'Editions';
   return 'Series';
 }

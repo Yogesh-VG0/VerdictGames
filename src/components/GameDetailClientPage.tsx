@@ -965,7 +965,7 @@ export default function GameDetailClientPage({
                 {/* Tags */}
                 {game.tags.length > 0 && (
                   <div className="flex flex-wrap gap-1.5 pt-2">
-                    {game.tags.map((tag) => (
+                    {Array.from(new Set(game.tags.map(tag => /^co[- ]?op(?:erative)?$/i.test(tag.trim()) ? 'Co-op' : tag))).map((tag) => (
                       <span
                         key={tag}
                         className="rounded-md bg-surface-2 px-2 py-1 text-xs text-secondary"
@@ -1381,7 +1381,7 @@ export default function GameDetailClientPage({
                       <dd className="text-foreground font-medium">{formatReleaseTiming(resolveReleaseTiming(game.originalEarlyAccessDay))}</dd>
                     </div>}
                     <div className="flex justify-between gap-4">
-                      <dt className="text-tertiary">Platforms</dt>
+                      <dt className="shrink-0 text-tertiary">Platforms</dt>
                       <dd className="text-right font-medium">{game.platforms.join(", ") || "—"}</dd>
                     </div>
                     <div className="flex justify-between">

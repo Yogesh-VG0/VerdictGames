@@ -93,7 +93,7 @@ export default function NavbarTop() {
 
   const navLinks = [
     { href: "/", label: "Home", icon: <Home className="w-4 h-4" /> },
-    { href: "/explore", label: "Discover", icon: <Sparkles className="w-4 h-4" /> },
+    { href: "/explore?sort=trending", label: "Discover", icon: <Sparkles className="w-4 h-4" /> },
     { href: "/search", label: "Browse", icon: <Flame className="w-4 h-4" /> },
     ...(process.env.NEXT_PUBLIC_VERDICT_CHARTS === '1' ? [
       { href: "/developers", label: "Developers", icon: <Building2 className="w-4 h-4" /> },
@@ -529,7 +529,7 @@ export default function NavbarTop() {
 
       {/* ── Desktop navbar ── */}
       <header className="sticky top-0 z-50 hidden lg:block bg-background/95 backdrop-blur-xl border-b border-border">
-        <nav aria-label="Search and account" className="flex items-center justify-between gap-4 px-7 h-[69px] max-w-[1500px]">
+        <nav aria-label="Search and account" className="flex items-center justify-between gap-4 px-6 h-[69px] mx-auto max-w-[1400px]">
           {/* Search */}
           <form onSubmit={handleSearch} role="search" aria-label="Site search" className="relative min-w-0 flex-1 max-w-[620px]">
             <input
@@ -551,7 +551,7 @@ export default function NavbarTop() {
           </form>
 
           {/* Profile / Auth + Theme toggle */}
-          <div className="pr-2 flex items-center gap-2">
+          <div className="flex items-center gap-2">
             {user ? (
               <div className="relative" ref={dropdownRef}>
                 <button

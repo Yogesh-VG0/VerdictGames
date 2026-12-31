@@ -55,7 +55,7 @@ export default async function CalendarPage({ searchParams }: CalendarPageProps) 
   const range = releaseRange(resolvedSearchParams?.range);
   const eventsOnly=resolvedSearchParams?.view==='events';
   const releasesOnly=resolvedSearchParams?.view==='releases';
-  const tabs=<header className="mx-auto max-w-[1500px] px-4 pt-6 lg:px-7">
+  const tabs=<header className="mx-auto max-w-[1400px] px-4 pt-6 lg:px-6">
     <h1 className="text-3xl font-bold tracking-tight">Calendar</h1>
     <p className="mt-1 text-sm text-secondary">Game launches and showcases, together by date.</p>
     <nav aria-label="Calendar views" className="vg-tabs">
@@ -68,7 +68,7 @@ export default async function CalendarPage({ searchParams }: CalendarPageProps) 
     const items=[...await events].sort((a,b)=>a.start-b.start);
     const upcoming=items.filter(item=>(item.end??item.start)>=now.getTime());
     const past=items.filter(item=>(item.end??item.start)<now.getTime()).reverse();
-    return <>{tabs}<div className="mx-auto max-w-[1500px] px-4 pb-8 lg:px-7">
+    return <>{tabs}<div className="mx-auto max-w-[1400px] px-4 pb-8 lg:px-6">
       {!items.length && <p>No events in the saved schedule.</p>}
       {([[upcoming,'Upcoming'],[past,'Past']] as const).map(([rows,name])=>rows.length>0 &&
         <section key={name} className="mb-8"><h2 className="py-3 font-bold">{name} events · {rows.length}</h2><EventRows items={rows}/></section>)}

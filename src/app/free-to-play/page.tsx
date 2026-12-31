@@ -145,7 +145,7 @@ function SubscriptionGameCard({ game, priority = false }: { game: GXTopGame; pri
             )}
           >
             <ExternalLink className="w-3 h-3" />
-            View entitlement
+            View on {game.serviceName || game.serviceTag || 'store'}
           </a>
         )}
       </div>

@@ -99,7 +99,7 @@ export default async function HomePage() {
         <div className="absolute inset-0 hero-spotlight pointer-events-none" />
         {featured.length > 0 ? <HeroCarousel games={featured.map(toSpotlightGame)} interval={7000} /> : <h1 className="sr-only">Verdict Games: game reviews, scores and recommendations</h1>}
       </section>
-      <nav aria-label="Catalogue shortcuts" className="mx-auto flex max-w-[1400px] flex-wrap gap-x-2 px-4 pt-1 sm:pt-4">
+      <nav aria-label="Catalogue shortcuts" className="mx-auto flex max-w-[1400px] flex-wrap gap-x-2 px-4 pt-1 sm:pt-4 lg:hidden">
         {([{ href: '/calendar', label: 'Release calendar', Icon: CalendarDays }, { href: '/compare', label: 'Compare games', Icon: Scale }]).map(({ href, label, Icon }) => (
           <a key={href} href={href} className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-full px-2 text-sm font-medium sm:border sm:border-control-border sm:px-3 text-secondary hover:border-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
             <Icon size={16} aria-hidden="true" /> {label}

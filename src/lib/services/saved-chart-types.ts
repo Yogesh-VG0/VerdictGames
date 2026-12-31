@@ -1,6 +1,31 @@
 import { getServerSupabase } from '@/lib/supabase/server';
 import fallback from '../utils/chart-types.mjs';
 
+const modeNames: Record<string,string> = {'Co-operative':'co-op',Multiplayer:'multiplayer','Massively Multiplayer Online (MMO)':'multiplayer','Battle Royale':'multiplayer'};
+export type SavedModes = Map<string,{providerId:number;modes:string[]}>;
+
+// Game modes come from the same saved IGDB details as the chart types. A
+// failed read leaves the reviewed modes in place and never blocks the index.
+export async function savedModes():Promise<SavedModes> {
+  const found:SavedModes = new Map();
+  try {
+    const signal = AbortSignal.timeout(8000);
+    for (let after = 0;;) {
+      const {data,error} = await getServerSupabase().from('discovery_snapshots').select('game_id,source_id,modes:payload->modes')
+        .eq('kind','game').gt('source_id',after).order('source_id').limit(1000).abortSignal(signal);
+      if (error) throw error;
+      for (const row of (data ?? []) as {game_id:string|null;source_id:number;modes:unknown}[]) {
+        const modes = Array.isArray(row.modes) ? [...new Set(row.modes.flatMap(name => modeNames[String(name)] ?? []))] : [];
+        if (row.game_id && modes.length) found.set(row.game_id,{providerId:row.source_id,modes});
+        after = row.source_id;
+      }
+      if (!data || data.length < 1000) return found;
+    }
+  } catch {
+    return new Map();
+  }
+}
+
 type Types = Map<string, {source:number; type:string}>;
 let recent: {until:number; types:Types} | undefined;
 

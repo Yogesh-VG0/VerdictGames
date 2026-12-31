@@ -13,7 +13,7 @@ const AuthModal = dynamic(() => import("./AuthModal"), { ssr: false });
 
 const destinations = [
   { href: '/', label: 'Home', icon: Home },
-  { href: '/explore', label: 'Discover', icon: Compass },
+  { href: '/explore?sort=trending', label: 'Discover', icon: Compass },
   { href: '/search', label: 'Browse', icon: LayoutGrid },
   { href: '/calendar', label: 'Calendar', icon: CalendarDays },
 ];
@@ -44,7 +44,7 @@ function BottomNavContent() {
     <nav aria-label="Bottom navigation" className="fixed bottom-0 inset-x-0 z-50 lg:hidden border-t border-border bg-background/95 backdrop-blur-xl safe-area-bottom">
       <div className="flex h-16 items-center px-2">
         {destinations.map(({ href, label, icon: Icon }) => {
-          const active = pathname === href;
+          const active = pathname === href.split('?')[0];
           return <Link key={href} href={href} prefetch={false} aria-current={active ? 'page' : undefined}
             className={cn(itemClass, active ? 'text-accent bg-accent/10' : 'text-secondary')}>
             <Icon aria-hidden="true" className="h-5 w-5" /><span>{label}</span>

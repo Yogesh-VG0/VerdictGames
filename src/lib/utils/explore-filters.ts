@@ -29,7 +29,7 @@ export function exploreSortOptions(type: RawgListType): ReadonlyArray<{ label: s
       { label: 'Popular Coming Soon', value: 'confirmed' },
       { label: 'Want to play', value: 'want-to-play' }, ...alphabetical, newest, oldest];
     case 'all-time': return [{ label: 'RAWG community ranking', value: 'default' }, { ...verdict, label: 'Verdict Top 250' }];
-    case 'popular-in-year': return [{ label: 'RAWG community ranking', value: 'default' }, verdict, reviews, ...alphabetical, newest, oldest, added];
+    case 'popular-in-year': return [verdict,{ label: 'RAWG community ranking', value: 'default' }, reviews, ...alphabetical, newest, oldest, added];
     case 'recent': return [{ label: 'Player interest by reviews', value: 'default' }, verdict, ...alphabetical, newest, oldest, added];
     case 'genre': return [{ label: 'Popularity by reviews', value: 'default' }, verdict, ...alphabetical, newest, oldest, added];
   }
@@ -43,6 +43,11 @@ export function defaultExploreSort(type: RawgListType): ExploreSort {
 export function normalizeExploreSort(type: RawgListType, value: string): ExploreSort | null {
   if ((type === 'best-of-year' || type === 'genre') && value === 'popular' || type === 'recent' && value === 'popular') return 'default';
   return exploreSortOptions(type).find(option => option.value === value)?.value ?? null;
+}
+
+// Until July, the latest full year is the useful "best of the year" list.
+export function bestOfYear(now = new Date()) {
+  return now.getUTCFullYear() - (now.getUTCMonth() < 6 ? 1 : 0);
 }
 
 export function parseExploreFilters(get: (key: string) => string | null, currentYear = new Date().getUTCFullYear()) {

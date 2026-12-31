@@ -26,7 +26,7 @@ export default function SiteRail() {
   const tab = params.get('tab');
   const type = params.get('type');
   const sort = params.get('sort');
-  const active = path === '/search' ? tab === 'deals' ? 'Deals' : tab === 'free' || tab === 'subscriptions' ? 'Free Games' : 'Browse All'
+  const active = path === '/search' ? tab === 'deals' ? 'Deals' : tab === 'free' ? 'Free Games' : 'Browse All'
     : path !== '/explore' ? null : type === 'genre' ? 'Genres' : type === 'recent' ? 'New Releases'
     : sort === 'trending' ? 'Trending' : type === 'best-of-year' || sort === 'upcoming' || (!type && !sort) ? 'Coming Soon' : 'Top Rated';
   return <nav aria-label="Primary navigation" className="site-rail">

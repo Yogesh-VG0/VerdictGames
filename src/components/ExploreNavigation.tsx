@@ -4,7 +4,7 @@ import Link from 'next/link';
 import GradientText from './ui/GradientText';
 import { Swords, Compass, Crosshair, Car, Volleyball, Puzzle, Gamepad2, WandSparkles, Castle, Joystick, Target, Footprints, Heart } from 'lucide-react';
 import type { RawgListType } from '@/lib/api';
-import { EXPLORE_GENRES, discoveryLink } from '@/lib/utils/explore-filters';
+import { EXPLORE_GENRES, bestOfYear, discoveryLink } from '@/lib/utils/explore-filters';
 
 type Scope = {
   platform: string; activeTab?: RawgListType; sort?: string; activity?: string;
@@ -54,7 +54,7 @@ export function ExploreSidebar(scope:Scope) {
     ['Most anticipated',defaults[group],sort!=='upcoming'],['By date','?sort=upcoming',sort==='upcoming']
   ] : group==='Genres' ? Object.entries(EXPLORE_GENRES).map(([slug,label])=>[label,'?type=genre&genre='+slug,currentGenre===slug]) : [
     ['All time',defaults['Top Rated'],type!=='popular-in-year'&&sort!=='hidden-gems'],
-    ['This year','?type=popular-in-year&year='+new Date().getUTCFullYear(),type==='popular-in-year'],
+    ['Best of '+bestOfYear(),'?type=popular-in-year&year='+bestOfYear(),type==='popular-in-year'],
     ['Hidden gems','?sort=hidden-gems',sort==='hidden-gems']
   ];
   const url=(query:string)=>scope.scopedHref && query.startsWith('?sort=') ? scope.scopedHref(discoveryLink('/explore'+query,platform)) : discoveryLink('/explore'+query,platform==='All'?'':platform);

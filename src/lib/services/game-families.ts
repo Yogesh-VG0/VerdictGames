@@ -42,7 +42,8 @@ export async function relatives(id:string): Promise<Relative[]> {
       const key=card.name.trim().toLowerCase();
       if(seen.has(key))continue;
       seen.add(key);
-      const kind=kinds.get(source)||card.kind;
+      if (/\bmods?\b|companion/i.test(card.kind)) continue;
+      const kind=/update|bundle/i.test(card.kind) ? card.kind : kinds.get(source)||card.kind;
       const cover=card.cover?'https://images.igdb.com/igdb/image/upload/t_cover_big/'+card.cover+'.jpg':matches[0]?.cover_image??null;
       result.push({...card,kind:kind==='Main Game'?'Standalone':kind,cover,slug:matches[0]?.slug});
     }

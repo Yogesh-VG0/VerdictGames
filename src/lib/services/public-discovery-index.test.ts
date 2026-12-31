@@ -1,5 +1,5 @@
 import { packSnapshot, unpackSnapshot } from './discovery-codec';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { buildDiscoveryIndex, selectDiscoveryPage } from './public-discovery-index.mjs';
 
 const games = Array.from({length:60}, (_,i) => ({
@@ -57,6 +57,15 @@ it('rejects invalid input, duplicate identities and unsupported mode evidence',(
   expect(()=>select('sort=highest-rated&minScore=0')).toThrow('query');
   expect(()=>select('sort=verdict-250')).toThrow('query');
   expect(()=>build([{...games[0],slug:games[1].slug},...games.slice(1)])).toThrow('identity');
+});
+
+it('skips one unusable address without losing the index',()=>{
+  const warn = vi.spyOn(console,'warn').mockImplementation(()=>{});
+  const index = build([{...games[0],slug:'project_hel'},...games.slice(1)]);
+  expect(index.rows).toHaveLength(games.length-1);
+  expect(index.rows.some((row:{slug:string})=>row.slug==='project_hel')).toBe(false);
+  expect(warn).toHaveBeenCalledOnce();
+  warn.mockRestore();
 });
 
 it('preserves discovery cursor continuation and all page results after compression', () => {

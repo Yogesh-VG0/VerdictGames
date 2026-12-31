@@ -15,7 +15,6 @@ import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import { motion, AnimatePresence } from "framer-motion";
 import { Calendar, Clock, ExternalLink, Flame, Gamepad2, Gift, RotateCcw, Search as SearchIcon, Sparkles, Tag, Trophy } from "lucide-react";
-import StudioPicker from "@/components/StudioPicker";
 
 import GameGrid from "@/components/GameGrid";
 import GameCard, { GameListHeading } from "@/components/GameCard";
@@ -623,7 +622,7 @@ function SearchClientPageContent({
         platform={platform} sort={sort} activity={activity}
         activeHref={normalizedPagePath} scopedHref={scopedHref} /> :
       <header>
-        <SectionHeader title="Browse" gradient={pageHeader.gradient} headingTag="h1" className="mb-0 sm:mb-0" />
+        <SectionHeader title="Browse" gradient="var(--rail-picks)" headingTag="h1" className="mb-0 sm:mb-0" />
         <p className="mt-1 text-sm text-secondary">Find games, offers and subscription catalogues.</p>
         <div role="group" aria-label="Browse collections" className="vg-tabs">
           {([['games','All games'],['deals','Deals'],['free','Free'],['subscriptions','Subscriptions']] as const).map(([key,label]) =>
@@ -763,7 +762,7 @@ function SearchClientPageContent({
             <label htmlFor="search-year-filter" className="block text-sm text-foreground font-medium">
               Year
             </label>
-            <Suspense fallback={<select id="search-year-filter" className="vg-select text-sm" disabled><option>{selection.year || 'Loading years?'}</option></select>}>
+            <Suspense fallback={<select id="search-year-filter" className="vg-select text-sm" disabled><option>{selection.year || 'Loading years…'}</option></select>}>
             <YearChoices options={yearOptions} scope={scope} selected={selection.year} grouped extra={scope==='upcoming'?data?.upcomingYears:undefined}
               id="search-year-filter"
               name="year"
@@ -793,7 +792,7 @@ function SearchClientPageContent({
 
           <div className="space-y-2">
             <label htmlFor="search-game-mode" className="block text-sm text-foreground font-medium">
-              Verified game mode
+              Game mode
             </label>
             <select id="search-game-mode" name="mode" value={selection.mode ?? ''}
               onChange={event => selectFilter({ mode: event.target.value || undefined })} className="vg-select text-sm">
@@ -801,12 +800,9 @@ function SearchClientPageContent({
               {DISCOVERY_MODES.map(({ key, label }) => <option key={key} value={key}>{label}</option>)}
             </select>
           </div>
-          </div></details>}
-
-        </div>
         {chartFor(sort) && process.env.NEXT_PUBLIC_VERDICT_CHARTS === '1' && (
-          <details className="rounded-xl border border-border px-4 py-3">
-            <summary className="cursor-pointer text-sm font-medium">Company, release range and score</summary>
+          <div className="basis-full border-t border-border pt-3">
+            <h3 className="text-sm font-medium">Company, release years and score</h3>
             <p id="chart-filter-help" className="my-3 text-sm text-secondary">
               Use exact company names. Suggestions come from this page. A range includes both years and replaces the single year.
             </p>
@@ -835,15 +831,18 @@ function SearchClientPageContent({
                 </> : key === 'minScore' ?
                   <input className="vg-select w-full" id={'chart-' + key} name={key} {...chartInput(key)}
                     type="number" min="1" max="100" placeholder="Any score" /> :
-                  <Suspense fallback={<select className="vg-select w-full" id={'chart-' + key} disabled><option>{advanced[key] || 'Loading years?'}</option></select>}>
+                  <Suspense fallback={<select className="vg-select w-full" id={'chart-' + key} disabled><option>{advanced[key] || 'Loading years…'}</option></select>}>
                     <YearChoices options={yearOptions} scope={scope} selected={selection.advanced[key]} className="vg-select w-full"
                       id={'chart-' + key} name={key} {...chartInput(key)} />
                   </Suspense>}
               </div>)}
               {!draft && <button type="submit" className={RESET_FILTERS_BUTTON_CLASS}>Apply chart filters</button>}
             </form>
-          </details>
+          </div>
         )}
+          </div></details>}
+
+        </div>
         {discovery && !chartFor(sort) && <p className="text-sm text-secondary">
           Catalogue Rank orders games by Verdict score. Minimum reviews counts the sample used for scoring. Mode filters include editions with verified support. Coverage varies by game and platform.
         </p>}
@@ -851,24 +850,6 @@ function SearchClientPageContent({
           onClick={clearGameFilters}>{explore ? 'Clear all' : 'Clear search and filters'}</button>}
       </DiscoverySidebar>
       <div className="min-w-0 space-y-5">
-      {process.env.NEXT_PUBLIC_VERDICT_CHARTS === '1' && chartFor(sort) && !!games.length && !isFetching && !searchErrorMessage && (
-        <StudioPicker key={searchApiPath} games={games} select={(role, name) => {
-          setAdvanced({ ...advanced, [role]: name });
-          resetGamePage();
-          const trigger = document.getElementById('discovery-filters');
-          if (trigger?.offsetWidth) trigger.focus();
-          else document.getElementById(explore ? "search-genre-filter" : "search-sort")?.focus({ preventScroll: true });
-        }} />
-      )}
-      {!explore && process.env.NEXT_PUBLIC_VERDICT_CHARTS === '1' && (sort === 'top-rated' || sort === 'highest-rated') && (
-        <nav aria-label="Compare rankings" className="flex flex-wrap items-center gap-2 text-sm text-secondary">
-          {sort === 'top-rated' ? "Prefer numerical scores?" : "Looking for activity and review context?"}
-          <Link prefetch={false} href={sort === 'top-rated' ? '/search?sort=highest-rated' : '/search?sort=top-rated'}
-            className="inline-flex min-h-11 items-center font-medium text-accent hover:underline">
-            {sort === 'top-rated' ? 'Highest Rated' : 'Verdict Picks'}
-          </Link>
-        </nav>
-      )}
       {!explore && sort === "trending" && (
         <div className="space-y-2">
           <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Player activity">
@@ -925,7 +906,7 @@ function SearchClientPageContent({
               {data?.notice && <p role="status" className="mb-4 text-sm text-secondary">{data.notice}</p>}
               <div className={cn("mb-2 flex-wrap items-center gap-2 lg:mb-4 lg:flex", explore && totalLabel && !isResultsRefreshing ? "hidden" : "flex")}>
                 <p className="text-xs tabular-nums text-secondary">
-                  {discovery ? `${games.length} matching game${games.length === 1 ? '' : 's'}${data?.totalIsExact ? '' : ' on this page'}` :
+                  {discovery ? `${totalCount.toLocaleString('en-US')} matching game${totalCount === 1 ? '' : 's'}${data?.totalIsExact ? '' : ' in this selection'}` :
                     `${(page - 1) * (data?.pageSize ?? 24) + 1}–${Math.min(page * (data?.pageSize ?? 24), totalCount)} of ${totalCount.toLocaleString('en-US')} game${totalCount !== 1 ? 's' : ''}${data?.totalIsExact === false ? ' in this selection' : ''}`}
                 </p>
                 {isResultsRefreshing && (
@@ -1301,7 +1282,7 @@ function SearchClientPageContent({
                                 )}
                               >
                                 <ExternalLink className="w-3 h-3" />
-                                View entitlement
+                                View on {game.serviceName || game.serviceTag || 'store'}
                               </a>
                             )}
                           </div>

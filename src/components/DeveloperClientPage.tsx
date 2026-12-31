@@ -29,7 +29,7 @@ export default function DeveloperClientPage({ initialHub: hub, logo }: Props) {
     document.getElementById('studio-games')?.scrollIntoView({block:'start'});
   }
   return (
-    <div className="max-w-6xl mx-auto px-4 py-3 space-y-4 sm:py-8 sm:space-y-6 page-enter">
+    <div className="max-w-[1400px] mx-auto px-4 py-3 space-y-4 sm:py-8 sm:space-y-6 page-enter">
       {process.env.NEXT_PUBLIC_VERDICT_CHARTS === '1' && (
         <Link href="/developers" prefetch={false} className="inline-flex min-h-11 items-center text-sm font-medium text-accent hover:underline">All studios</Link>
       )}

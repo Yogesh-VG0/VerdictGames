@@ -5,6 +5,10 @@ import SafeImage from './ui/SafeImage';
 import Sheet from './ui/Sheet';
 import type { Showcase } from '@/app/events/Showcases';
 
+// The visitor's own time zone, without seconds.
+const eventTime=(start:number)=>new Date(start).toLocaleString('en-US',{month:'short',day:'numeric',year:'numeric',hour:'numeric',minute:'2-digit'});
+export const countLabel=(count:number,word:string)=>count+' '+word+(count===1?'':'s');
+
 export type CalendarPreviewData = {
   title:string; date:string; image?:string|null; url?:string|null;
   description?:string; platforms?:string[]; event?:boolean;
@@ -29,14 +33,14 @@ export function EventRows({items,children}:{items:Showcase[];children?:ReactNode
   return <>
     {children}
     {items.map(item=><button type="button" key={item.id} aria-haspopup="dialog" onClick={()=>select(item)}
-      className="flex min-h-20 w-full items-center gap-3 rounded-xl border-b border-border p-3 text-left hover:bg-surface-2">
-      <span className="relative grid h-16 w-12 shrink-0 place-items-center rounded-lg bg-accent/10 text-lg text-accent">
-        {item.logo?<SafeImage fill className="object-contain" alt="" src={item.logo} sizes="48px"/>:item.name.slice(0,1)}
+      className="flex w-full items-center gap-3 border-b border-border py-3 text-left hover:bg-surface-2 sm:gap-5 sm:px-2">
+      <span className="relative grid h-[85px] w-16 shrink-0 place-items-center overflow-hidden rounded-lg sm:h-[107px] sm:w-20 bg-accent/10 text-lg text-accent">
+        {item.logo?<SafeImage fill className="object-contain" alt="" src={item.logo} sizes="80px"/>:item.name.slice(0,1)}
       </span>
       <span className="min-w-0 flex-1"><strong>{item.name}</strong>
-        <time suppressHydrationWarning className="block text-sm text-secondary" dateTime={new Date(item.start).toISOString()}>{new Date(item.start).toLocaleString()}</time>
+        <time suppressHydrationWarning className="block text-sm text-secondary" dateTime={new Date(item.start).toISOString()}>{eventTime(item.start)}</time>
       </span><span className="rounded-md bg-accent/10 px-2 py-1 text-xs font-bold text-accent">Event</span>
     </button>)}
-    {selected && <CalendarPreview close={()=>select(null)} data={{event:true,title:selected.name,date:new Date(selected.start).toLocaleString(),image:selected.logo,url:selected.url,description:selected.description}}/>}
+    {selected && <CalendarPreview close={()=>select(null)} data={{event:true,title:selected.name,date:eventTime(selected.start),image:selected.logo,url:selected.url,description:selected.description}}/>}
   </>;
 }

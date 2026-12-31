@@ -32,7 +32,7 @@ export default async function DevelopersPage({ searchParams }: Props) {
   const { q, sort, total, page, pages, entries, href } = studioPage(studios, params);
   const [logos,covers]=await Promise.all([studioLogos(entries.map(entry=>entry.name)),studioCovers(entries)]);
   return (
-    <div className="mx-auto max-w-6xl space-y-4 px-4 py-4 sm:px-6 sm:py-10">
+    <div className="mx-auto max-w-[1400px] space-y-4 px-4 py-4 sm:px-6 sm:py-10">
       <header className="space-y-2">
         <Link href="/explore" prefetch={false} className="inline-flex min-h-11 items-center text-sm font-medium text-accent hover:underline">Explore games</Link>
         <h1 className="text-2xl font-bold text-foreground sm:text-3xl">Game developers</h1>
@@ -75,7 +75,7 @@ export default async function DevelopersPage({ searchParams }: Props) {
                   {studio.highlights.map(slug=>{
                     const game=covers.get(slug);
                     return game?<div key={slug} className="overflow-hidden rounded-lg" title={game.title}>
-                      <CatalogueCardArtwork layout="portrait" image={game.cover_image} wideArt={game.header_image} title={game.title} sizes="108px" />
+                      <CatalogueCardArtwork layout="portrait" image={game.cover_image} wideArt={game.header_image} title={game.title} belowHero sizes="108px" />
                     </div>:null;
                   })}
                 </div>:<p className="truncate text-sm text-secondary">{studio.sample}</p>}

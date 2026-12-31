@@ -159,6 +159,16 @@ function sanitizeSearchQuery(query: string | null | undefined): string {
     .replace(/[\uD800-\uDBFF]$/, "");
 }
 
+const NUMBERED_NICKNAMES: Record<string, string> = {
+  re: 'Resident Evil', ff: 'Final Fantasy', mgs: 'Metal Gear Solid', dmc: 'Devil May Cry', ds: 'Dark Souls',
+};
+const SEARCH_NICKNAMES: Record<string, string> = {
+  rdr2: 'Red Dead Redemption 2', rdr: 'Red Dead Redemption', botw: 'Breath of the Wild', totk: 'Tears of the Kingdom',
+  tlou: 'The Last of Us', tlou2: 'The Last of Us Part II', cod: 'Call of Duty', lol: 'League of Legends', poe: 'Path of Exile',
+  poe2: 'Path of Exile 2', dbd: 'Dead by Daylight', bg3: "Baldur's Gate 3", tf2: 'Team Fortress 2', l4d2: 'Left 4 Dead 2',
+  hl2: 'Half-Life 2', cp2077: 'Cyberpunk 2077', nfs: 'Need for Speed', kcd2: 'Kingdom Come Deliverance II', e33: 'Clair Obscur',
+};
+
 export function expandGameSearchAlias(query: string): string {
   if (/^nier(?:\s*:\s*|\s+)automata$/i.test(query.trim())) return 'NieR:Automata';
   const compact = query.trim().toLowerCase().replace(/[\s:-]+/g, '');
@@ -167,6 +177,10 @@ export function expandGameSearchAlias(query: string): string {
   const spelling = searchSpelling(query);
   if (spelling) return spelling;
   if (compact === 'cs2') return 'Counter Strike 2';
+  const known = SEARCH_NICKNAMES[compact];
+  if (known) return known;
+  const numbered = /^(re|ff|mgs|dmc|ds)(\d{1,2})$/.exec(compact);
+  if (numbered) return NUMBERED_NICKNAMES[numbered[1]] + ' ' + numbered[2];
   const gta = /^(?:gta)([3456]|iii|iv|v|vi|sanandreas|vicecity)?$/.exec(compact);
   if (!gta) return query;
   const sequel = ({ '3': 'III', '4': 'IV', '5': 'V', '6': 'VI', sanandreas: 'San Andreas', vicecity: 'Vice City' } as Record<string, string>)[gta[1]] ?? gta[1]?.toUpperCase();

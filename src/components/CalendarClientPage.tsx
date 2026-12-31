@@ -5,7 +5,7 @@ import { loadReleaseWindow, releaseWindow, type ReleaseRange } from '@/lib/utils
 import { preferredScrollBehavior } from '@/lib/utils/motion';
 import { useState, useMemo, useRef, useEffect, useCallback } from "react";
 import CatalogueCardDestination from "@/components/CatalogueCardDestination";
-import { CalendarPreview, EventRows, type CalendarPreviewData } from './CalendarPreview';
+import { CalendarPreview, EventRows, countLabel, type CalendarPreviewData } from './CalendarPreview';
 import type { Showcase } from '@/app/events/Showcases';
 import { OrientedCardImage } from "@/components/CatalogueCardArtwork";
 import PlatformIcon, {
@@ -446,10 +446,10 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
   }, [loadMonth, selectedMonth, range]);
 
   return (
-    <div className="max-w-[1500px] mx-auto px-4 lg:px-7 pb-7 space-y-3 sm:space-y-4">
+    <div className="max-w-[1400px] mx-auto px-4 lg:px-6 pb-7 space-y-3 sm:space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
         {preview && <CalendarPreview data={preview} close={()=>openPreview(null)}/>}
-        <span className="text-sm text-secondary">{games.length} releases · {[...showDays.values()].flat().length} events</span>
+        <span className="text-sm text-secondary">{countLabel(games.length,"release")}{[...showDays.values()].flat().length>0 && " · "+countLabel([...showDays.values()].flat().length,"event")}</span>
         <nav aria-label="Calendar period" className="flex flex-wrap items-center gap-1 text-sm max-[416px]:text-xs max-[416px]:[&>*]:px-1 max-[416px]:gap-0.5">
           {([undefined, 'week', 'last30'] as const).map((period,i)=>(
             <Link prefetch={false} key={i} aria-current={range===period?'page':undefined}
@@ -655,7 +655,7 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
                             </time>
                           )}
                           {isToday && <span className="text-xs font-semibold text-accent">Today</span>}
-                          <span className="text-xs tabular-nums text-secondary">{dayGames.length} releases · {events.length} events</span>
+                          <span className="text-xs tabular-nums text-secondary">{[dayGames.length>0 && countLabel(dayGames.length,"release"),events.length>0 && countLabel(events.length,"event")].filter(Boolean).join(" · ")}</span>
                         </span>
                         <ChevronDown aria-hidden="true" className={`size-4 text-secondary motion-safe:transition-transform ${isCollapsed ? "-rotate-90" : ""}`} />
                       </button>

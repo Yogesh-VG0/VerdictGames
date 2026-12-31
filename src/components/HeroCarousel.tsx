@@ -13,7 +13,7 @@ import type { SpotlightGame } from "@/lib/ui/homepage-props";
 import { cn } from "@/lib/utils";
 import { getHeroReason, getHeroSummary } from "@/lib/utils/homepageHero";
 import { preconnect } from "react-dom";
-import { heroThumbnailLoader, spotlightPreview, isCloudinaryHeroArtwork } from "@/lib/utils/image-loader";
+import { mobileLandscape, heroThumbnailLoader, spotlightPreview, isCloudinaryHeroArtwork } from "@/lib/utils/image-loader";
 import { isProviderHeroArtwork } from "@/lib/utils/artwork-policy.mjs";
 import { formatReleaseTiming } from "@/lib/utils/release-timing";
 
@@ -278,10 +278,11 @@ export default function HeroCarousel({ games, interval = 7000 }: { games: Spotli
               )}
               <HeroImage
                 src={frame.headerImage ?? ""}
+                mobileSrc={mobileLandscape(frame.slug, frame.headerImage ?? undefined)}
                 alt=""
                 alternate={frame.heroArtworkFallback}
                 sizes="(min-width: 1400px) 1350px, (min-width: 640px) calc(100vw - 50px), calc(100vw - 26px)"
-                eager={initialFrame && position === 0}
+                detail eager={initialFrame && position === 0}
                 background={position !== 0}
                 revealAfterDecode={!initialFrame || position !== 0}
                 className={cn(frame.heroArtworkMobileFocalPoint ? artworkPositions[frame.heroArtworkMobileFocalPoint] : 'object-center',

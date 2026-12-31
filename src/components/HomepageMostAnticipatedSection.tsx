@@ -32,7 +32,7 @@ export default function HomepageMostAnticipatedSection({ games }: HomepageMostAn
             {games.map((game) => {
               const timing = game.releaseTiming ?? resolveReleaseTiming(game.released, { upcoming: true, tba: game.tba });
               return (
-                <article data-catalogue-card={game.slug} data-release={game.released ?? undefined} key={game.slug} className="group flex w-44 shrink-0 snap-start flex-col overflow-hidden rounded-2xl border border-border bg-surface hover:border-border-hover sm:w-52 md:w-56 lg:w-60">
+                <article data-catalogue-card={game.slug} data-release={game.released ?? undefined} key={game.slug} className="group flex w-44 shrink-0 snap-start flex-col overflow-hidden rounded-2xl border border-border bg-surface hover:border-border-hover sm:w-52 md:w-56 lg:w-[calc((100%-3rem)/4)] min-[1440px]:w-[calc((100%-5rem)/6)]">
                 <CatalogueCardDestination href={upcomingGameHref(game)}
                   className="flex flex-1 flex-col focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent">
                   <CatalogueCardArtwork alternate={game.alternateCover} wideArt={game.wideArt} image={game.image} title={game.name} layout="portrait" belowHero sizes="(max-width: 639px) 176px, (max-width: 1023px) 224px, 240px" />

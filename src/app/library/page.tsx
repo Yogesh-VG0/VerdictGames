@@ -75,7 +75,7 @@ function LibraryContent({ account }: { account: string }) {
   }
 
   return (
-    <div className="mx-auto max-w-6xl space-y-3 px-4 py-4 sm:space-y-4 sm:py-8">
+    <div className="mx-auto max-w-[1400px] space-y-3 px-4 py-4 sm:space-y-4 sm:py-8">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h1 className="flex items-center gap-2 text-2xl font-bold sm:text-3xl">
           <BookOpen aria-hidden="true" className="size-6 text-accent" />

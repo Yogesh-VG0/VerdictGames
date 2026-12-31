@@ -781,6 +781,32 @@ async function readSearchResults(state: SearchGamesState): Promise<PaginatedResp
   }
   const edge = await readAuthoritativePreparedBrowse(state);
   if (edge) return edge;
+  if (state.query && state.sort === 'relevance' && !['Android','iOS'].includes(state.platform) &&
+      process.env.VERDICT_SUPABASE_DISCOVERY === '1' && (await import('./homepage-isr')).verifiedVercelHome())
+    return searchTitlesAndStudios(state);
+  return readBrowseSource(state);
+}
+
+// Keep the literal search, which also matches studios. Prefer the forgiving
+// title matches only when they find more games.
+async function searchTitlesAndStudios(state: SearchGamesState): Promise<PaginatedResponse<Game>> {
+  let ids: string[] = [];
+  try {
+    ids = await (await import('./public-discovery')).catalogueTitleIds(state.query, state);
+  } catch (error) {
+    unstable_rethrow(error);
+    console.warn('[Search] title index unavailable');
+  }
+  const literal = await readBrowseSource(state).catch(error => {
+    unstable_rethrow(error);
+    if (!ids.length) throw error;
+    return null;
+  });
+  const found = literal?.items.some(game => game.isPreview) ? 0 : literal?.total ?? 0;
+  return ids.length > found ? readRankedBrowsePage(state, { ids, totalIsExact: true }) : literal!;
+}
+
+async function readBrowseSource(state: SearchGamesState): Promise<PaginatedResponse<Game>> {
   // Next bypasses nested unstable_cache reads. Keep the cohort and small-card
   // caches outside the per-filter response cache, or every page rescans1,000 rows.
   return measureBrowsePhase('browse_source', async () => {
