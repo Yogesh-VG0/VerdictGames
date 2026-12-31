@@ -11,7 +11,7 @@ import { isPublicRawgContentAllowed } from '../src/lib/utils/public-safety.mjs';
 import { slugify } from '../src/lib/utils/slug-format.mjs';
 import { hasOptionalMaintenanceFetchCapacity, sharedRawgLimit } from './lib/maintenance-provider-budget.mjs';
 import { calendarReviewSlot, pickIgdbStorefrontCandidate, pickNewIdentityCandidate, prepareHostedDiscoveryIdentity, prepareIgdbStorefrontIdentity,
-  pickNintendoCandidate, prepareNintendoDiscoveryIdentity, readRecentDiscoveryCandidate } from './lib/qualified-discovery-identity.mjs';
+  pickNintendoCandidate, prepareNintendoDiscoveryIdentity } from './lib/qualified-discovery-identity.mjs';
 
 const mode = process.argv[2];
 const jobs = { upcoming: 'refresh-upcoming-snapshot', popular: 'discover-steam-popular', deep: 'discover-games-deep' };
@@ -133,7 +133,9 @@ try {
       const igdbOnly = independentDiscovery && process.env.DISCOVERY_PROVIDER === 'igdb';
       const scheduledAt = Date.parse(process.env.AUTOMATIC_SLOT);
       const turn = Math.floor((Number.isFinite(scheduledAt) ? scheduledAt : Date.now()) / 21_600_000);
-      let proposal, snapshotReceipt;
+      let proposal, snapshotReceipt, rawgSignals=[];
+      const rankedSlot = independentDiscovery && !igdbOnly && source.nominal_slot && process.env.VERDICT_STOREFRONT_ADMISSION &&
+        process.env.CATALOGUE_ROTATION_CLAIMED==='true' && process.env.CATALOGUE_SCOPED_PUBLICATION_HOLD==='true';
       const count = igdbOnly ? 0 : await refreshDiscoverySnapshot(sql, stageDiscovery ? async snapshot => {
         try {
           let supplemental = [];
@@ -144,9 +146,9 @@ try {
               console.warn('::warning title=Supplemental discovery deferred::Upcoming qualification continues.');
             }
           }
+          rawgSignals=[...snapshot.results,...supplemental];
           proposal = await prepareCatalogueDiscovery(sql, snapshot, supplemental, {
             slot: process.env.AUTOMATIC_SLOT, independent: independentDiscovery,
-            prioritySlug: process.env.CATALOGUE_DISCOVERY_PRIORITY_SLUG,
           });
         } catch {
           console.warn('::warning title=Catalogue discovery deferred::The prior candidate review remains in place.');
@@ -156,7 +158,21 @@ try {
       let identityQualification;
       let calendarCohort;
       const identityAttempts = [];
-      const consoleSlot = independentDiscovery && turn % 4 === 0 &&
+      let intake;
+      if (rankedSlot && snapshotReceipt) {
+        try {
+          const {popularIntake}=await import('./lib/popular-intake.mjs');
+          intake=await popularIntake(sql,source.nominal_slot,queryIgdbDirect,steamJson,rawgSignals,identityAttempts);
+          qualifiedIdentity=intake.qualified[0]?.proof;
+          identityQualification=qualifiedIdentity?'qualified':'deferred';
+          console.log(JSON.stringify({recent90:{sample:intake.coverage.sample,present:intake.coverage.present},
+            qualified:intake.qualified.length}));
+        } catch(error) {
+          if(isInfrastructureDbError(error)) throw error;
+          console.warn('::warning::Ranked intake unavailable. Preserve the feed and retry next slot.');
+        }
+      }
+      const consoleSlot = !rankedSlot && independentDiscovery && turn % 4 === 0 &&
         process.env.CATALOGUE_HOSTED_DISCOVERY_CONSOLE_STOREFRONT === 'true';
       if (consoleSlot) {
         const attempt = { lane: 'igdb-nintendo' };
@@ -181,7 +197,7 @@ try {
           attempt.reason = 'provider-unavailable';
         }
       }
-      if (!consoleSlot && independentDiscovery && (igdbOnly || turn % 2 === 1)) {
+      if (!rankedSlot && !consoleSlot && independentDiscovery && (igdbOnly || turn % 2 === 1)) {
         const attempt = { lane: 'igdb-storefront' };
         identityAttempts.push(attempt);
         identityQualification = 'deferred';
@@ -209,11 +225,8 @@ try {
           attempt.reason = 'provider-unavailable';
         }
       }
-      if (!qualifiedIdentity && !igdbOnly && process.env.CATALOGUE_HOSTED_DISCOVERY_ENRICH_ENABLED === 'true') {
-        const priority = Number.isFinite(scheduledAt) && turn % 2 === 0
-          ? process.env.CATALOGUE_DISCOVERY_PRIORITY_SLUG : undefined;
-        const current = pickNewIdentityCandidate(proposal, priority);
-        const first = priority && current?.slug !== priority ? await readRecentDiscoveryCandidate(sql, priority) ?? current : current;
+      if (!rankedSlot && !qualifiedIdentity && !igdbOnly && process.env.CATALOGUE_HOSTED_DISCOVERY_ENRICH_ENABLED === 'true') {
+        const first = pickNewIdentityCandidate(proposal);
         const next = first && proposal && pickNewIdentityCandidate({
           ...proposal, candidates: proposal.candidates.filter(row => row.slug !== first.slug && row.providerId !== first.providerId),
         });
@@ -251,7 +264,7 @@ try {
       let pairedReview;
       if (!igdbOnly && snapshotReceipt && source.nominal_slot &&
           process.env.VERDICT_PAIRED_MAPPING_REVIEW === 'evidence-v1' &&
-          !(qualifiedIdentity && /T(08|20):53:/.test(source.nominal_slot))) {
+          !qualifiedIdentity) {
         try {
           const {pairedReviewEnabled,reviewPublishedPair} = await import('./lib/paired-review-slot.mjs');
           if (pairedReviewEnabled(process.env,source.nominal_slot,sharedRawgLimit,
@@ -273,7 +286,8 @@ try {
           proposal_status: proposal ? 'persisted' : 'deferred', proposed_games: proposal?.candidates.length ?? 0,
             ...(proposal && { discovery_proposal: proposal, supplemental_proposals: proposal.candidates.filter(row => row.supplemental).length }),
             ...(identityQualification && { identity_qualification: identityQualification }),
-            ...(identityAttempts.length && { identity_attempt: identityAttempts[0], identity_attempts: identityAttempts }),
+            ...(identityAttempts.length && { identity_attempt: intake?.qualified[0]?.attempt ?? identityAttempts[0], identity_attempts: identityAttempts }),
+          ...(intake && { recent90:intake.coverage, admission_candidates:intake.qualified.map(x=>x.proof) }),
           ...(qualifiedIdentity && { qualified_identity: qualifiedIdentity }),
         }) }, strict: true });
       if (snapshotReceipt) {
@@ -282,12 +296,22 @@ try {
           const slot = await verifiedUpcomingSlot(sql, run.id, source, snapshotReceipt);
           if (slot) {
             appendFileSync(process.env.GITHUB_OUTPUT, 'verified_upcoming_slot=' + slot + '\n');
+            if (rankedSlot && slot.includes('T02:53:')) {
+              try {
+                const {pruneHistory}=await import('./lib/rotation-retention.mjs');
+                console.log(JSON.stringify({expiredRefreshReceipts:await pruneHistory(sql)}));
+              } catch {
+                console.error('::error::Refresh undo retention transaction failed');
+                process.exitCode=1;
+              }
+            }
             if (qualifiedIdentity && process.env.VERDICT_STOREFRONT_ADMISSION) {
               // Feed persistence has already succeeded. Never rewrite that receipt on a
               // later admission failure, or permit an ambiguous commit to be replayed.
               try {
-                const {admitStorefront}=await import('./lib/storefront-admission.mjs');
-                await admitStorefront(sql,run.id,source,qualifiedIdentity,identityAttempts[0]);
+                const {admitStorefront,admitBatch}=await import('./lib/storefront-admission.mjs');
+                if(intake) await admitBatch(sql,run.id,source,intake.qualified);
+                else await admitStorefront(sql,run.id,source,qualifiedIdentity,identityAttempts[0]);
               } catch {
                 console.error('::error title=Discovery admission stopped::Reconcile the stored reservation and publication receipt before any retry.');
                 process.exitCode=1;

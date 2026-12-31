@@ -38,3 +38,19 @@ test('reject expired evidence even with a more recent successful job',()=>{
   row.proof.observedAt=new Date(now-86400000).toISOString();
   assert.throws(()=>verifySteamDiscoveryReceipt(row,now),/Stale/);
 });
+
+test('admit verified future dates and preserve the Nintendo digest order',()=>{
+  const upcoming=proposal({release_date:'2027-01-02',release_status:'upcoming'});
+  assert.equal(verifySteamDiscoveryReceipt(upcoming,now).game.is_provisional,true);
+  const row=proposal();
+  const {slug,title,rawg_id,igdb_id,release_date,release_status,is_free,developer,publisher,header_image,cover_image,description,tags,genres}=row.proof.record;
+  const store={provider:'nintendo',id:'70010000000012',url:'https://www.nintendo.com/us/store/products/fixture-game-switch/',releaseDate:release_date,platform:'Nintendo Switch'};
+  const record={slug,title,rawg_id,igdb_id,steam_app_id:null,steam_url:null,release_date,release_status,is_free,
+    developer,publisher,header_image,cover_image,platforms:[store.platform],description,tags,genres,console_store:store};
+  const mappings=[['igdb','123'],['nintendo',store.id]];
+  const digest=createHash('sha256').update(JSON.stringify({mappings,record})).digest('hex');
+  row.proof={...row.proof,mappings,digest,record:{...record,console_store:Object.fromEntries(Object.entries(store).reverse())}};
+  assert.equal(verifySteamDiscoveryReceipt(row,now).game.steam_app_id,null);
+  row.proof.record.console_store.id='70010000000013';
+  assert.throws(()=>verifySteamDiscoveryReceipt(row,now));
+});

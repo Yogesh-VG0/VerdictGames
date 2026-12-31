@@ -12,9 +12,10 @@ const operator='10f15f968af22bb2131bd7d1c166a7c5a86e1e6a4e2065077c055376f1cd37fc
 // No manual dispatch, backfill, failed feed or provider-only preview is eligible.
 export function eligibleAdmission(env,slot,proof,attempt,now=Date.now()) {
   if(!env.VERDICT_STOREFRONT_ADMISSION || !slot || !proof ||
-     !/^\d{4}-\d\d-\d\dT(08|20):53:00\.000Z$/.test(slot) ||
-     !proof.record || attempt?.lane!=='igdb-storefront' || attempt.providerId!==proof.record?.igdb_id ||
-     attempt.slug!==proof.record.slug || proof.record.release_status!=='released') return false;
+     !/^\d{4}-\d\d-\d\dT(02|08|14|20):53:00\.000Z$/.test(slot) ||
+     !proof.record || attempt?.lane!==(proof.record.console_store?'igdb-nintendo':'igdb-storefront') || attempt.providerId!==proof.record?.igdb_id ||
+     attempt.slug!==proof.record.slug || (proof.record.release_status!=='released' &&
+       !(proof.record.release_status==='upcoming' && Date.parse(proof.record.release_date)>now))) return false;
   const {GITHUB_SHA:sha,VERDICT_VERCEL_HOME_CHUNK:chunk}=env;
   assert.ok(env.VERDICT_STOREFRONT_ADMISSION==='igdb-steam-v1:'+operator &&
     env.GITHUB_REPOSITORY==='Yogesh-VG0/VerdictGames' && env.GITHUB_REF==='refs/heads/main' &&
@@ -37,12 +38,15 @@ export async function reserveAdmission(sql,run,source,proof,generation) {
     const result=await tx`UPDATE public.scheduler_runs r SET metadata=jsonb_set(metadata,
       '{storefront_reservation}',to_jsonb(${generation}::text),true)
       WHERE r.id=${run} AND r.status='success' AND r.job_name='refresh-upcoming-snapshot'
-        AND r.metadata->>'nominal_slot'=${source.nominal_slot}
+        AND coalesce(r.metadata->>'nominal_slot',r.metadata->>'admission_slot')=${source.nominal_slot}
         AND r.metadata->>'github_run_id'=${source.github_run_id}
         AND r.metadata->'qualified_identity'=${tx.json(proof)}::jsonb
         AND NOT (r.metadata ? 'storefront_reservation')
         AND NOT EXISTS(SELECT FROM public.scheduler_runs s WHERE s.job_name=r.job_name
-          AND s.metadata->>'nominal_slot'=${source.nominal_slot} AND s.id<>r.id)
+          AND s.metadata->>'nominal_slot'=${source.nominal_slot} AND s.id<>coalesce((r.metadata->>'admission_parent')::uuid,r.id))
+        AND (SELECT count(*) FROM public.scheduler_runs d WHERE d.job_name=r.job_name
+          AND d.metadata ? 'storefront_reservation'
+          AND left(coalesce(d.metadata->>'nominal_slot',d.metadata->>'admission_slot'),10)=${source.nominal_slot.slice(0,10)})<10
         AND NOT EXISTS(SELECT FROM public.scheduler_runs s WHERE s.job_name=r.job_name
           AND s.metadata ? 'storefront_reservation'
           AND s.metadata->>'storefront_confirmation' IS DISTINCT FROM s.metadata->>'storefront_reservation')
@@ -128,9 +132,46 @@ export async function admitStorefront(sql,run,source,proof,attempt,env=process.e
     stage='acknowledgement';
     await acknowledgeAdmission(sql,saved);
     console.log(JSON.stringify({outcome:'confirmed-storefront-admission',slot,run,game:saved.id,generation:saved.generation}));
+    return true;
   } catch (error) {
     const code=['57014','25P04','55P03','40001'].includes(error?.code) ? error.code : undefined;
     console.error(JSON.stringify({outcome:'storefront-admission-stopped',stage,code}));
     throw error;
+  }
+}
+
+
+// The materializer consumes one immutable proposal per run ID. Additional
+// receipts attest individual completed qualifications, never a second feed.
+// They have no nominal_slot or snapshot_receipt and report zero feed writes.
+export async function admitBatch(sql,parent,source,qualified) {
+  const {intakeLimit}=await import('./popular-intake.mjs');
+  const slot=source.nominal_slot;
+  assert.ok(qualified.length<=intakeLimit(slot));
+  let prior=parent;
+  for (const [ordinal,{proof,attempt}] of qualified.entries()) {
+    if(!eligibleAdmission(process.env,slot,proof,attempt)) break;
+    if(ordinal) {
+      const rows=await sql.begin('isolation level serializable',async tx=>{
+        await tx.unsafe("SET LOCAL lock_timeout='200ms';SET LOCAL statement_timeout='1400ms';SET LOCAL transaction_timeout='4500ms'").simple();
+        return tx`INSERT INTO public.scheduler_runs(job_name,status,started_at,finished_at,rows_updated,metadata)
+          SELECT r.job_name,r.status,r.started_at,r.finished_at,0,
+          jsonb_build_object('admission_parent',r.id,'admission_ordinal',${ordinal}::int,
+          'admission_slot',r.metadata->>'nominal_slot','github_run_id',r.metadata->>'github_run_id',
+          'qualified_identity',r.metadata->'admission_candidates'->${ordinal}::int)
+          FROM public.scheduler_runs r JOIN public.scheduler_runs prev ON prev.id=${prior}
+          WHERE r.id=${parent} AND r.status='success' AND r.job_name='refresh-upcoming-snapshot'
+          AND r.metadata->>'nominal_slot'=${slot} AND r.metadata->>'github_run_id'=${source.github_run_id}
+          AND r.metadata->'admission_candidates'->${ordinal}::int=${tx.json(proof)}::jsonb
+          AND prev.metadata->>'storefront_confirmation'=prev.metadata->>'storefront_reservation'
+          AND (prev.id=r.id OR prev.metadata->>'admission_parent'=r.id::text)
+          AND NOT EXISTS(SELECT FROM public.scheduler_runs s WHERE s.job_name=r.job_name
+             AND s.metadata->>'admission_parent'=r.id::text AND s.metadata->>'admission_ordinal'=${String(ordinal)})
+          AND pg_try_advisory_xact_lock(1464297291,41603) RETURNING id`;
+      });
+      assert.equal(rows.length,1,'Missing or duplicate qualification');
+      prior=rows[0].id;
+    }
+    if(!await admitStorefront(sql,prior,source,proof,attempt)) break;
   }
 }

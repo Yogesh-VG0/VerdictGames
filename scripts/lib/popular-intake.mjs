@@ -1,0 +1,94 @@
+import {isPublicContentAllowed} from '../../src/lib/utils/public-safety.mjs';
+import {slugify} from '../../src/lib/utils/slug-format.mjs';
+import {discoveryFields} from './igdb-fallback.mjs';
+import {prepareIgdbStorefrontIdentity,pickNintendoCandidate,prepareNintendoDiscoveryIdentity} from './qualified-discovery-identity.mjs';
+import {hasOptionalMaintenanceFetchCapacity as room} from './maintenance-provider-budget.mjs';
+import {isInfrastructureDbError} from './scheduler-logger.mjs';
+
+export function intakeLimit(slot) {
+  return ({'02':3,'08':2,'14':3,'20':2})[slot?.slice(11,13)] ?? 0;
+}
+
+function steamId(game) {
+  return Number(game.websites?.map(w=>w.url?.match(/^https:\/\/store\.steampowered\.com\/app\/(\d+)(?:\/|$)/)?.[1]).find(Boolean)) || null;
+}
+
+export function rankIntake(games,rawg,ranks,now) {
+  const added = new Map(rawg.map(g=>[slugify(g.name??''),Number(g.added)||0]));
+  const chart = new Map(ranks.map((g,i)=>[g.appid,100-i]));
+  const unique = new Map(games.map(g=>[g.id,g]));
+  return [...unique.values()].filter(g=>g.id>0 && g.name && g.first_release_date>now-90*86400 &&
+      isPublicContentAllowed({title:g.name,description:g.summary??'',tags:(g.themes??[]).map(t=>t.name)}))
+    .map(game=>{
+      const slug=slugify(game.name),app=steamId(game);
+      const score=Math.log1p(game.total_rating_count||0)+Math.log1p(game.hypes||0)+
+        Math.log1p(added.get(slug)||0)+Math.log1p(chart.get(app)||0);
+      return {game,slug,app,score,released:game.first_release_date<=now};
+    }).sort((a,b)=>b.score-a.score || a.game.id-b.game.id);
+}
+
+// No catalogue write here. Only official cross-checked storefront identities
+// may subsequently pass the same origin, withdrawal, reservation and readback gates.
+export async function popularIntake(sql,slot,query,steamJson,rawg,attempts) {
+  const now=Math.floor(Date.now()/1000);
+  const fields=discoveryFields()+',total_rating_count,hypes,external_games.uid,external_games.external_game_source.name';
+  const read=(where,sort,limit)=>query('games',`fields ${fields}; where game_type = 0 & ${where}; sort ${sort} desc; limit ${limit};`);
+  if(!room('https://api.igdb.com',4)) throw Error('No intake allowance');
+  const recent=await read(`first_release_date > ${now-90*86400} & first_release_date <= ${now}`,'total_rating_count',100);
+  const fresh=await read(`first_release_date > ${now-3*86400} & first_release_date <= ${now}`,'hypes',50);
+  const next=await read(`first_release_date > ${now} & first_release_date < ${now+180*86400} & hypes >= 10`,'hypes',50);
+  let chart=[];
+  if(room('https://api.steampowered.com',2)) {
+    try { chart=(await steamJson(new URL('https://api.steampowered.com/ISteamChartsService/GetMostPlayedGames/v1/'))).response.ranks.slice(0,100); }
+    catch { attempts.push({reason:'charts-unavailable'}); }
+  }
+  const ranked=rankIntake([...recent,...fresh,...next],rawg,chart,now);
+  const candidates=ranked.map(({game,slug,app})=>({id:game.id,slug,app}));
+  const rows=await sql.begin('read only',async tx=>{
+    await tx.unsafe("SET LOCAL lock_timeout='250ms'; SET LOCAL statement_timeout='1400ms'").simple();
+    return tx`WITH pool AS (SELECT * FROM jsonb_to_recordset(${tx.json(candidates)}::jsonb) AS t(id int,slug text,app int))
+      SELECT p.id, EXISTS(SELECT FROM public.games g WHERE g.igdb_id=p.id AND g.is_adult IS FALSE AND
+        NOT EXISTS(SELECT FROM catalogue_mutation.scoped_withdrawal w WHERE w.game_id=g.id)
+        AND public.explore_public_content_allowed(g.tags,g.genres,g.description,g.title)) AS present,
+        EXISTS(SELECT FROM public.games g WHERE g.slug=p.slug OR g.steam_app_id=p.app OR g.igdb_id=p.id)
+        OR EXISTS(SELECT FROM catalogue_mutation.slug_owner o WHERE o.slug=p.slug) AS claimed
+      FROM pool p`;
+  });
+  const [history]=await sql`SELECT array_agg(DISTINCT (a->>'providerId')::int) AS recent
+    FROM public.scheduler_runs r CROSS JOIN LATERAL jsonb_array_elements(r.metadata->'identity_attempts') a
+    WHERE r.job_name='refresh-upcoming-snapshot' AND r.started_at>now()-interval '23 hours'
+    AND a->>'reason' IN ('steam-identity','steam-early-access','company-evidence','release-date-conflict',
+      'source-identity-or-ownership','official-store-or-identity-unverified') AND a->>'providerId' ~ '^[0-9]{1,9}$'`;
+  const retry=new Set(history?.recent??[]);
+  const status=new Map(rows.map(r=>[r.id,r]));
+  const top=ranked.filter(r=>r.released).slice(0,50);
+  const missing=top.filter(r=>!status.get(r.game.id)?.present);
+  const coverage={sample:top.length,present:top.length-missing.length,
+    games:top.map(({game,slug})=>({id:game.id,slug,present:status.get(game.id)?.present===true}))};
+  const qualified=[];
+  const queue=new Set([...missing,...ranked.filter(r=>!r.released || r.game.first_release_date>=now-2*86400),...ranked]);
+  for(const {game,slug,app} of queue) {
+    if(qualified.length>=intakeLimit(slot)) break;
+    if(status.get(game.id)?.present) continue;
+    const attempt={slug,providerId:game.id,lane:app?'igdb-storefront':'igdb-nintendo'};
+    attempts.push(attempt);
+    if(retry.has(game.id)){attempt.reason='retry-after-23h';continue;}
+    if(status.get(game.id)?.claimed!==false || ranked.filter(r=>r.slug===slug || (app && r.app===app)).length!==1){
+      attempt.reason='duplicate-or-claimed';continue;
+    }
+    try {
+      let proof;
+      if(app) proof=await prepareIgdbStorefrontIdentity(sql,game,{onDeferred:why=>{attempt.reason=why;}});
+      else if(process.env.CATALOGUE_HOSTED_DISCOVERY_CONSOLE_STOREFRONT==='true' && room('https://www.nintendo.com')) {
+        const match=await pickNintendoCandidate(sql,[game],0);
+        if(match) proof=await prepareNintendoDiscoveryIdentity(sql,game,match.url);
+      }
+      if(proof) qualified.push({proof,attempt});
+      else attempt.reason??='official-store-or-identity-unverified';
+    } catch(error) {
+      if(isInfrastructureDbError(error)) throw error;
+      attempt.reason='provider-unavailable';
+    }
+  }
+  return {coverage,qualified};
+}

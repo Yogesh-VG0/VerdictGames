@@ -426,7 +426,6 @@ jobs:
           VERDICT_EDITORIAL_COLLECTIONS: ${{ needs.resolve.outputs.job == 'seed-curated-lists' && steps.slot.outputs.claimed == 'true' && vars.VERDICT_EDITORIAL_COLLECTIONS || '' }}
           VERDICT_CALENDAR_EVENTS: ${{ needs.resolve.outputs.job == 'refresh-upcoming-snapshot' && steps.slot.outputs.claimed == 'true' && vars.VERDICT_CALENDAR_EVENTS || '' }}
           VERDICT_STOREFRONT_ADMISSION: ${{ needs.resolve.outputs.job == 'refresh-upcoming-snapshot' && steps.slot.outputs.claimed == 'true' && vars.VERDICT_STOREFRONT_ADMISSION || '' }}
-          CATALOGUE_DISCOVERY_PRIORITY_SLUG: ${{ vars.CATALOGUE_DISCOVERY_PRIORITY_SLUG }}
           VERDICT_VERCEL_HOME_CHUNK: ${{ vars.VERDICT_VERCEL_HOME_CHUNK }}
           CATALOGUE_VERCEL_ROTATION: ${{ vars.CATALOGUE_VERCEL_ROTATION }}
           CATALOGUE_PAIR_POLICY_ENABLED: ${{ vars.CATALOGUE_PAIR_POLICY_ENABLED }}

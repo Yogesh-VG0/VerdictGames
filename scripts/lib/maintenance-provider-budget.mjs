@@ -34,9 +34,15 @@ export const admittedRotation = rotationBudget(process.env);
 // reservation, slot or ownership proof is missing.
 export const sharedRawgLimit = rawgSlotLimit(process.env,job);
 const ordinary = job && providerBudgets[job];
-const budget = admittedRotation ?? (sharedRawgLimit ? {...ordinary, rawg:sharedRawgLimit} : ordinary);
+// Reuse only the idle discovery allowance during held, claimed slots.
+const heldIntake = job==='refresh-upcoming-snapshot' && sharedRawgLimit &&
+  process.env.CATALOGUE_SCOPED_PUBLICATION_HOLD==='true' && process.env.VERDICT_STOREFRONT_ADMISSION &&
+  process.env.CATALOGUE_ROTATION_CLAIMED==='true';
+const budget = admittedRotation ?? (sharedRawgLimit ? {...ordinary, rawg:sharedRawgLimit,
+  ...(heldIntake && {steam:12,igdb:6,nintendo:3})} : ordinary);
 const counts = {};
 const blocked = new Set();
+const rejectedKeys=new Set();
 
 function attemptLimit(provider) {
   return budget[provider] ?? (provider === 'other' ? 100 : 0);
@@ -49,7 +55,7 @@ export function hasOptionalMaintenanceFetchCapacity(input, attempts = 1) {
 }
 
 export function readMaintenanceBudget() {
-  return job && providerBudgets[job] ? { ...(sharedRawgLimit && {rawg_slot_limit:sharedRawgLimit}), provider_attempts: { ...counts }, budget_exhausted: [...blocked] } : null;
+  return job && providerBudgets[job] ? { ...(sharedRawgLimit && {rawg_slot_limit:sharedRawgLimit}), provider_attempts: { ...counts }, budget_exhausted: [...blocked], ...(rejectedKeys.size && {rejected_keys:[...rejectedKeys]}) } : null;
 }
 
 if (budget) {
@@ -62,7 +68,12 @@ if (budget) {
       throw new Error(`Maintenance request budget reached for ${provider}`);
     }
     counts[provider] = count + 1;
-    return baseFetch(input, sharedRawgLimit && provider==='rawg' ? {...init,redirect:'error'} : init);
+    const response=await baseFetch(input, sharedRawgLimit && provider==='rawg' ? {...init,redirect:'error'} : init);
+    if ([401,403].includes(response.status) && ['rawg','igdb'].includes(provider)) {
+      console.warn('::warning::Provider authentication rejected for '+provider);
+      rejectedKeys.add(provider);
+    }
+    return response;
   };
   process.on('exit', () => {
     const summary = JSON.stringify({ job, fetchAttempts: counts, budgetExhausted: [...blocked] });
