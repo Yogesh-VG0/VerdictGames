@@ -399,6 +399,7 @@ jobs:
         env:
           JOB: ${{ needs.resolve.outputs.job }}
           AUTOMATIC_SLOT: ${{ needs.resolve.outputs.slot }}
+          REVIEW_EVIDENCE: ${{ steps.pressure.outputs.review_evidence }}
           DISCOVERY_PROVIDER: ${{ steps.rawg_health.outputs.discovery_provider }}
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
           RAWG_API_KEY: ${{ secrets.RAWG_API_KEY }}

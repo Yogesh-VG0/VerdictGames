@@ -7,6 +7,8 @@ import { selectLandscapeArtwork } from "../../src/lib/utils/artwork-policy.mjs";
 import { slugify } from "../../src/lib/utils/slug-format.mjs";
 import { readQualifiedSteamPortrait } from "./steam-portrait-artwork.mjs";
 import { developerSlug } from "../../ops/catalogue/database/catalogue-d1.mjs";
+import {sameTitle} from '../../src/lib/utils/provider-title.mjs';
+import {companyEvidence,soleApp,fullDateAgreement,isHeld} from './steam-intake-policy.mjs';
 import {igdbRoleNames} from '../../src/lib/external/catalogue-credits.mjs';
 import { igdbEssentialRecord } from "../../src/lib/external/igdb-record.mjs";
 import { metroidRavenousRelease } from "../../src/lib/utils/reviewed-nintendo-release.mjs";
@@ -345,6 +347,7 @@ function igdbStorefrontIdentity(game, now) {
 // IGDB supplies the edition and its storefront link. Steam must independently
 // confirm that exact app before the private proposal enters the publish queue.
 export async function prepareIgdbStorefrontIdentity(sql, game, {
+  pool, onEvidence=()=>{},
   readStore = readSteam, hasCapacity = hasOptionalMaintenanceFetchCapacity, now = new Date(), onDeferred = () => {},
 } = {}) {
   const defer = reason => { onDeferred(reason); return null; };
@@ -357,19 +360,27 @@ export async function prepareIgdbStorefrontIdentity(sql, game, {
     return defer('igdb-identity');
   }
   const { metadata, slug, appId } = identity;
+  if(pool && (isHeld(game.id,appId) || game.version_parent || game.parent_game || !soleApp(pool,game.id,appId)))
+    return defer('held-edition-or-shared-app');
   if (!hasCapacity(steamOrigin, 1)) return defer('provider-budget');
   const steam = await readStore(appId, true);
   if (steam?.steam_appid !== appId || steam.type !== 'game' || steam.platforms?.windows !== true ||
-      slugify(steam.name ?? '') !== slug || !Array.isArray(steam.content_descriptors?.ids) ||
+      (pool ? steam.fullgame?.appid || !sameTitle(game.name,steam.name) : slugify(steam.name ?? '') !== slug) ||
+      !Array.isArray(steam.content_descriptors?.ids) ||
       hasSteamAdultOnlyDescriptor(steam, appId)) return defer('steam-identity');
   if (inEarlyAccess(steam)) return defer('steam-early-access');
-  if (!confirmedRole(game,steam,'developer') || !confirmedRole(game,steam,'publisher')) {
-    return defer('company-evidence');
-  }
   const release = steam.release_date;
   const steamDay = /^[A-Za-z]{3}\s+\d{1,2},\s+\d{4}$/.test(release?.date ?? '') ? new Date(release.date + ' UTC') : null;
-  if (!steamDay || !Number.isFinite(+steamDay) || steamDay.toISOString().slice(0, 10) !== metadata.release_date ||
-      release.coming_soon !== (metadata.release_status === 'upcoming')) return defer('release-date-conflict');
+  const steamDate=steamDay && Number.isFinite(+steamDay)?steamDay.toISOString().slice(0,10):null;
+  const released=Boolean(pool) && metadata.release_status==='released';
+  const companies=companyEvidence(game,steam);
+  if(pool) onEvidence({igdbDate:metadata.release_date,steamDate,dateSource:'igdb',companies});
+  if(released ? !companies.matched : !confirmedRole(game,steam,'developer') || !confirmedRole(game,steam,'publisher'))
+    return defer('company-evidence');
+  if(!steamDate || steamDay.getUTCDate()!==Number(release.date.split(/\s+/)[1].replace(',','')) ||
+      release.coming_soon !== (metadata.release_status==='upcoming') ||
+      (released ? !fullDateAgreement(game,metadata,steamDay,now) : steamDate!==metadata.release_date))
+    return defer('release-date-conflict');
   const record = { slug, title: metadata.title, rawg_id: null, igdb_id: metadata.igdb_id, steam_app_id: appId,
     steam_url: metadata.steam_url, release_date: metadata.release_date, release_status: metadata.release_status,
     is_free: typeof steam.is_free === 'boolean' ? steam.is_free : null, developer: metadata.developer,

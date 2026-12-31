@@ -68,7 +68,7 @@ export async function reviewReadiness({paging,probe,usage,now=Date.now()}) {
   } catch { return false; }
 }
 
-async function automaticReviewReady() {
+async function automaticReviewReady(observe) {
   let stage='rolling transfer reservation';
   try {
     const {fits}=await import('./lib/review-allowance.mjs');
@@ -83,7 +83,7 @@ async function automaticReviewReady() {
       if(!measured){console.warn('Steam review project transfer unavailable or over budget');return false;}
     }
     stage='paging';
-    if(!await reviewPaging(process.env.SUPABASE_METRICS_API_KEY))return false;
+    if(!await reviewPaging(process.env.SUPABASE_METRICS_API_KEY,{observe}))return false;
     stage='database probe';
     if(!await probeDatabase()) {console.warn('Steam review database probe rejected load or recent timeouts');return false;}
     return true;
@@ -133,7 +133,11 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     probe: probeDatabase,
     now: Date.now(),
   });
-  const reviewReady=reviewRequested && await automaticReviewReady();
+  const rates=[];
+  const reviewReady=reviewRequested && await automaticReviewReady(r=>rates.push(
+    [r.swapInPerSecond,r.swapOutPerSecond,r.majorFaultsPerSecond]));
+  if(reviewRequested && process.env.GITHUB_OUTPUT)
+    appendFileSync(process.env.GITHUB_OUTPUT,'review_evidence='+JSON.stringify({ready:reviewReady,rates})+'\n');
   if (reviewRequested && !reviewReady)
     console.warn('::warning::Hourly Steam review rotation deferred. Check project egress, live paging, recent timeouts and database probe.');
   if (!verdict.runJob) {

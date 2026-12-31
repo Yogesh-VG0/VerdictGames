@@ -2,6 +2,7 @@ import {execFileSync} from 'node:child_process';
 import {appendFileSync,readFileSync,writeFileSync,mkdtempSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {reviewLines} from './lib/steam-week.mjs';
 import {actions,transitions,forecast} from './lib/autonomy.mjs';
 import {readMonitor,firstWeek} from './lib/monitor-data.mjs';
 import {connectDb,closeDb} from './lib/db-connect.mjs';
@@ -97,6 +98,7 @@ async function main(){
         s?(s.sizes.total/1e6).toFixed(2):'not measured',s?JSON.stringify(s.feeds):'not measured'].join(' | ')+' |');
     }
     lines.push('','ISR writes not measured by the billing client.','Database growth by table (bytes):',JSON.stringify(state.growth??'not measured'));
+    lines.push(...reviewLines(week));
     summary(lines.join('\n'));
     writeFileSync('january-8.md',lines.join('\n'));
   }

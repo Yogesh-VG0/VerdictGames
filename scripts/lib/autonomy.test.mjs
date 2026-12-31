@@ -82,3 +82,63 @@ test('multiple credits are compared by role, editions stay out, a single matchin
   const child={id:3,name:'Example',first_release_date:100};
   assert.deepEqual(rankIntake([{...child,parent_game:4},{...child,id:5,version_parent:1}],[],[],110),[]);
 });
+
+import {prepareIgdbStorefrontIdentity} from './qualified-discovery-identity.mjs';
+import {readDiscoveryReadiness} from './vercel-discovery-readiness.mjs';
+import {heldIntake,isHeld} from './steam-intake-policy.mjs';
+import {reviewLines} from './steam-week.mjs';
+
+test('automatic Steam intake requires exact ownership, title, full dates and a role in common',async()=>{
+  const date=Date.parse('2026-12-03')/1000;
+  const game={id:90421,slug:'fixture-quest',game_type:0,name:'Fixture Quest',first_release_date:date,
+    release_dates:[{date,date_format:{format:'YYYYMMDD'},status:{name:'Full Release'}}],
+    summary:'A dated storefront fixture.',platforms:[{name:'PC (Microsoft Windows)'}],
+    screenshots:[{image_id:'sc123',width:1920,height:1080}],cover:{image_id:'co123'},
+    involved_companies:[{developer:true,company:{name:'Alpha'}},{publisher:true,company:{name:'Beta'}}],
+    websites:[{url:'https://store.steampowered.com/app/23560/'}]};
+  const steam={steam_appid:23560,type:'game',platforms:{windows:true},name:game.name,
+    developers:['Alpha Co., Ltd.'],publishers:['Other'],genres:[],content_descriptors:{ids:[]},
+    release_date:{date:'Dec 2, 2026',coming_soon:false}};
+  let evidence;
+  const attempt=(s={},g={},others=[],found=false)=>{
+    const candidate={...game,...g};
+    const sql={begin:async(_,fn)=>fn(Object.assign(async()=>[{found}],{json:v=>v}))};
+    return prepareIgdbStorefrontIdentity(sql,candidate,{pool:[candidate,...others],now:new Date('2026-12-31'),
+      readStore:async()=>({...steam,...s}),onEvidence:x=>{evidence=x;},hasCapacity:()=>true});
+  };
+  const proof=await attempt();
+  assert.equal(proof.record.release_date,'2026-12-03');
+  assert.equal(evidence.steamDate,'2026-12-02');
+  assert.deepEqual(evidence.companies.publisher.unmatchedSteam,['Other']);
+  assert.deepEqual(evidence.companies.publisher.unmatchedIgdb,['Beta']);
+  assert.ok(await attempt({developers:['Other'],publishers:['Beta S.L.']}));
+  for(const bad of [{steam_appid:123},{name:'Different'},{release_date:{date:'Dec 1, 2026',coming_soon:false}},
+    {developers:['Beta'],publishers:['Alpha']},{genres:[{id:70}]},{content_descriptors:{ids:[3]}},{fullgame:{appid:14}}])
+    assert.equal(await attempt(bad),null);
+  for(const bad of [{version_parent:2},{parent_game:3},{game_status:{status:'Early Access'}},{id:343335}])
+    assert.equal(await attempt({},bad),null);
+  assert.equal(await attempt({}, {},[{...game,id:8,version_parent:9}]),null);
+  assert.equal(await attempt({}, {},[{id:8,external_games:[{uid:'23560',external_game_source:{name:'Steam'}}]}]),null);
+  assert.equal(await attempt({}, {},[],true),null);
+  const tx=async strings=>{
+    const query=strings.join('?');
+    if(query.includes('pg_get_functiondef'))return [{owner:'catalogue_discovery_materializer',operator:true,restricted:true,api:false}];
+    if(query.includes('AS proof'))return [{proof,clock:new Date(),finished_at:new Date()}];
+    assert.match(query,/scoped_withdrawal WHERE game_id=/);
+    return [{frozen:true,allowed:true,collision:true}];
+  };
+  tx.unsafe=()=>({simple:async()=>{}});
+  await assert.rejects(readDiscoveryReadiness({begin:(_,fn)=>fn(tx)},'withdrawn'),/withdrawal/);
+});
+
+test('January report separates passed, deferred and absent observations and includes the seven holds',()=>{
+  const slot='2027-01-01T03:13:00.000Z';
+  const lines=reviewLines([{reviews:[
+    {slot,status:'success',written:4,evidence:{ready:true,rates:[[3,1,2],[1,1,1]]}},
+    {slot,evidence:{ready:false,rates:[[15,3,70]]}},{slot,status:'deferred'},{slot,status:'error'},{slot}
+  ]}]).join('\n');
+  assert.match(lines,/passed 1, deferred 2, failed 1, unknown 1/);
+  assert.match(lines,/15.00 \/ 3.00 \/ 70.00/);
+  assert.deepEqual(heldIntake.map(r=>r[0]),[6,20,36,41,44,46,50]);
+  for(const [,id,name] of heldIntake){assert.ok(isHeld(id));assert.ok(lines.includes(name));}
+});
