@@ -18,7 +18,7 @@ export function upcomingCard(item:RawgListGameItem):Game {
   const releaseTiming=item.releaseTiming ?? resolveReleaseTiming(item.released,{upcoming:true,tba:item.tba || oldEarlyAccessDate});
   return {
     id:item.catalogueId || `rawg-${item.rawgId}`,slug:item.slug,title:item.name,rawgId:item.rawgId,
-    coverImage:item.image || '',headerImage:item.image || '',screenshots:[],
+    coverImage:item.image || '',headerImage:item.landscapeImage || item.image || '',screenshots:[],
     platforms:normalizePlatforms(item.platforms),genres:item.genres,tags:item.tags || [],
     developer:'',publisher:'',releaseDate:oldEarlyAccessDate?'':item.released || '',
     releaseDateTba:releaseTiming.precision==='tba',releaseTiming,
@@ -73,7 +73,7 @@ export function mergeUpcomingCards(local:Game[],discovered:Game[],state:SearchGa
 
 /** Keep provider cache reads outside per-filter response caches. */
 const readBrowseUpcoming = coalesceCatalogueRead(() => boundedHomepageRead(3500, () =>
-  loadExplore('best-of-year', 1, 1000, undefined, 'action', 'oldest', '', undefined, { snapshotOnly: true })));
+  loadExplore('best-of-year', 1, 1000, undefined, 'action', 'oldest', '', undefined, { snapshotOnly: true, dateBrowse: true })));
 
 export async function loadUpcomingSearch(state:SearchGamesState,localRead:Promise<{cards?:Game[];totalIsExact:boolean}>):Promise<PaginatedResponse<Game>> {
   const [local,discovery]=await Promise.allSettled([localRead,readBrowseUpcoming()]);

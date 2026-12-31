@@ -13,7 +13,7 @@ import { formatReleaseTiming } from '@/lib/utils/release-timing';
 import { growthEvidence } from '@/lib/utils/growth-caption';
 import CardActivity from "./CardActivity";
 
-type RenderedGameCard = Omit<GameCardData, "verdictSummary"> & Partial<Pick<GameCardData, "verdictSummary">>;
+type RenderedGameCard = { headerImage?: string } & Omit<GameCardData, "verdictSummary"> & Partial<Pick<GameCardData, "verdictSummary">>;
 
 interface GameCardProps {
   game: RenderedGameCard & { reviewCount?: number; currentPlayers?: number; steamReviewCount?: number };
@@ -146,7 +146,7 @@ export default function GameCard({
         className="group game-row text-xs tabular-nums text-secondary hover:bg-surface-2 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent">
         {position != null && <span className="result-index text-center">{position}</span>}
         <div className="result-cover catalogue-poster-frame relative overflow-hidden rounded-md bg-surface-2">
-          <OrientedCardImage image={game.coverImage} title={game.title} layout="portrait" sizes="48px" priority={priority} />
+          <OrientedCardImage image={game.coverImage} wideArt={game.headerImage || game.coverImage} title={game.title} layout="portrait" sizes="48px" priority={priority} />
         </div>
         <span className="result-title min-w-0">
           <span className="block text-sm font-semibold text-foreground [overflow-wrap:anywhere] group-hover:underline sm:text-base">{title}</span>
@@ -185,7 +185,7 @@ export default function GameCard({
           )}
         >
           <div className="relative catalogue-poster-frame overflow-hidden">
-            <OrientedCardImage layout="portrait" belowHero={belowHero} image={game.coverImage} title={game.title}
+            <OrientedCardImage layout="portrait" belowHero={belowHero} image={game.coverImage} wideArt={game.headerImage || game.coverImage} title={game.title}
               alt=""
               sizes="(max-width: 640px) 88vw, (max-width: 1024px) 320px, 360px"
               priority={priority}
@@ -253,7 +253,7 @@ export default function GameCard({
         )}
       >
         <div className="relative catalogue-poster-frame overflow-hidden">
-          <OrientedCardImage layout="portrait" belowHero={belowHero} image={game.coverImage} title={game.title}
+          <OrientedCardImage layout="portrait" belowHero={belowHero} image={game.coverImage} wideArt={game.headerImage || game.coverImage} title={game.title}
             alt=""
             sizes={belowHero
               ? "(min-width: 1024px) 240px, (min-width: 768px) 224px, (min-width: 640px) 208px, 176px"

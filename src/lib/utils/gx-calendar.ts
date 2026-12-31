@@ -1,3 +1,4 @@
+import { gxAsset } from './artwork';
 import type { GXCalendarEntry } from "@/lib/external/gxcorner";
 import type { CalendarGame, Game, GXCalendarGame } from "@/lib/types";
 import { getDiscoveryCanonicalTitle } from "@/lib/utils/discovery";
@@ -541,7 +542,7 @@ export function mapGXCalendarEntry(entry: GXCalendarEntry): GXCalendarGame {
   return {
     title: entry.game.title,
     slug: entry.game.slug,
-    cover: entry.game.imageCoverVertical?.url ?? null,
+    cover: gxAsset(entry.game.imageCoverVertical?.url,true) ?? gxAsset(entry.game.imageCoverHorizontal?.url),
     releaseDate: entry.release,
     originalReleaseDate: entry.game.releaseDate ?? null,
     hotGame: entry.hotGame ?? false,

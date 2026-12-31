@@ -6,6 +6,19 @@ export function artworkTitleKey(title: string): string {
   return title.toLowerCase().replace(/\s+\(archetype entertainment\)$/i, '').normalize('NFKD').replace(/[^a-z0-9]/g, '');
 }
 
+// GX uses opaque filenames for both orientations. Only the vertical field
+// receives this fragment, which browsers never send to the image server.
+export function gxAsset(value?: string | null, vertical=false): string | null {
+  if (!value) return null;
+  try {
+    const u = new URL(value);
+    if (u.origin !== 'https://proxy.gxcorner.games' || u.username || u.password ||
+        !u.pathname.startsWith('/resizer/assets/')) return null;
+    u.hash = vertical ? 'gx-vertical' : '';
+    return u.href;
+  } catch { return null; }
+}
+
 /** URL shape is evidence of asset type, never proof of rights or pixel quality. */
 export function isPortraitArtwork(url: string | null | undefined): boolean {
   if (!url) return false;
@@ -13,7 +26,7 @@ export function isPortraitArtwork(url: string | null | undefined): boolean {
     const parsed = new URL(url);
     return !parsed.username && !parsed.password && !parsed.port && parsed.protocol === 'https:' && (
       parsed.hostname === 'images.igdb.com' && /^\/igdb\/image\/upload\/t_cover_(?:big|small)(?:_2x)?\/[a-z0-9]+\.(?:jpg|png|webp)$/i.test(parsed.pathname)
-      || isSteamPortraitArtwork(url)
+      || isSteamPortraitArtwork(url) || (parsed.hash === '#gx-vertical' && gxAsset(url,true) === url)
     );
   } catch { return false; }
 }

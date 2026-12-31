@@ -64,6 +64,9 @@ const entries = new Map<number, { title: string; source: string; developer?: str
 ]);
 
 export function reviewedUpcomingArtwork(rawgId: number, title: string) {
+  // RAWG 984070 links exodusgame.com, the same RPG from Archetype.
+  // Retain the provider name on display and share only reviewed artwork.
+  if (rawgId === 984070 && title === 'Exodus (2026)') return {...entries.get(973389)!,title};
   const entry = entries.get(rawgId);
   return entry?.title === title ? entry : undefined;
 }

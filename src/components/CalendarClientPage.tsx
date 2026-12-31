@@ -26,7 +26,7 @@ import { ChevronDown, ChevronLeft, ChevronRight, ArrowUpRight, SlidersHorizontal
 function CalendarArtwork({ game, priority }: { game: CalendarGame; priority: boolean }) {
   return (
     <div className="catalogue-poster-frame relative w-16 shrink-0 self-start overflow-hidden rounded-lg bg-surface-2 sm:w-20">
-      <OrientedCardImage priority={priority} layout="portrait" image={game.coverImage ?? null}
+      <OrientedCardImage priority={priority} layout="portrait" image={game.coverImage ?? null} wideArt={game.headerImage || game.coverImage}
         title={game.title} alternate={game.headerImage ?? undefined} sizes="(max-width: 639px) 64px, 80px" />
     </div>
   );

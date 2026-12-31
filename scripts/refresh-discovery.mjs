@@ -36,7 +36,7 @@ async function refresh(){
     const now=Math.floor(Date.now()/1000);
     const events=[];
     for(const [op,order] of [['>=','asc'],['<','desc']]){
-      events.push(...await igdb('events',`fields name,start_time,end_time,live_stream_url,games.name,games.cover.image_id; where start_time ${op} ${now}; sort start_time ${order}; limit 20;`));
+      events.push(...await igdb('events',`fields name,start_time,end_time,live_stream_url,description,event_logo.image_id,event_networks.url,games.name,games.cover.image_id; where start_time ${op} ${now}; sort start_time ${order}; limit 20;`));
     }
     const items=showcases(events);
     if(!items.length) throw Error();
@@ -47,12 +47,14 @@ async function refresh(){
         and not exists(select from catalogue_mutation.scoped_withdrawal d where d.game_id=g.id)` : [];
     for(const item of items){
       const games=events.find(event=>event.id===item.id)?.games??[];
-      item.links=games.flatMap(game=>{
+      item.links=games.filter(g=>g.name?.trim()).slice(0,12).flatMap(game=>{
+        const image=/^[a-z0-9]{2,24}$/i.test(game.cover?.image_id??'') ? 'https://images.igdb.com/igdb/image/upload/t_cover_big/'+game.cover.image_id+'.jpg' : null;
         const matches=featured.filter(row=>row.igdb_id===game.id && row.title.trim().toLowerCase()===game.name?.trim().toLowerCase());
         const row=matches.length===1?matches[0]:null;
+        if (!row) return image && !matches.length ? [{name:game.name,slug:null,image}] : [];
         const path=row && catalogueIdentityPath('/game/'+row.slug);
         return path && !isWithdrawn(createHash('sha256').update(path).digest('hex'))
-          ? [{name:game.name,slug:row.slug,image:/^[a-z0-9]+$/i.test(game.cover?.image_id??'') ? `https://images.igdb.com/igdb/image/upload/t_cover_big/${game.cover.image_id}.jpg` : row.cover_image}]:[];
+          ? [{name:game.name,slug:row.slug,image:image || row.cover_image}]:[];
       });
     }
     phase = 'detail selection';

@@ -5,9 +5,9 @@ import { useCallback, useState } from 'react';
 import GradientText from './ui/GradientText';
 import { ChevronDown, LayoutGrid, CalendarDays, CalendarRange, Heart, Trophy, Sparkles, Shapes, TrendingUp, Users, Building2, Gem, MessagesSquare, Star, Medal, Check } from 'lucide-react';
 import type { RawgListType } from '@/lib/api';
-import { EXPLORE_GENRES, discoveryGroups, discoveryLink } from '@/lib/utils/explore-filters';
+import { discoveryGroups, discoveryLink } from '@/lib/utils/explore-filters';
 import Sheet from '@/components/ui/Sheet';
-import { PLATFORM_FILTER_OPTIONS, platformFilterIcon } from './ui/PlatformIcon';
+import { EXPLORE_GENRES } from '@/lib/utils/explore-filters';
 import { cn } from '@/lib/utils';
 
 export const TABS = [
@@ -30,7 +30,7 @@ type CollectionGroup = {
 
 function collectionGroups({ platform, activeTab, sort, activity, activeHref = '/explore', scopedHref = href => href }: Scope) {
   const charts = process.env.NEXT_PUBLIC_VERDICT_CHARTS === '1';
-  const mobileStore = platform === 'Android' || platform === 'iOS';
+
   const chartLinks = discoveryGroups({ platform }, charts).flatMap(group => group.links).map(({ label, href }) => {
     const target = new URLSearchParams(href.split('?')[1]);
     const active = !activeTab && !!sort && target.get('sort') === sort &&
@@ -48,46 +48,33 @@ function collectionGroups({ platform, activeTab, sort, activity, activeHref = '/
     const href = '/explore?type=' + tab.id;
     return { label: tab.label, href: active ? activeHref : discoveryLink(href, platform), active };
   });
-  const platformLinks = PLATFORM_FILTER_OPTIONS
-    .filter(({ value }) => !['highest-rated', 'hidden-gems', 'most-reviewed'].includes(sort ?? '') || !['iOS', 'Android'].includes(value))
-    .map(({ value, label }) => {
-      const params = new URLSearchParams(activeHref.includes('collection=features')?'':activeHref.split('?')[1]);
-      params.delete('page');
-      params.delete('after');
-      if (value === 'All') params.delete('platform');
-      else params.set('platform', value);
-      return {
-        label: value === 'All' ? 'All platforms' : activeTab ? value : label,
-        href: params.size ? '/explore?' + params : '/explore',
-        active: false, platform: value, selected: (platform || 'All') === value,
-      };
-    });
+  const byLabel = (labels:string[]) => [...tabs,...chartLinks].filter(item=>labels.includes(item.label));
   const groups: CollectionGroup[] = [
-    { title: 'Discover', links: [
+    {title:'Popular', links:byLabel(['Most Played','Trending Up','Most Reviewed'])},
+    {title:'Top Rated', links:byLabel(['Verdict Picks','All-Time Top 250','Highest Rated','Hidden Gems','Best of the Year'])},
+    {title:'Releases', links:[
+      ...byLabel(['Most Anticipated','Hot New Releases','Upcoming by date']),
+      {label:'Popular Coming Soon',href:confirmed?activeHref:discoveryLink('/explore?type=best-of-year&sort=confirmed',platform),active:confirmed},
+      {label:'This Week',href:'/calendar?range=week',active:false},
+      {label:'Last 30 Days',href:'/calendar?range=last30',active:false},
+    ]},
+    {title:'Genres', links:Object.entries(EXPLORE_GENRES).map(([slug, label]) => {
+      const active = activeTab === 'genre' && (new URLSearchParams(activeHref.split('?')[1]).get('genre') || 'action') === slug;
+      return { label, href: active ? activeHref : discoveryLink('/explore?type=genre&genre=' + slug, platform), active };
+    })},
+    {title:'More', links:[
       {label:'Game features',href:'/explore?collection=features',active:activeHref.includes('collection=features')},
-      ...chartLinks.filter(link => link.href.startsWith('/explore') && link.label !== 'Upcoming by date'),
-      ...tabs.filter(tab => ['By Genre', 'All-Time Top 250'].includes(tab.label)),
-    ] },
-    { title: 'Releases', links: [
-      ...tabs.filter(tab => !['By Genre', 'All-Time Top 250'].includes(tab.label)),
-      { label: 'Popular Coming Soon', href: confirmed ? activeHref : discoveryLink('/explore?type=best-of-year&sort=confirmed', platform), active: confirmed },
-      ...chartLinks.filter(link => link.label === 'Upcoming by date'),
-      { label: 'Events', href: '/events', active: false },
-      { label: 'This Week', href: '/calendar?range=week', active: false },
-      { label: 'Last 30 Days', href: '/calendar?range=last30', active: false },
-    ] },
-    { title: 'Platforms', links: platformLinks },
-    ...(charts ? [{ title: 'Studios', links: chartLinks.filter(link => link.href === '/developers') }] : []),
-    ...(mobileStore && charts ? [{
-      title: 'More charts · All platforms',
-      links: discoveryGroups({ platform: '' }, true)
-        .flatMap(group => group.links)
-        .filter(link => ['highest-rated', 'hidden-gems', 'most-reviewed'].includes(
-          new URLSearchParams(link.href.split('?')[1]).get('sort') ?? ''))
-        .map(link => ({ ...link, active: false })),
-    }] : []),
+      {label:'Events',href:'/events',active:false},
+      ...byLabel(['Game developers']),
+    ]},
   ];
-  return groups;
+  if (charts && ['Android','iOS'].includes(platform)) {
+    for(const link of discoveryGroups({platform:''},true).flatMap(g=>g.links)){
+      if(['Highest Rated','Hidden Gems','Most Reviewed'].includes(link.label) && !groups.some(g=>g.links.some(x=>x.label===link.label)))
+        groups[link.label==='Most Reviewed'?0:1].links.push({...link,active:false});
+    }
+  }
+  return groups.filter(group=>group.links.length);
 }
 
 const icons: Record<string, typeof Heart> = {
@@ -99,41 +86,47 @@ const icons: Record<string, typeof Heart> = {
 };
 
 function CollectionLinks({ onChoose, ...scope }: Scope & { onChoose?: () => void }) {
-  return <nav aria-label="Explore collections" className="space-y-4">
-    {collectionGroups(scope).map(group => <div key={group.title}>
-      <h3 className="mb-1 px-2 text-sm font-semibold text-secondary">{group.title}</h3>
-      <ul className="grid grid-cols-2 gap-1 max-[359px]:grid-cols-1 lg:grid-cols-1">
-        {group.links.map(({ label, href, active, platform, selected }) => {
-          const Icon = icons[label] ?? Shapes;
+  const groups=collectionGroups(scope);
+  const [chosen,select]=useState('');
+  const current=chosen || groups.find(g=>g.links.some(x=>x.active))?.title || groups[0].title;
+  return <nav aria-label="Explore collections" className="space-y-3">
+    <h2 className="sr-only">Discover</h2>
+    <Link href={discoveryLink('/explore?type=genre&genre=action', scope.platform)} prefetch={false} onClick={onChoose}
+      className="sr-only focus:not-sr-only focus:inline-flex focus:min-h-11 focus:items-center focus:px-3 focus:outline-accent">By Genre</Link>
+    <div role="group" aria-label="Collection groups" className="flex flex-wrap gap-1 border-b border-border">
+      {groups.map(({title})=><h3 key={title}><button type="button" onClick={()=>select(title)} aria-pressed={title===current}
+        className={cn('min-h-11 border-b-2 px-3 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-accent',
+        title===current?'border-accent text-accent':'border-transparent text-secondary hover:text-foreground')}>{title}</button></h3>)}
+    </div>
+    {groups.map(group=><div key={group.title} hidden={group.title!==current}>
+      <ul className="flex flex-wrap gap-2">
+        {group.links.map(({ label, href, active }) => {
+          const Icon = icons[label] ?? LayoutGrid;
           return <li key={label}>
-            <Link href={href} prefetch={false} aria-current={active ? 'page' : selected ? 'true' : undefined} onClick={onChoose}
-              className={cn("flex min-h-11 items-center gap-2 rounded-lg px-2 py-1 text-sm focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent motion-safe:transition-colors",
-                active || selected ? "bg-accent/15 font-semibold text-accent" : "text-foreground hover:bg-surface-2")}>
-              <span className="shrink-0 text-accent" aria-hidden="true">{platform ? platformFilterIcon(platform) ?? <LayoutGrid size={17} /> : <Icon size={17} />}</span>{label}
-              {active && <Check size={15} aria-hidden="true" className="ml-auto shrink-0" />}
+            <Link href={href} prefetch={false} aria-current={active ? 'page' : undefined} onClick={onChoose}
+              className={cn("flex min-h-11 items-center gap-2 rounded-xl border px-3 py-1 text-sm focus-visible:outline-2 focus-visible:outline-accent",
+                active ? "border-accent/60 bg-accent/15 font-semibold text-accent" : "border-border bg-surface text-foreground hover:bg-surface-2")}>
+              <Icon size={17} aria-hidden="true" className="text-accent"/>{label}
+              {active && <Check size={15} aria-hidden="true" />}
             </Link>
           </li>;
         })}
       </ul>
     </div>)}
-    <div>
-      <h3 className="mb-1 px-2 text-sm font-semibold text-secondary">Genres</h3>
-      <div className="grid grid-cols-3 gap-1 max-[359px]:grid-cols-2 lg:grid-cols-2">
-        {Object.entries(EXPLORE_GENRES).map(([slug, name]) => <Link key={slug} prefetch={false}
-          className="flex min-h-11 items-center justify-center rounded-lg bg-surface-2 px-1 text-sm hover:text-accent"
-          href={discoveryLink('/explore?type=genre&genre=' + slug, scope.platform)} onClick={onChoose}>{name}</Link>)}
-      </div>
-    </div>
+    <h3 className="sr-only focus-within:not-sr-only">
+      <button type="button" className="min-h-11 px-3 focus:outline-accent" onClick={() => {
+        onChoose?.();
+        requestAnimationFrame(() => {
+          if (onChoose) document.getElementById('discovery-filters')?.click();
+          else document.querySelector<HTMLElement>('#explore-platform, .discovery-sidebar select, .discovery-sidebar [role="combobox"]')?.focus();
+        });
+      }}>Platforms</button>
+    </h3>
   </nav>;
 }
 
 export function ExploreSidebar(scope: Scope) {
-  return (
-    <aside className="hidden rounded-2xl border border-border bg-surface p-3 lg:sticky lg:top-20 lg:block lg:max-h-[calc(100dvh-6rem)] lg:overflow-y-auto lg:[scrollbar-width:thin]">
-      <h2 className="sr-only">Collections</h2>
-      <CollectionLinks {...scope} />
-    </aside>
-  );
+  return <div className="hidden lg:block"><CollectionLinks key={scope.activeHref} {...scope}/></div>;
 }
 
 export function ExploreHeader({ title, count, description, ...scope }: Scope & { title: string; count?: string; description?: string }) {
@@ -160,7 +153,7 @@ export function ExploreHeader({ title, count, description, ...scope }: Scope & {
         {count && <span className="shrink-0 text-xs tabular-nums text-secondary max-[359px]:sr-only lg:hidden">{count}</span>}
       </div>
       <Sheet open={open} onClose={close} title="Explore">
-        <CollectionLinks {...scope} onChoose={close} />
+        <CollectionLinks key={scope.activeHref} {...scope} onChoose={close} />
       </Sheet>
     </header>
   );

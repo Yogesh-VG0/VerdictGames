@@ -328,6 +328,8 @@ export interface AuthUser {
    ═══════════════════════════════════════════════════ */
 
 export interface GXDeal {
+  alternateCover?: string | null;
+  wideArt?: string | null;
   advertisedDiscount?: number;
   id: string;
   title: string;
@@ -358,6 +360,8 @@ export interface GXNewsItem {
 }
 
 export interface GXTopGame {
+  alternateCover?: string | null;
+  wideArt?: string | null;
   id: string;
   title: string;
   cover: string | null;
@@ -371,6 +375,8 @@ export interface GXTopGame {
 }
 
 export interface GXFreeGame {
+  alternateCover?: string | null;
+  wideArt?: string | null;
   id: string;
   title: string;
   cover: string | null;

@@ -4,6 +4,8 @@ import { dealSortOptions, orderDeals, type DealsSortMode } from "@/lib/utils/dea
 import { preferredScrollBehavior } from '@/lib/utils/motion';
 import SearchSuggestions from './SearchSuggestions';
 import { ExploreHeader, ExploreSidebar } from './ExploreNavigation';
+import { dealStores, dealsForStore } from '@/lib/utils/deal-stores';
+import {GenreChoices,popularGenres} from '@/components/GenreChoices';
 import DiscoverySidebar from './DiscoverySidebar';
 import LayoutToggle from './ui/LayoutToggle';
 import { isExploreChart } from '@/lib/utils/explore-filters';
@@ -259,7 +261,7 @@ function SearchClientPageContent({
   const [freeSubTab, setFreeSubTab] = useState<FreeSubTab>("free");
   const [gxService, setGxService] = useState<string>("All");
 
-  const dealsGenreRef = useRef<HTMLDivElement>(null);
+
   const freeGenreRef = useRef<HTMLDivElement>(null);
 
   const scrollContainer = (ref: React.RefObject<HTMLDivElement | null>, direction: "left" | "right") => {
@@ -347,11 +349,7 @@ function SearchClientPageContent({
 
   const availableStores = useMemo(() => {
     if (!dealsData) return [];
-    const set = new Set<string>();
-    dealsData.forEach((deal) => {
-      if (deal.storeName) set.add(deal.storeName);
-    });
-    return Array.from(set).sort();
+    return dealStores(dealsData);
   }, [dealsData]);
 
   const availableServices = useMemo(() => {
@@ -365,9 +363,7 @@ function SearchClientPageContent({
 
   const availableDealsGenres = useMemo(() => {
     if (!dealsData) return [];
-    const set = new Set<string>();
-    dealsData.forEach((deal) => deal.genres.forEach((candidate) => set.add(candidate)));
-    return Array.from(set).sort();
+    return popularGenres(dealsData);
   }, [dealsData]);
 
   const availableFreeGenres = useMemo(() => {
@@ -383,8 +379,7 @@ function SearchClientPageContent({
 
   const filteredDeals = useMemo(() => {
     if (!dealsData) return [];
-    const result = dealsData.filter(deal =>
-      (gxStore === "All" || deal.storeName === gxStore) &&
+    const result = dealsForStore(dealsData, gxStore).filter(deal =>
       (dealsGenre === "All" || deal.genres.includes(dealsGenre))
     );
     return orderDeals(result, dealsSortMode);
@@ -706,7 +701,7 @@ function SearchClientPageContent({
       )}
 
       {browseTab === "games" && (
-      <div className="discovery-layout">
+      <div className={explore?"discovery-layout explore-wide":"discovery-layout"}>
       {explore && <ExploreSidebar platform={platform} sort={sort} activity={activity}
         activeHref={normalizedPagePath} scopedHref={scopedHref} />}
       <div className={explore ? "explore-content min-w-0 space-y-5" : "contents"}>
@@ -720,7 +715,7 @@ function SearchClientPageContent({
           <div role="group" aria-label="Active filters" className="flex gap-2 overflow-x-auto scrollbar-hide lg:flex-wrap">
             {activeFilters.map(filter => (
               <button key={filter.name} type="button" aria-label={`Remove ${filter.name.toLowerCase()} filter, ${filter.value}`}
-                className="inline-flex min-h-10 shrink-0 items-center gap-2 rounded-full border border-control-border bg-surface-2 px-3 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-accent"
+                className="inline-flex min-h-11 shrink-0 items-center gap-2 rounded-full border border-control-border bg-surface-2 px-3 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-accent"
                 onClick={event => {
                   const target = event.currentTarget.nextElementSibling ?? event.currentTarget.previousElementSibling;
                   filter.clear();
@@ -892,7 +887,7 @@ function SearchClientPageContent({
           Catalogue Rank orders games by Verdict score. Minimum reviews counts the sample used for scoring. Mode filters include editions with verified support. Coverage varies by game and platform.
         </p>}
         {(activeGameFilters || discoveryError) && <button type="button" className={cn(RESET_FILTERS_BUTTON_CLASS, 'max-lg:hidden')}
-          onClick={clearGameFilters}>{explore ? 'Clear filters' : 'Clear search and filters'}</button>}
+          onClick={clearGameFilters}>{explore ? 'Clear all' : 'Clear search and filters'}</button>}
       </DiscoverySidebar>
       <div className="min-w-0 space-y-5">
       {process.env.NEXT_PUBLIC_VERDICT_CHARTS === '1' && chartFor(sort) && !!games.length && !isFetching && !searchErrorMessage && (
@@ -1038,7 +1033,7 @@ function SearchClientPageContent({
                   <RotateCcw className="w-4 h-4" />
                   {isFetching ? "Retrying…" : "Retry"}
                 </button>}
-                {discoveryError && <button type="button" onClick={clearGameFilters} className={RESET_FILTERS_BUTTON_CLASS}>{explore ? 'Clear filters' : 'Clear search and filters'}</button>}
+                {discoveryError && <button type="button" onClick={clearGameFilters} className={RESET_FILTERS_BUTTON_CLASS}>{explore ? 'Clear all' : 'Clear search and filters'}</button>}
                 {page > 1 && (
                   <button type="button" onClick={resetGamePage} className={RESET_FILTERS_BUTTON_CLASS}>Go to first page</button>
                 )}
@@ -1066,7 +1061,7 @@ function SearchClientPageContent({
               {!discovery && page > 1 && totalCount > 0 ? (
                 <button type="button" onClick={() => setPage(1)} className={RESET_FILTERS_BUTTON_CLASS}>Go to first page</button>
               ) : !discovery && activeGameFilters ? (
-                <button type="button" onClick={clearGameFilters} className={RESET_FILTERS_BUTTON_CLASS}>{explore ? 'Clear filters' : 'Clear search and filters'}</button>
+                <button type="button" onClick={clearGameFilters} className={RESET_FILTERS_BUTTON_CLASS}>{explore ? 'Clear all' : 'Clear search and filters'}</button>
               ) : sort === 'trending' && activity !== 'popular' ? (
                 <button type="button" onClick={() => { setActivity('popular'); setPage(1); }} className={RESET_FILTERS_BUTTON_CLASS}>View Most Played</button>
               ) : null}
@@ -1121,56 +1116,7 @@ function SearchClientPageContent({
                 <label className="text-[10px] uppercase tracking-wider text-tertiary font-medium">
                   Genre
                 </label>
-                <div className="relative group/scroll">
-                  <button
-                    onClick={() => scrollContainer(dealsGenreRef, "left")}
-                    className="hidden sm:flex absolute left-0 top-1/2 -translate-y-1/2 z-10 w-8 h-8 items-center justify-center bg-background/90 backdrop-blur-sm border border-border rounded-full shadow-lg opacity-0 group-hover/scroll:opacity-100 transition-opacity hover:bg-surface-2"
-                    aria-label="Scroll left"
-                  >
-                    <ChevronLeft className="w-4 h-4 text-foreground" />
-                  </button>
-
-                  <div
-                    ref={dealsGenreRef}
-                    className="flex gap-2 overflow-x-auto scrollbar-hide pb-1 -mx-4 px-4 sm:mx-0 sm:px-0 sm:scroll-smooth"
-                  >
-                    <button
-                      onClick={() => setDealsGenre("All")}
-                      aria-pressed={dealsGenre === "All"}
-                      className={cn(
-                        "px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-all",
-                        dealsGenre === "All"
-                          ? "bg-accent/20 text-accent border border-accent/30"
-                          : "bg-surface-2 text-secondary hover:text-foreground border border-transparent"
-                      )}
-                    >
-                      All Genres
-                    </button>
-                    {availableDealsGenres.map((candidate) => (
-                      <button
-                        key={candidate}
-                        onClick={() => setDealsGenre(candidate)}
-                        aria-pressed={dealsGenre === candidate}
-                        className={cn(
-                          "px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-all",
-                          dealsGenre === candidate
-                            ? "bg-accent/20 text-accent border border-accent/30"
-                            : "bg-surface-2 text-secondary hover:text-foreground border border-transparent"
-                        )}
-                      >
-                        {candidate}
-                      </button>
-                    ))}
-                  </div>
-
-                  <button
-                    onClick={() => scrollContainer(dealsGenreRef, "right")}
-                    className="hidden sm:flex absolute right-0 top-1/2 -translate-y-1/2 z-10 w-8 h-8 items-center justify-center bg-background/90 backdrop-blur-sm border border-border rounded-full shadow-lg opacity-0 group-hover/scroll:opacity-100 transition-opacity hover:bg-surface-2"
-                    aria-label="Scroll right"
-                  >
-                    <ChevronRight className="w-4 h-4 text-foreground" />
-                  </button>
-                </div>
+                <GenreChoices genres={availableDealsGenres} value={dealsGenre} choose={setDealsGenre} />
               </div>
             )}
 
@@ -1400,6 +1346,8 @@ function SearchClientPageContent({
                       <div className="relative catalogue-poster-frame overflow-hidden">
                         <OrientedCardImage layout="portrait"
                           image={game.cover ?? null}
+                          alternate={game.alternateCover ?? undefined}
+                          wideArt={game.wideArt || game.cover}
                           alt={game.title}
                           sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 20vw"
                           className="transition-transform duration-200 motion-safe:group-hover:scale-[1.03]"
@@ -1502,6 +1450,8 @@ function SearchClientPageContent({
                       <div className="relative catalogue-poster-frame overflow-hidden">
                         <OrientedCardImage layout="portrait"
                           image={game.cover ?? null}
+                          alternate={game.alternateCover ?? undefined}
+                          wideArt={game.wideArt || game.cover}
                           alt={game.title}
                           sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 20vw"
                           className="transition-transform duration-200 motion-safe:group-hover:scale-[1.03]"

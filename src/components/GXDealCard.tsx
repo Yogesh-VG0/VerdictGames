@@ -30,7 +30,7 @@ export default function GXDealCard({ deal, priority = false }: GXDealCardProps) 
   const imageContent = (
     <div className="relative catalogue-poster-frame overflow-hidden">
       <OrientedCardImage layout="portrait"
-        image={deal.cover ?? null}
+        image={deal.cover ?? null} alternate={deal.alternateCover ?? undefined} wideArt={deal.wideArt}
         alt={deal.title}
         sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 20vw"
         className="transition-transform duration-200 motion-safe:group-hover:scale-[1.03]"

@@ -22,7 +22,7 @@ function FreeGameCard({ game, priority = false }: { game: GXFreeGame; priority?:
   const artwork = (
     <div className="relative catalogue-poster-frame overflow-hidden">
       <OrientedCardImage layout="portrait"
-        image={game.cover ?? null}
+        image={game.cover ?? null} alternate={game.alternateCover ?? undefined} wideArt={game.wideArt || game.cover}
         alt={game.title}
         sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 20vw"
         className="transition-transform duration-200 motion-safe:group-hover:scale-[1.03]"
@@ -85,7 +85,7 @@ function SubscriptionGameCard({ game, priority = false }: { game: GXTopGame; pri
   const artwork = (
     <div className="relative catalogue-poster-frame overflow-hidden">
       <OrientedCardImage layout="portrait"
-        image={game.cover ?? null}
+        image={game.cover ?? null} alternate={game.alternateCover ?? undefined} wideArt={game.wideArt || game.cover}
         alt={game.title}
         sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 20vw"
         className="transition-transform duration-200 motion-safe:group-hover:scale-[1.03]"

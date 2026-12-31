@@ -1,3 +1,4 @@
+import {cardPortraits,gxAsset} from '@/lib/utils/artwork';
 import { unstable_cache } from "next/cache";
 import { boundedHomepageRead, homepageSignal } from "@/lib/services/homepage-budget";
 import {
@@ -24,8 +25,14 @@ type GXMatchedGame = {
   header_image: string | null;
 };
 
-function preferCanonicalCover(feedCover: string | null, matchedGame?: GXMatchedGame | null): string | null {
-  return matchedGame?.cover_image || matchedGame?.header_image || feedCover;
+function gxArtwork(game: {imageCoverVertical?:{url:string}|null;imageCoverHorizontal?:{url:string}|null}, match?: GXMatchedGame) {
+  const catalogue = cardPortraits(match?.cover_image, match?.header_image);
+  const vertical = gxAsset(game.imageCoverVertical?.url, true);
+  return {
+    cover: catalogue.image ?? vertical,
+    alternateCover: catalogue.image ? vertical ?? catalogue.alternate : undefined,
+    wideArt: gxAsset(game.imageCoverHorizontal?.url) ?? match?.header_image ?? match?.cover_image,
+  };
 }
 
 function isGameFeed(payload: unknown): boolean {
@@ -80,7 +87,7 @@ function mapDealEntry(entry: GXDealEntry, matchedGamesBySlug: Map<string, GXMatc
   return {
     id: entry.id,
     title: entry.game.title,
-    cover: preferCanonicalCover(entry.game.imageCoverVertical?.url ?? null, matchedGame),
+    ...gxArtwork(entry.game, matchedGame),
     gameSlug: matchedGame?.slug ?? null,
     ...readGXOffer(entry),
     badge: entry.tag?.name ?? null,
@@ -158,7 +165,7 @@ async function loadGXTopGamesUncached(): Promise<GXTopGame[]> {
     return {
       id: entry.id,
       title: entry.game.title,
-      cover: preferCanonicalCover(entry.game.imageCoverVertical?.url ?? null, matchedGame),
+      ...gxArtwork(entry.game, matchedGame),
       gameSlug: verifiedSlug,
       url: entry.url,
       ...entitlement,
@@ -174,7 +181,7 @@ const cachedDeals = unstable_cache(
     void cacheInterval; // Used only by the Next.js cache key.
     return boundedHomepageRead(8000, loadGXDealsUncached);
   },
-  ["gx-feeds-v5", "deals"],
+  ["gx-feeds-v6", "deals"],
   { revalidate: GX_FEEDS_REVALIDATE_SECONDS }
 );
 
@@ -200,6 +207,6 @@ export const loadGXFreeToPlay = unstable_cache(
 
 export const loadGXTopGames = unstable_cache(
   async () => boundedHomepageRead(8000, loadGXTopGamesUncached),
-  ["gx-feeds-v3", "top-games"],
+  ["gx-feeds-v4", "top-games"],
   { revalidate: GX_FEEDS_REVALIDATE_SECONDS }
 );
