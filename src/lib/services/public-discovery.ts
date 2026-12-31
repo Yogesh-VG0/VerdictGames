@@ -281,7 +281,10 @@ export async function publicStudioDirectory() {
 export async function publicDiscoveryPage(state:SearchGamesState) {
   const index = await readIndex();
   const params = new URL(buildSearchApiPath(searchGamesStateToFilters(state)),'https://www.verdict.games').searchParams;
-  return {...selectDiscoveryPage(index,params),expiresAt:Date.now()+12000};
+  // Only the local visibility-filtered snapshot walks the entire result set.
+  // External cursor responses retain their existing page-only count contract.
+  const { matchedCount, ...page } = selectDiscoveryPage(index,params);
+  return {...page,total:matchedCount,totalIsExact:true,expiresAt:Date.now()+12000};
 }
 
 

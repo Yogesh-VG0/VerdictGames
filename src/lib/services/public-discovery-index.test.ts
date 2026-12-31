@@ -30,6 +30,7 @@ it('supports all pages without duplicate or missing identities in either order',
     const a=select(query);
     const b=select(query+'&page=2&after='+a.nextCursor);
     const c=select(query+'&page=3&after='+b.nextCursor);
+    for(const page of [a,b,c]) expect(page.matchedCount).toBe(games.length);
     const slugs=games.map(g=>g.slug);
     expect([...a.items,...b.items,...c.items].map(g=>g.slug)).toEqual(sort==='most-reviewed'?slugs.reverse():slugs);
     expect(c.hasMore).toBe(false);

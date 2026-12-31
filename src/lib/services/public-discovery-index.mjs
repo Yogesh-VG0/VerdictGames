@@ -74,7 +74,7 @@ export function selectDiscoveryPage(index, params) {
   if (offset && offset >= matches.length) throw new Error('Invalid discovery offset');
   const items = matches.slice(offset,offset+pageSize).map(({id,slug}) => ({id,slug}));
   const hasMore = matches.length > offset+pageSize;
-  return { items, page, pageSize, total:items.length, totalIsExact:false, hasMore,
+  return { items, page, pageSize, total:items.length, totalIsExact:false, matchedCount:matches.length, hasMore,
     ...(page>2 && {previousCursor:cursor(offset-pageSize)}),
     ...(hasMore && {nextCursor:cursor(offset+pageSize)}) };
 }
