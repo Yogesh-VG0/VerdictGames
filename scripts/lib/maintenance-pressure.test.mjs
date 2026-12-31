@@ -96,3 +96,13 @@ test('counts real elapsed time and rejects counter resets, duplicated series and
   assert.equal(pagingBetweenSamples(previous, { at: 30_000, counters: { ...counters, node_vmstat_pswpin: 2_000 } }), false);
   assert.equal(pagingBetweenSamples(previous, { at: 1_000, counters }), false);
 });
+
+test('review companion fails closed on missing usage, pressure, probe failure or stale data',async()=>{
+  const {reviewReadiness}=await import('../check-maintenance-pressure.mjs');
+  const now=Date.now(),receipt={at:new Date(now-7200000).toISOString(),trailingDay:0.041,used:4.2};
+  const ok={now,paging:async()=>true,probe:async()=>true,usage:async()=>receipt};
+  assert.equal(await reviewReadiness(ok),true);
+  for(const change of [{paging:async()=>false},{probe:async()=>false},{usage:async()=>{throw Error()}},
+    {usage:async()=>({...receipt,trailingDay:.045})},{usage:async()=>({...receipt,at:'invalid'})}])
+    assert.equal(await reviewReadiness({...ok,...change}),false);
+});

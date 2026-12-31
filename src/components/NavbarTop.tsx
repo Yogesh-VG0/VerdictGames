@@ -35,7 +35,7 @@ export default function NavbarTop() {
   const [signOutConfirmOpen, setSignOutConfirmOpen] = useState(false);
   const [signOutState, setSignOutState] = useState<"idle" | "pending" | "failed">("idle");
   const inputRef = useRef<HTMLInputElement>(null);
-  const { user, signOut, hasSession, loading: authLoading } = useAuth();
+  const { user, preview, signOut, hasSession, loading: authLoading } = useAuth();
   const [profileDropdownOpen, setProfileDropdownOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
   const mobileSearchButtonRef = useRef<HTMLButtonElement>(null);
@@ -95,7 +95,9 @@ export default function NavbarTop() {
     { href: "/", label: "Home", icon: <Home className="w-4 h-4" /> },
     { href: "/explore", label: "Explore", icon: <Sparkles className="w-4 h-4" /> },
     { href: "/search", label: "Browse", icon: <Flame className="w-4 h-4" /> },
-    { href: "/events", label: "Events", icon: <CalendarDays className="w-4 h-4" /> },
+    ...(process.env.NEXT_PUBLIC_VERDICT_CHARTS === '1' ? [
+      { href: "/developers", label: "Developers", icon: <Building2 className="w-4 h-4" /> },
+    ] : []),
     { href: "/calendar", label: "Calendar", icon: <CalendarDays className="w-4 h-4" /> },
     { href: "/reviews", label: "Reviews", icon: <Star className="w-4 h-4" /> },
     { href: "/lists", label: "Lists", icon: <List className="w-4 h-4" /> },
@@ -103,7 +105,6 @@ export default function NavbarTop() {
 
   const menuLinks = [...navLinks,
     { href: '/compare', label: 'Compare games', icon: <Scale size={17} /> },
-    { href: '/developers', label: 'Studios', icon: <Building2 size={17} /> },
     { href: '/news', label: 'Gaming news', icon: <Newspaper size={17} /> },
   ];
 
@@ -438,6 +439,12 @@ export default function NavbarTop() {
                     <ChevronDown className="w-3.5 h-3.5 text-tertiary -rotate-90 shrink-0" />
                   </div>
                 </Link>
+              ) : authLoading ? (
+                <div aria-busy="true" aria-label="Loading profile" className="flex h-[73px] items-center gap-3 border-b border-border px-4">
+                  {preview ? <><UserAvatar src={preview.avatar} displayName={preview.displayName} size="md" />
+                    <span className="truncate">{preview.displayName}<small className="block">@{preview.username}</small></span></>
+                    : <span className="size-10 rounded-full bg-surface-2" />}
+                </div>
               ) : hasSession ? (
                 <div className="flex items-center justify-between gap-3 px-4 py-3 border-b border-border">
                   <Link href="/settings" prefetch={false} onClick={() => setSidebarOpen(false)}
@@ -445,7 +452,7 @@ export default function NavbarTop() {
                   <button type="button" onClick={event => handleSignOut(event.currentTarget)}
                     className="min-h-11 px-3 text-sm text-foreground">Sign Out</button>
                 </div>
-              ) : authLoading ? null : (
+              ) : (
                 <div className="px-4 py-4 border-b border-border">
                   <button
                     onClick={() => { setSidebarOpen(false); setAuthModalOpen(true); }}
@@ -547,7 +554,7 @@ export default function NavbarTop() {
                   prefetch={false}
                   aria-current={isActive ? "page" : undefined}
                   className={cn(
-                    "relative px-4 py-2 text-sm font-medium transition-all duration-200 rounded-xl",
+                    "relative px-2 xl:px-3 2xl:px-4 py-2 text-sm font-medium transition-all duration-200 rounded-xl",
                     isActive
                       ? "text-foreground bg-accent/10"
                       : "text-secondary hover:text-foreground hover:bg-surface-2"
@@ -570,7 +577,7 @@ export default function NavbarTop() {
           <div className="w-px h-6 bg-border mx-1" />
 
           {/* Search */}
-          <form onSubmit={handleSearch} role="search" aria-label="Site search" className="relative w-44 xl:w-52">
+          <form onSubmit={handleSearch} role="search" aria-label="Site search" className="relative min-w-0 w-40 xl:w-52">
             <input
               id="desktop-site-search"
               name="query"
@@ -599,13 +606,13 @@ export default function NavbarTop() {
                   type="button"
                   onClick={() => setProfileDropdownOpen(!profileDropdownOpen)}
                   onKeyDown={handleProfileButtonKeyDown}
-                  className="flex items-center gap-2 px-2.5 py-1.5 rounded-xl hover:bg-surface-2 transition-colors"
+                  className="flex h-10 w-36 items-center gap-2 px-2.5 py-1.5 rounded-xl hover:bg-surface-2 transition-colors"
                   aria-haspopup="menu"
                   aria-controls="desktop-profile-menu"
                   aria-expanded={profileDropdownOpen}
                 >
                   <UserAvatar src={user.avatar} displayName={user.displayName} size="sm" />
-                  <span className="text-sm text-secondary max-w-[80px] truncate">{user.displayName}</span>
+                  <span className="text-sm text-secondary max-w-[66px] truncate">{user.displayName}</span>
                   <ChevronDown className={cn("w-3.5 h-3.5 text-tertiary transition-transform duration-200", profileDropdownOpen && "rotate-180")} />
                 </button>
                 <AnimatePresence>
@@ -682,14 +689,18 @@ export default function NavbarTop() {
                   )}
                 </AnimatePresence>
               </div>
+            ) : authLoading ? (
+              <span aria-label="Loading profile" aria-busy="true" className="flex h-10 w-36 items-center gap-2 px-2.5">
+                {preview ? <><UserAvatar src={preview.avatar} displayName={preview.displayName} size="sm" />
+                  <span className="max-w-20 truncate text-sm text-secondary">{preview.displayName}</span></>
+                  : <span className="size-7 rounded-full bg-surface-2" />}
+              </span>
             ) : hasSession ? (
               <div className="flex items-center gap-3 text-sm">
                 <Link href="/settings" prefetch={false} className="text-accent hover:underline">Account</Link>
                 <button type="button" onClick={event => handleSignOut(event.currentTarget)}
                   className="min-h-11 text-foreground hover:underline">Sign Out</button>
               </div>
-            ) : authLoading ? (
-              <span className="inline-block h-8 w-16" aria-hidden="true" />
             ) : (
               <button
                 type="button"

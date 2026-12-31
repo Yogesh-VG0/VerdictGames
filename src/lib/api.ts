@@ -183,6 +183,18 @@ export async function refreshGameDetail(game: Pick<Game, "id" | "slug">, rawgId?
 }
 
 /** Get related games for a given game slug. */
+export async function getGamePanels(slug:string, signal?:AbortSignal) {
+  const payload=await apiFetchOrThrow<import('@/lib/utils/game-families').Panels | Game[]>(
+    '/api/games/'+encodeURIComponent(slug)+'/related?limit=12&include=family',
+    {...publicReadOptions(),signal:boundedClientSignal(signal)});
+  const data=Array.isArray(payload)?{similar:payload,family:[]}:payload;
+  return {
+    similar:checkedPanelItems(data.similar, game=>hasGameText(game.id)&&hasGameText(game.slug)&&hasGameText(game.title)
+      &&Array.isArray(game.platforms)&&Array.isArray(game.genres)),
+    family:checkedPanelItems(data.family, item=>Number.isSafeInteger(item.id)&&hasGameText(item.name)&&hasGameText(item.kind)),
+  };
+}
+
 export async function getRelatedGames(slug: string, limit = 4, signal?: AbortSignal): Promise<Game[]> {
   const params = new URLSearchParams();
   if (limit > 0) {

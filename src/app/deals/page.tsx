@@ -132,7 +132,7 @@ export default function DealsPage() {
         <div className="discovery-grid grid grid-cols-2 gap-3 sm:gap-4">
           {filtered.map((deal, i) => (
             <div key={deal.id}>
-              <GXDealCard deal={deal} priority={i < 2} />
+              <GXDealCard deal={deal} priority={i === 0} />
             </div>
           ))}
         </div>

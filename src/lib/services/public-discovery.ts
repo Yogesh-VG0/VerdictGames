@@ -84,9 +84,11 @@ export async function prepareDiscoverySnapshot(denied:string[], read:(
   for (const key of ['highest-rated-v2','most-reviewed-v2','hidden-gems-v2','co-op-v1','multiplayer-v1','review-counts-v1'])
     if (!index.witnesses.includes(key)) throw new Error('Incomplete discovery evidence');
   // A directory must never push the existing chart cache past its limit.
-  const studios = buildStudioDirectory(permitted);
+  const studios = buildStudioDirectory(permitted, true);
   const extended = packSnapshot({ ...index, studios });
   if (extended) return extended;
+  const compactDirectory = packSnapshot({...index,studios:buildStudioDirectory(permitted)});
+  if (compactDirectory) return compactDirectory;
   const original = packSnapshot(index);
   if (!original) throw new Error('Discovery snapshot exceeds cache budget');
   return original;

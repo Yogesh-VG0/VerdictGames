@@ -13,7 +13,7 @@ let missingUntil = 0;
 
 async function query(type:RawgListType, year:number, genre:string, platform:string, sort:ExploreSort, page:number, pageSize:number, day:string):Promise<CataloguePage> {
   const started=performance.now();
-  const signal=AbortSignal.timeout(5000);
+  const signal=AbortSignal.timeout(type==='genre' && sort==='default' ? 1600 : 5000);
   const args = {
     p_type:type,p_year:year,p_genre:genre,p_platform:platform,p_sort:sort,p_page:page,p_page_size:pageSize,p_day:day,
   };
@@ -46,6 +46,7 @@ async function query(type:RawgListType, year:number, genre:string, platform:stri
       code,errorType,cause,aborted:signal.aborted,elapsedMs:Math.round(performance.now()-started),type,page,pageSize,
     });
     // An outage must not fan out into 20+ fallback reads.
+    if (type==='genre' && sort==='default' && signal.aborted) throw signal.reason;
     throw error;
   }
   const value=data as unknown as CataloguePage;

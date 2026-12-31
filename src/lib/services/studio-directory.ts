@@ -12,12 +12,13 @@ type StudioSource = Parameters<typeof isPublicContentAllowed>[0] & {
   developer?: string | null;
 };
 
-export type StudioEntry = { name: string; slug: string; count: number; sample: string };
+export type StudioEntry = { name: string; slug: string; count: number; sample: string; highlights?: string[] };
 
 // Call only on a complete admission-checked snapshot. Use the same reviewed
 // primary and co-developer credits as the public sitemap. A slug collision
 // is insufficient evidence that two company names refer to the same studio.
-export function buildStudioDirectory(rows: StudioSource[]) {
+export function buildStudioDirectory(rows: StudioSource[], includeCovers=false) {
+  const highlights=new Map<string,{slug:string;reviews:number}[]>();
   const studios = new Map<string, StudioEntry>();
   const collisions = new Set<string>();
   const samples = new Map<string, number>();
@@ -39,9 +40,17 @@ export function buildStudioDirectory(rows: StudioSource[]) {
         existing.count++;
         if (reviews > (samples.get(slug) ?? 0)) existing.sample = row.title;
       }
+      if(includeCovers) {
+        const best=highlights.get(slug)??[];
+        best.push({slug:row.slug,reviews});
+        best.sort((a,b)=>b.reviews-a.reviews||a.slug.localeCompare(b.slug));
+        highlights.set(slug,best.slice(0,3));
+      }
       samples.set(slug, Math.max(reviews, samples.get(slug) ?? 0));
     }
   }
+  if(includeCovers) for(const [slug,studio] of studios)
+    studio.highlights=highlights.get(slug)?.map(x=>x.slug);
   return Array.from(studios.values()).filter(studio => !collisions.has(studio.slug));
 }
 

@@ -24,7 +24,7 @@ function FreeGameCard({ game, priority = false }: { game: GXFreeGame; priority?:
       <OrientedCardImage layout="portrait"
         image={game.cover ?? null} alternate={game.alternateCover ?? undefined} wideArt={game.wideArt || game.cover}
         alt={game.title}
-        sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 20vw"
+        sizes="(max-width: 640px) calc(50vw - 22px), (max-width: 1024px) 31vw, (max-width: 1280px) 18vw, 206px"
         className="transition-transform duration-200 motion-safe:group-hover:scale-[1.03]"
         priority={priority}
         fallbackClassName="bg-surface-2"
@@ -87,7 +87,7 @@ function SubscriptionGameCard({ game, priority = false }: { game: GXTopGame; pri
       <OrientedCardImage layout="portrait"
         image={game.cover ?? null} alternate={game.alternateCover ?? undefined} wideArt={game.wideArt || game.cover}
         alt={game.title}
-        sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 20vw"
+        sizes="(max-width: 640px) calc(50vw - 22px), (max-width: 1024px) 31vw, (max-width: 1280px) 18vw, 206px"
         className="transition-transform duration-200 motion-safe:group-hover:scale-[1.03]"
         priority={priority}
         fallbackClassName="bg-surface-2"
@@ -331,12 +331,12 @@ export default function FreeToPlayPage() {
           {activeTab === "free"
             ? filteredFree.slice((page - 1) * 20, page * 20).map((game, i) => (
                 <div key={game.id}>
-                  <FreeGameCard game={game} priority={i < 2} />
+                  <FreeGameCard game={game} priority={i === 0} />
                 </div>
               ))
             : filteredSubs.map((game, i) => (
                 <div key={game.id}>
-                  <SubscriptionGameCard game={game} priority={i < 2} />
+                  <SubscriptionGameCard game={game} priority={i === 0} />
                 </div>
               ))}
         </div>

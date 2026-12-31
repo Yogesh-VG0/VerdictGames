@@ -4,10 +4,14 @@ import postgres from 'postgres';
 import {setTimeout as pause} from 'node:timers/promises';
 import {weekSchedule,scheduleKey} from './lib/week-schedule.mjs';
 import {collectCovers,coverKey} from './lib/upcoming-covers.mjs';
+import {combineEvents} from './lib/calendar-events.mjs';
+import {publishSimilar} from './lib/publish-similar.mjs';
+import {relationFields, saveGroups, verifiedBundle, editionSignal} from './lib/discovery-groups.mjs';
 import {compact, showcases} from './lib/discovery.mjs';
 
 let phase = 'credentials';
 let selected;
+const knownGroups=new Set();
 let completed = 0;
 let matched = 0;
 async function refresh(){
@@ -32,13 +36,20 @@ async function refresh(){
     phase = 'database capacity';
     const [budget]=await sql`select pg_database_size(current_database()) as bytes`;
     if(Number(budget.bytes)>296000000) throw Error();
+    const day=new Date().toISOString().slice(0,10);
+    const fallback=process.env.FALLBACK_DAY;
+    if(fallback && fallback!==day)throw Error('expired discovery slot');
+    if(fallback || process.env.GITHUB_EVENT_NAME==='schedule'){
+      const [prior]=await sql`select 1 from public.discovery_groups where key='daily' and payload->>'day'=${day}`;
+      if(prior){ console.log('Daily discovery already published');return; }
+    }
     phase = 'events';
     const now=Math.floor(Date.now()/1000);
     const events=[];
     for(const [op,order] of [['>=','asc'],['<','desc']]){
       events.push(...await igdb('events',`fields name,start_time,end_time,live_stream_url,description,event_logo.image_id,event_networks.url,games.name,games.cover.image_id; where start_time ${op} ${now}; sort start_time ${order}; limit 20;`));
     }
-    const items=showcases(events);
+    let items=showcases(events);
     if(!items.length) throw Error();
     const ids = events.flatMap(event=>(event.games??[]).map(game=>game.id)).filter(Number.isSafeInteger);
     phase = 'event matching';
@@ -57,15 +68,32 @@ async function refresh(){
           ? [{name:game.name,slug:row.slug,image:image || row.cover_image}]:[];
       });
     }
+    phase = 'calendar event matching';
+    const calendar=await sql`select entry from public.gx_calendar_month_snapshots s
+      cross join lateral jsonb_array_elements(s.payload) entry
+      where upper(entry->>'tagLabel')='EVENT' order by s.month_key desc limit 120`;
+    const combined=combineEvents(items,calendar.map(row=>row.entry));
+    items=combined.events;
+    if(!items.length) throw Error();
+    console.log({gxEvents:combined.accepted,duplicatesMerged:combined.merged});
     phase = 'detail selection';
-    const games=selected ??= await sql`select g.id,g.title,g.slug,g.igdb_id,g.steam_app_id from public.games g
+    // Reserve one provider batch for previously proven matches. Revalidate them as usual.
+    const games=selected ??= await sql`with anchors as (
+      select game_id from public.discovery_snapshots
+      where kind='game' and game_id is not null order by saved_at asc,game_id limit 40
+    )
+    select g.id,g.title,g.slug,g.igdb_id,g.steam_app_id,g.developer from public.games g
       left join public.discovery_snapshots s on s.game_id=g.id
+      left join public.discovery_groups a on a.key='attempt:'||g.id::text
       where g.igdb_id>0 and g.is_adult is false and not coalesce(g.is_provisional,false)
         and (s.game_id is null or s.source_id=g.igdb_id)
-      order by case when s.saved_at<now()-interval '6 days' then 0
-                    when s.saved_at is null then 1 else 2 end,
-               s.saved_at,md5(g.id::text||current_date::text) limit 1500`;
-    // Include the oldest verified records after all new candidates. A day
+      order by case when g.id in (select game_id from anchors) then -2
+               when g.id in (select id from public.games where not is_adult and not is_provisional order by review_count desc nulls last,id limit 500)
+                 and (a.saved_at is null or a.saved_at<now()-interval '6 days') then -1 when s.saved_at<now()-interval '6 days' and
+                   (a.saved_at is null or a.saved_at<now()-interval '6 days') then 0 else 1 end,
+               date_trunc('day',a.saved_at) nulls first,coalesce(g.current_players,0) desc,
+               coalesce(g.review_count,0) desc,g.id limit 1500`;
+    // Include the oldest verified records before new candidates. A day
     // with only ambiguous new identities must still prove provider freshness.
     for(let i=0;i<games.length;i+=40){
       if (i < completed) continue;
@@ -75,11 +103,26 @@ async function refresh(){
       });
       if(!batch.length) continue;
       phase = 'detail fetch';
-      const rows=await igdb('games',`fields name,game_type.type,themes.name,game_modes.name,player_perspectives.name,websites.url,franchises.name,collections.name,dlcs.name,expansions.name,remakes.name,standalone_expansions.name,bundles.name,similar_games,external_games.uid,external_games.external_game_source,hypes; where id=(${batch.map(g=>Number(g.igdb_id)).join(',')}); limit 40;`);
+      const rows=await igdb('games',`fields name,game_type.type,themes.name,game_modes.name,player_perspectives.name,websites.url,franchises.name,collections.name,${relationFields},similar_games,external_games.uid,external_games.external_game_source,hypes; where id=(${batch.map(g=>Number(g.igdb_id)).join(',')}); limit 40;`);
       const updates=[];
       for(const g of batch){
         const payload=compact(g,rows.find(x=>x.id===g.igdb_id));
-        if(payload) updates.push({id:g.id,source:g.igdb_id,title:g.title,steam:g.steam_app_id,payload});
+        if(payload) updates.push({id:g.id,source:g.igdb_id,title:g.title,steam:g.steam_app_id,developer:g.developer,payload});
+      }
+      // A provider response counts for queue fairness only. It cannot certify a match.
+      if(Number(budget.bytes)<294000000)await sql`insert into public.discovery_groups(key,payload)
+        select 'attempt:'||id,'{}'::jsonb from jsonb_array_elements_text(${sql.json(batch.map(g=>g.id))}::jsonb) as t(id)
+        on conflict(key) do update set saved_at=now()`;
+      const extra=batch.flatMap(g=>{
+        if(updates.some(u=>u.id===g.id))return [];
+        const provider=rows.find(x=>x.id===g.igdb_id);
+        const signal=editionSignal(g,provider);
+        return signal?[{id:g.id,source:g.igdb_id,signal,developer:g.developer,seriesOnly:!verifiedBundle(g,provider)}]:[];
+      });
+      phase = 'series and studio artwork';
+      if(updates.length||extra.length){
+        try {await saveGroups(sql,igdb,[...updates,...extra],rows,knownGroups);}
+        catch {console.warn('::warning::Optional series and logo batch unavailable');}
       }
       if(!updates.length) continue;
       phase = 'detail save';
@@ -107,6 +150,8 @@ async function refresh(){
     // finished. A failed daily fetch keeps the prior complete set.
     phase = 'snapshot commit';
     await sql.begin(async tx => {
+      await tx`insert into public.discovery_groups(key,payload) values('daily',${tx.json({day})})
+        on conflict(key) do update set payload=excluded.payload,saved_at=now()`;
       await tx`insert into public.discovery_snapshots(kind,source_id,payload) values('events',0,${tx.json({items})})
         on conflict(kind,source_id) do update set payload=excluded.payload,saved_at=now()`;
       await tx`insert into public.gx_cache(feed_key,payload) values(${scheduleKey},${tx.json(weekly)})
@@ -115,9 +160,12 @@ async function refresh(){
         on conflict(feed_key) do update set payload=excluded.payload,fetched_at=now(),updated_at=now()`;
     });
     console.log({upcoming:upcoming.length,matchedCovers:Object.keys(covers).length,weekly:weekly.length});
+    phase = 'weekly recommendations';
+    try {await publishSimilar(sql,day,!fallback&&process.env.GITHUB_EVENT_NAME==='workflow_dispatch');}
+    catch {console.warn('::warning::Weekly recommendations unavailable. Previous publication retained.');}
     phase = 'coverage readback';
     const [coverage]=await sql`select count(*) as saved,pg_total_relation_size('public.discovery_snapshots') as bytes from public.discovery_snapshots where kind='game'`;
-    console.log({events:items.length,checked:games.length,matched,held:games.length-matched,...coverage});
+    console.log({events:items.length,gxAccepted:combined.accepted,duplicates:combined.merged,checked:games.length,matched,held:games.length-matched,...coverage});
   } finally {await sql.end({timeout:3});}
 }
 // Only idempotent upserts. Never print provider bodies, SQL or credentials.

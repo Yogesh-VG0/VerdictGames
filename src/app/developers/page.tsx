@@ -1,3 +1,6 @@
+import { studioCovers, studioLogos } from '@/lib/services/studio-art';
+import { StudioLogo } from '@/components/StudioLogo';
+import CatalogueCardArtwork from '@/components/CatalogueCardArtwork';
 ﻿import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound, redirect, unstable_rethrow } from 'next/navigation';
@@ -27,6 +30,7 @@ export default async function DevelopersPage({ searchParams }: Props) {
     redirect('/developers/directory/unavailable');
   });
   const { q, sort, total, page, pages, entries, href } = studioPage(studios, params);
+  const [logos,covers]=await Promise.all([studioLogos(entries.map(entry=>entry.name)),studioCovers(entries)]);
   return (
     <div className="mx-auto max-w-6xl space-y-4 px-4 py-4 sm:px-6 sm:py-10">
       <header className="space-y-2">
@@ -61,10 +65,20 @@ export default async function DevelopersPage({ searchParams }: Props) {
           {entries.map(studio => (
             <li key={studio.slug} className="min-w-0">
               <Link href={'/developers/' + studio.slug} prefetch={false}
-                className="group grid h-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 rounded-xl border border-border bg-surface px-3 py-3 hover:border-accent/50 focus-visible:outline-2 focus-visible:outline-accent motion-safe:transition-colors">
-                <span className="col-start-2 row-start-1 text-xs font-medium tabular-nums text-accent">{studio.count} {studio.count === 1 ? 'game' : 'games'}</span>
-                <h2 className="col-start-1 row-start-1 break-words font-semibold text-foreground group-hover:text-accent">{studio.name}</h2>
-                <p className="col-span-full truncate text-sm text-secondary">{studio.sample}</p>
+                className="group block h-full space-y-4 rounded-2xl border border-border bg-surface p-4 hover:border-accent/60 focus-visible:outline-accent">
+                <div className="flex items-center gap-3">
+                  <StudioLogo name={studio.name} logo={logos.get(studio.name.toLowerCase())}/>
+                  <div className="min-w-0"><h2 className="break-words font-semibold group-hover:text-accent">{studio.name}</h2>
+                    <p className="text-sm text-secondary">{studio.count} {studio.count===1?'game':'games'}</p></div>
+                </div>
+                {studio.highlights?.some(slug=>covers.has(slug)) ? <div className="grid grid-cols-3 gap-2">
+                  {studio.highlights.map(slug=>{
+                    const game=covers.get(slug);
+                    return game?<div key={slug} className="overflow-hidden rounded-lg" title={game.title}>
+                      <CatalogueCardArtwork layout="portrait" image={game.cover_image} wideArt={game.header_image} title={game.title} sizes="108px" />
+                    </div>:null;
+                  })}
+                </div>:<p className="truncate text-sm text-secondary">{studio.sample}</p>}
               </Link>
             </li>
           ))}

@@ -13,6 +13,7 @@ import { hasUnreleasedStatus } from "@/lib/utils/release-status";
 import { confidenceWeightedScore, isQualityGame } from "@/lib/utils/quality";
 import { normalizeTitle } from "@/lib/utils/slugify";
 import { createBudgetedPublicRead, currentHomepageSignal, homepageSignal } from "@/lib/services/homepage-budget";
+import { getServerSupabase } from '@/lib/supabase/server';
 import {relatedBonus} from './discovery-snapshots';
 import type { RelatedGameTarget } from "@/lib/services/game-detail";
 import { RelatedDependencyError, relatedDatabaseError, type RelatedCandidateSource } from "@/lib/services/related-errors";
@@ -506,7 +507,25 @@ const readCachedRelatedRankings = compactPublicCache(
   createBudgetedPublicRead<RelatedRankings>(32),
 );
 
-export async function getRelatedGamesForGame(game: RelatedGameTarget, limit = 4): Promise<Game[]> {
+// The server-only view hydrates an ordered, bounded ID list in one request.
+// An absent or unavailable snapshot falls back to the existing live ranker.
+export async function savedSimilar(game:RelatedGameTarget,now=Date.now()):Promise<Game[]|undefined>{
+  try {
+    const {data,error}=await getServerSupabase().from('discovery_similar_cards')
+      .select('cards').eq('key','similar:'+game.id).abortSignal(AbortSignal.timeout(1000)).maybeSingle();
+    if(error||!Array.isArray(data?.cards))return;
+    const today=new Date(now).toISOString().slice(0,10);
+    return (data.cards as unknown as GameRow[]).filter(row=>row.is_adult===false&&row.release_date&&
+      !withdrawnCatalogueFallback('/game/'+row.slug)&&isEligibleCandidate(game,row,today))
+      .map(row=>mapGameRowAt(row,now));
+  } catch { return; }
+}
+
+export async function getRelatedGamesForGame(game: RelatedGameTarget, limit = 4, panels=false): Promise<Game[]> {
+  if(panels&&process.env.VERDICT_SAVED_SIMILAR!=='off'){
+    const saved=await savedSimilar(game);
+    if(saved)return saved;
+  }
   const safeLimit = clampLimit(limit);
   // Ranking inputs invalidate previously scored lists for the same identity
   // after the shorter tracked target refresh has observed their update.

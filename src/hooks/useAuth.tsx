@@ -13,6 +13,7 @@ import { createContext, useContext, useEffect, useState, useCallback, useRef, ty
 import { useQueryClient } from "@tanstack/react-query";
 import type { AuthUser } from "@/lib/types";
 import type { Database } from "@/lib/supabase/types";
+import { menuPreview, type MenuPreview } from '@/lib/auth/menu-preview';
 import { loadOwnProfile } from '@/lib/auth/own-profile';
 import { getPasswordValidationError } from '@/lib/auth/password';
 import { getUsernameValidationError, normalizeUsername } from '@/lib/auth/username';
@@ -21,6 +22,7 @@ import { clearIdentityQueries } from '@/lib/auth/identity-queries';
 
 interface AuthContextType {
   user: AuthUser | null;
+  preview?: MenuPreview | null;
   hasSession: boolean;
   profileThrottled: boolean;
   sessionId: string | null;
@@ -132,6 +134,7 @@ function mapAuthError(message: string, action: AuthAction) {
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
+  const [preview, setPreview] = useState<MenuPreview | null>(null);
   const [user, setUser] = useState<AuthUser | null>(null);
   const [profileThrottled, setProfileThrottled] = useState(false);
   const [hasSession, setHasSession] = useState(false);
@@ -187,7 +190,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const activeAuthId = useRef<string | null>(null);
   const resolvedAuthId = useRef<string | null>(null);
   const activateIdentity = useCallback((id: string | null) => {
+    if (!id) menuPreview(null);
     if (activeAuthId.current === id) return;
+    setPreview(id ? menuPreview(id) : null);
     activeAuthId.current = id;
     setProfileThrottled(false);
     resolvedAuthId.current = null;
@@ -215,6 +220,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         fetch, () => setProfileThrottled(true));
       if (profile && requestId === profileRequest.current && activeAuthId.current === authId) {
         resolvedAuthId.current = authId;
+        menuPreview(authId, profile);
         setUser(profile);
       }
     } catch {
@@ -234,7 +240,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (supabase === undefined) return;
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    if (!supabase) { setLoading(false); return; }
+    if (!supabase) { menuPreview(null); setLoading(false); return; }
 
     // Use getSession() for instant local check (reads from storage, no network call).
     // Then await fetchProfile before clearing loading so user is populated first.
@@ -437,6 +443,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     <AuthContext.Provider
       value={{
         user,
+        preview: hasSession && sessionId && !user && profileLoading ? preview : null,
         hasSession,
         profileThrottled,
         sessionId,

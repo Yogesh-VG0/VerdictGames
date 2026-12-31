@@ -1,6 +1,6 @@
 import HeroImage from '@/components/ui/HeroImage';
 import { cn } from '@/lib/utils';
-import { cardPortraits } from '@/lib/utils/artwork';
+import { cardBackdrop, cardPortraits } from '@/lib/utils/artwork';
 
 interface CatalogueCardArtworkProps {
   image: string | null;
@@ -14,12 +14,15 @@ interface CatalogueCardArtworkProps {
 
 export function OrientedCardImage({ image, title, priority, belowHero, alt = '', sizes, className, alternate, wideArt, fallbackClassName }:
   CatalogueCardArtworkProps & { alt?: string; sizes: string; className?: string; fallbackClassName?: string }) {
-  const cover = cardPortraits(image, alternate);
-  const wide = wideArt && wideArt !== cover.image && /^https:\/\/(?:proxy\.gxcorner\.games\/resizer\/assets\/|media\.rawg\.io\/media\/(?:games|screenshots)\/|images\.ctfassets\.net\/er9ta1axz3q5\/|images\.igdb\.com\/igdb\/image\/upload\/|[a-z.]+\.steamstatic\.com\/)/.test(wideArt);
+  const cover = cardPortraits(image, alternate, wideArt);
+  const wide = cardBackdrop(wideArt, image, alternate);
   const placeholder = <span aria-hidden="true">{title || alt}</span>;
-  const fallback = wide && wideArt ? <div data-wide-art="" className="absolute inset-0 overflow-hidden">
-    <HeroImage src={wideArt} alt="" sizes="160px" className="scale-125 opacity-60 blur-xl" />
-    <HeroImage src={wideArt} alt="" sizes={sizes} fit="contain" fallback={placeholder} fallbackClassName="poster-placeholder" />
+  const fallback = wide ? <div data-wide-art="" className="@container absolute inset-0 isolate overflow-hidden">
+    <HeroImage src={wide} alt={alt} sizes={sizes} fit="cover" priority={priority}
+      className="object-[50%_38%]" fallback={placeholder} fallbackClassName="poster-placeholder" />
+    <div aria-hidden="true" className="absolute inset-0 flex items-end justify-center bg-linear-to-t from-black via-black/25 to-transparent px-[6%] pb-[10%]">
+      <span className="line-clamp-4 text-center text-[clamp(10px,9cqi,22px)] leading-tight font-black tracking-tight text-balance wrap-anywhere text-white drop-shadow-[0_1px_3px_black]">{title || alt}</span>
+    </div>
   </div> : placeholder;
   return (
     <HeroImage
@@ -38,7 +41,7 @@ export function OrientedCardImage({ image, title, priority, belowHero, alt = '',
 
 export default function CatalogueCardArtwork(props: CatalogueCardArtworkProps & { sizes?: string }) {
   return (
-    <div data-card-art={props.image ? "portrait" : props.wideArt ? "wide" : "missing"} className="catalogue-poster-frame relative overflow-hidden border-b border-border bg-surface-2">
+    <div data-card-art={cardPortraits(props.image, props.alternate, props.wideArt).image ? "portrait" : cardBackdrop(props.wideArt, props.image) ? "wide" : "missing"} className="catalogue-poster-frame relative overflow-hidden border-b border-border bg-surface-2">
       <OrientedCardImage {...props} sizes={props.sizes ?? '(max-width: 639px) 240px, (max-width: 1023px) 288px, 320px'} />
     </div>
   );

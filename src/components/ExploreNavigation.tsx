@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useCallback, useState } from 'react';
 import GradientText from './ui/GradientText';
-import { ChevronDown, LayoutGrid, CalendarDays, CalendarRange, Heart, Trophy, Sparkles, Shapes, TrendingUp, Users, Building2, Gem, MessagesSquare, Star, Medal, Check } from 'lucide-react';
+import { ChevronDown, LayoutGrid, Swords, Compass, Crosshair, Car, Volleyball, Puzzle, Gamepad2, WandSparkles, Castle, Joystick, Target, Footprints, SlidersHorizontal, CalendarDays, CalendarRange, Heart, Trophy, Sparkles, Shapes, TrendingUp, Users, Clock, Gem, MessagesSquare, Star, Medal, Check } from 'lucide-react';
 import type { RawgListType } from '@/lib/api';
 import { discoveryGroups, discoveryLink } from '@/lib/utils/explore-filters';
 import Sheet from '@/components/ui/Sheet';
@@ -55,8 +55,6 @@ function collectionGroups({ platform, activeTab, sort, activity, activeHref = '/
     {title:'Releases', links:[
       ...byLabel(['Most Anticipated','Hot New Releases','Upcoming by date']),
       {label:'Popular Coming Soon',href:confirmed?activeHref:discoveryLink('/explore?type=best-of-year&sort=confirmed',platform),active:confirmed},
-      {label:'This Week',href:'/calendar?range=week',active:false},
-      {label:'Last 30 Days',href:'/calendar?range=last30',active:false},
     ]},
     {title:'Genres', links:Object.entries(EXPLORE_GENRES).map(([slug, label]) => {
       const active = activeTab === 'genre' && (new URLSearchParams(activeHref.split('?')[1]).get('genre') || 'action') === slug;
@@ -64,8 +62,6 @@ function collectionGroups({ platform, activeTab, sort, activity, activeHref = '/
     })},
     {title:'More', links:[
       {label:'Game features',href:'/explore?collection=features',active:activeHref.includes('collection=features')},
-      {label:'Events',href:'/events',active:false},
-      ...byLabel(['Game developers']),
     ]},
   ];
   if (charts && ['Android','iOS'].includes(platform)) {
@@ -77,36 +73,45 @@ function collectionGroups({ platform, activeTab, sort, activity, activeHref = '/
   return groups.filter(group=>group.links.length);
 }
 
+const genres: Record<string, [typeof Heart, string]> = {
+  RPG: [WandSparkles, '#a78bfa'], Action: [Swords, '#fb7185'], Adventure: [Compass, '#34d399'],
+  Shooter: [Crosshair, '#fb923c'], Strategy: [Castle, '#60a5fa'], Simulation: [Joystick, '#22d3ee'],
+  Puzzle: [Puzzle, '#facc15'], Racing: [Car, '#f87171'], Sports: [Volleyball, '#a3e635'],
+  Fighting: [Target, '#f472b6'], Platformer: [Footprints, '#2dd4bf'], Indie: [Gamepad2, '#c084fc'],
+};
 const icons: Record<string, typeof Heart> = {
   'Most Anticipated': Heart, 'Best of the Year': CalendarDays, 'All-Time Top 250': Trophy,
   'Hot New Releases': Sparkles, 'By Genre': Shapes, 'Verdict Picks': Medal, 'Highest Rated': Star,
   'Hidden Gems': Gem, 'Most Reviewed': MessagesSquare, 'Trending Up': TrendingUp,
-  'Most Played': Users, 'Upcoming by date': CalendarRange, 'Game developers': Building2,
-  'Events': CalendarDays, 'Popular Coming Soon': CalendarRange, 'This Week': CalendarDays, 'Last 30 Days': CalendarRange,
+  'Most Played': Users, 'Upcoming by date': CalendarRange, 'Game features': SlidersHorizontal,
+  'Popular Coming Soon': Clock,
 };
 
 function CollectionLinks({ onChoose, ...scope }: Scope & { onChoose?: () => void }) {
   const groups=collectionGroups(scope);
-  const [chosen,select]=useState('');
-  const current=chosen || groups.find(g=>g.links.some(x=>x.active))?.title || groups[0].title;
+  const current=groups.find(g=>g.links.some(x=>x.active))?.title || groups[0].title;
   return <nav aria-label="Explore collections" className="space-y-3">
     <h2 className="sr-only">Discover</h2>
-    <Link href={discoveryLink('/explore?type=genre&genre=action', scope.platform)} prefetch={false} onClick={onChoose}
+    <Link scroll={false} href={discoveryLink('/explore?type=genre&genre=action', scope.platform)} prefetch={false} onClick={onChoose}
       className="sr-only focus:not-sr-only focus:inline-flex focus:min-h-11 focus:items-center focus:px-3 focus:outline-accent">By Genre</Link>
     <div role="group" aria-label="Collection groups" className="flex flex-wrap gap-1 border-b border-border">
-      {groups.map(({title})=><h3 key={title}><button type="button" onClick={()=>select(title)} aria-pressed={title===current}
-        className={cn('min-h-11 border-b-2 px-3 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-accent',
-        title===current?'border-accent text-accent':'border-transparent text-secondary hover:text-foreground')}>{title}</button></h3>)}
+      {groups.map(({title,links})=><h3 key={title}><Link href={links[0].href} scroll={false} prefetch={false}
+        aria-current={title===current?'location':undefined} onClick={onChoose}
+        className={cn('inline-flex items-center min-h-11 border-b-2 px-3 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-accent',
+        title===current?'border-accent text-accent':'border-transparent text-secondary hover:text-foreground')}>{title}</Link></h3>)}
     </div>
     {groups.map(group=><div key={group.title} hidden={group.title!==current}>
       <ul className="flex flex-wrap gap-2">
         {group.links.map(({ label, href, active }) => {
-          const Icon = icons[label] ?? LayoutGrid;
+          const tile = genres[label];
+          const Icon = tile?.[0] ?? icons[label];
           return <li key={label}>
-            <Link href={href} prefetch={false} aria-current={active ? 'page' : undefined} onClick={onChoose}
+            <Link href={href} scroll={false} prefetch={false} aria-current={active ? 'page' : undefined} onClick={onChoose}
               className={cn("flex min-h-11 items-center gap-2 rounded-xl border px-3 py-1 text-sm focus-visible:outline-2 focus-visible:outline-accent",
                 active ? "border-accent/60 bg-accent/15 font-semibold text-accent" : "border-border bg-surface text-foreground hover:bg-surface-2")}>
-              <Icon size={17} aria-hidden="true" className="text-accent"/>{label}
+              {tile ? <span className="grid size-8 place-items-center rounded-lg" style={{backgroundColor:tile[1]+'29'}}>
+                <Icon size={18} aria-hidden="true" style={{color:'color-mix(in srgb, '+tile[1]+' 65%, currentColor)'}} />
+              </span> : <Icon size={17} aria-hidden="true" className="text-accent"/>}{label}
               {active && <Check size={15} aria-hidden="true" />}
             </Link>
           </li>;

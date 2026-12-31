@@ -45,7 +45,8 @@ const readCachedPublishedUpcomingSnapshot = compactPublicCache(async () => {
 
 // Home must never turn a missing scheduled feed into a live provider request.
 export async function readPublishedOnly() {
-  const stored = await readCachedPublishedUpcomingSnapshot();
+  const current = renderingCachedHome() ? await publishedSource().catch(() => undefined) : undefined;
+  const stored = current?.complete ? current : await readCachedPublishedUpcomingSnapshot();
   const age = Date.now() - Date.parse(stored.fetchedAt);
   if (!(age >= 0 && age <= SNAPSHOT_MAX_AGE_MS)) throw new Error('Published upcoming snapshot expired');
   return stored;

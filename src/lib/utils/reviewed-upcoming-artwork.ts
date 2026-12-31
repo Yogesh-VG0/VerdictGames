@@ -2,6 +2,22 @@
 // This list is for a small number of evidence-backed exceptions. Routine media
 // comes from the catalogue and the bounded enrichment worker.
 const entries = new Map<number, { title: string; source: string; developer?: string; publisher?: string; landscape?: string; portrait?: string; genres?: string[] }>([
+  [1018013, {
+    title: 'The Witcher 3: Songs of the Past', source: 'https://store.steampowered.com/app/5006530/',
+    landscape: 'https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/5006530/aa82bdf347becaa26859e7fd9576af87a6c1345e/header_alt_assets_0_2x.jpg?t=1793185970',
+  }],
+  [1021183, {
+    title: 'Resident Evil Requiem: Echoes of Spencer', source: 'https://store.steampowered.com/app/5857750/',
+    landscape: 'https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/5857750/422372388c5d3e7c0ea21fc5cc05f1d761d65e28/header_2x.jpg?t=1797990201',
+  }],
+  [1018092, {
+    title: 'Alien: Isolation 2', source: 'https://store.steampowered.com/app/4665290/',
+    portrait: 'https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/4665290/13b5924fe541c90cd67039558f2d2674508f8b7c/library_capsule_2x.jpg?t=1782805186',
+  }],
+  [964145, {
+    title: 'Fate/Extra Record', source: 'https://store.steampowered.com/app/2155070/',
+    portrait: 'https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/2155070/c9ca5c7bda94d69be81894643cd2f59887bc3067/library_capsule_2x.jpg?t=1796803525',
+  }],
   [1015411, {
     title: 'Tomb Raider: Catalyst', developer: 'Crystal Dynamics', publisher: 'Amazon Game Studios',
     source: 'https://www.playtombraider.com/en-us/catalyst',

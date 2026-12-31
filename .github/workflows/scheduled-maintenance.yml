@@ -325,6 +325,9 @@ jobs:
           SUPABASE_METRICS_API_KEY: ${{ secrets.SUPABASE_METRICS_API_KEY }}
           CATALOGUE_HOST_PRESSURE_RECEIPT: ${{ vars.CATALOGUE_HOST_PRESSURE_RECEIPT }}
           CATALOGUE_ADAPTIVE_STEAM_ENABLED: ${{ vars.CATALOGUE_ADAPTIVE_STEAM_ENABLED }}
+          SUPABASE_USAGE_READ_TOKEN: ${{ secrets.SUPABASE_USAGE_READ_TOKEN }}
+          USAGE_ORG: ${{ vars.VERDICT_USAGE_ORG }}
+          USAGE_PROJECT: ${{ vars.VERDICT_USAGE_PROJECT }}
           REVIEW_PRESSURE_REQUESTED: ${{ vars.CATALOGUE_BOUNDED_STEAM_REVIEWS == 'true' && needs.resolve.outputs.job == 'refresh-player-counts' }}
           CATALOGUE_STEAM_BATCH_WRITES_ENABLED: ${{ vars.CATALOGUE_STEAM_BATCH_WRITES_ENABLED }}
           CURATED_LIST: ${{ inputs.curated_list }}
@@ -507,7 +510,8 @@ jobs:
            vars.CATALOGUE_BOUNDED_STEAM_SCORE_CORRECTIONS == 'true')
         timeout-minutes: 2
         env:
-          STEAM_REVIEW_ROTATION: ${{ vars.STEAM_REVIEW_ROTATION || 'v1' }}
+          STEAM_REVIEW_ROTATION: auto4
+          STEAM_REVIEW_GUARD: ${{ steps.pressure.outputs.review_ready == 'true' && 'ready' || 'deferred' }}
           STEAM_REVIEW_CLAIMED: ${{ steps.slot.outputs.claimed }}
           CATALOGUE_PUBLISHER_ENABLED: ${{ vars.CATALOGUE_PUBLISHER_ENABLED }}
           CATALOGUE_ADAPTIVE_STEAM_ENABLED: ${{ steps.pressure.outputs.review_ready }}

@@ -1,6 +1,7 @@
 import { appendFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { connectDb, closeDb } from './lib/db-connect.mjs';
+import { readEgress } from './lib/project-egress.mjs';
 import { checkLivePaging, pagingWithinBudget } from './lib/supabase-host-metrics.mjs';
 
 const lowerPriority = new Set([
@@ -55,6 +56,17 @@ export async function assessMaintenance(job, { adaptiveRequested, receipt, liveP
   }
 }
 
+// Exclusive to the four-game companion. Never issue a host receipt to another job.
+export async function reviewReadiness({paging,probe,usage,now=Date.now()}) {
+  try {
+    const meter=await usage();
+    const age=now-Date.parse(meter.at);
+    if(!(age>=0&&age<=3*3600000&&meter.trailingDay>=0&&meter.trailingDay<0.044
+        &&meter.used>=0&&meter.used<4.999))return false;
+    return (await paging())===true && (await probe())===true;
+  } catch { return false; }
+}
+
 export async function probeDatabase() {
   const sql = connectDb('maintenance-pressure');
   try {
@@ -94,8 +106,13 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     probe: probeDatabase,
     now: Date.now(),
   });
-  if (reviewRequested && !verdict.adaptive)
-    console.warn('::warning::Hourly Steam review rotation deferred. Check reviewed host capacity, live paging and database probe.');
+  const reviewReady=reviewRequested && await reviewReadiness({
+    paging:()=>checkLivePaging(process.env.SUPABASE_METRICS_API_KEY),
+    probe:probeDatabase,
+    usage:()=>readEgress({org:process.env.USAGE_ORG,project:process.env.USAGE_PROJECT,token:process.env.SUPABASE_USAGE_READ_TOKEN}),
+  });
+  if (reviewRequested && !reviewReady)
+    console.warn('::warning::Hourly Steam review rotation deferred. Check project egress, live paging, recent timeouts and database probe.');
   if (!verdict.runJob) {
     appendFileSync(process.env.GITHUB_STEP_SUMMARY, `\nDeferred ${job}: host readiness or database probe unavailable. Next ordinary slot only.\n`);
   } else if (adaptiveRequested && adaptiveJobs.has(job) && !verdict.adaptive) {
@@ -105,5 +122,5 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     appendFileSync(process.env.GITHUB_STEP_SUMMARY, '\nBatched Steam writes deferred by the existing host gate.\n');
   }
   appendFileSync(process.env.GITHUB_OUTPUT,
-    `review_ready=${reviewRequested && verdict.adaptive}\nrun_job=${verdict.runJob}\nadaptive=${adaptiveRequested && verdict.adaptive}\nbatch_writes=${batchWritesRequested && verdict.adaptive}\n`);
+    `review_ready=${reviewReady}\nrun_job=${verdict.runJob}\nadaptive=${adaptiveRequested && verdict.adaptive}\nbatch_writes=${batchWritesRequested && verdict.adaptive}\n`);
 }

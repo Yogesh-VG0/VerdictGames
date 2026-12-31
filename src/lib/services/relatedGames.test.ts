@@ -57,7 +57,7 @@ vi.mock("@/lib/supabase/public", () => ({
 import { decodePublic } from "./compact-public-cache";
 import { boundedHomepageRead } from "./homepage-budget";
 import * as mappers from "@/lib/db/mappers";
-import { getRelatedGamesForGame, precomputeRelatedGames, precomputeRelatedRankings } from "./relatedGames";
+import { savedSimilar, getRelatedGamesForGame, precomputeRelatedGames, precomputeRelatedRankings } from "./relatedGames";
 import type { GameRow } from "@/lib/supabase/types";
 import { RelatedDependencyError, relatedDatabaseError, relatedFailureReason } from "./related-errors";
 
@@ -362,4 +362,23 @@ describe("related-games candidate", () => {
     expect(relatedFailureReason("candidate-lookup", relatedDatabaseError({ code: "PGRST000" }, clear))).toBe("database-unavailable");
     expect(relatedDatabaseError({}, clear, AbortSignal.abort(timeout))).toBe(timeout);
   });
+});
+
+it('hydrates a saved list once, rechecking safety, availability and release',async()=>{
+  const read=vi.fn().mockResolvedValue({data:{cards:[
+    row('one','Released',true,{is_adult:false}),row('two','Hidden',true,{is_adult:true}),
+    row('three','Preview',true,{is_adult:false,is_provisional:true}),
+    row('four','Future',true,{is_adult:false,release_date:'2040-01-01'}),
+    row('five','Cancelled',true,{is_adult:false,release_status:'cancelled'}),
+    row('six','Bad path',true,{is_adult:false,slug:'bad%2fslug'}),
+  ]}});
+  const query={select:()=>query,eq:()=>query,abortSignal:()=>query,maybeSingle:read};
+  const server=await import('@/lib/supabase/server');
+  const spy=vi.spyOn(server,'getServerSupabase').mockReturnValue({from:()=>query} as unknown as ReturnType<typeof server.getServerSupabase>);
+  try{
+    expect((await savedSimilar(game))?.map(x=>x.id)).toEqual(['one']);
+    expect(read).toHaveBeenCalledTimes(1);
+    read.mockResolvedValue({data:null,error:new Error('unavailable')});
+    expect(await savedSimilar(game)).toBeUndefined();
+  }finally{spy.mockRestore();}
 });

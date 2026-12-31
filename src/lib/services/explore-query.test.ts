@@ -121,3 +121,18 @@ describe('bounded public SQL catalogue reads',()=>{
     await expect(readCataloguePage('all-time',0,'','','default',1,20,'2026-11-15')).rejects.toThrow('Invalid catalogue query response');
   });
 });
+
+it('reserves time for the saved genre fallback without retrying an expired ranking',async()=>{
+  vi.resetModules();
+  state.rpc.mockReset();
+  const signal=AbortSignal.abort(new DOMException('expired','TimeoutError'));
+  const timeout=vi.spyOn(AbortSignal,'timeout').mockReturnValue(signal);
+  const warn=vi.spyOn(console,'warn').mockImplementation(()=>{});
+  try {
+    response(null,{code:'',message:'TimeoutError: operation aborted',details:''});
+    const {readCataloguePage}=await import('./explore-query');
+    await expect(readCataloguePage('genre',0,'Action','','default',1,20,'2026-12-31')).rejects.toMatchObject({name:'TimeoutError'});
+    expect(timeout).toHaveBeenCalledWith(1600);
+    expect(state.rpc).toHaveBeenCalledTimes(1);
+  } finally {timeout.mockRestore();warn.mockRestore();}
+});
