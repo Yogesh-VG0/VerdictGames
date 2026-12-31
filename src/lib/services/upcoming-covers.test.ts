@@ -31,3 +31,16 @@ describe('Scheduled art',()=>{
     expect(rows.map((x:{name:string})=>x.name)).toEqual(['Orbits']);
   });
 });
+
+it('uses a trailing year for search normalization only and retains edition and evidence checks',async()=>{
+  const dated={...row,name:'Orbits (2026)'};
+  expect(verifiedArt(dated,[game])).toMatchObject({name:dated.name,cover:'coabc'});
+  expect(verifiedArt(dated,[{...game,release_dates:[{y:2026}]}])).toBeUndefined();
+  expect(verifiedArt(dated,[game,{...game,id:31}])).toBeUndefined();
+  expect(verifiedArt({...dated,name:'Orbits Remastered (2026)'},[game])).toBeUndefined();
+  const entries=await collectCovers([dated],[],async(_endpoint:string,query:string)=>{
+    expect(query).toContain('search "Orbits"');
+    return [game];
+  });
+  expect(entries).toMatchObject({71:{name:dated.name}});
+});

@@ -15,7 +15,7 @@ interface CatalogueCardArtworkProps {
 export function OrientedCardImage({ image, title, priority, belowHero, alt = '', sizes, className, alternate, wideArt, fallbackClassName }:
   CatalogueCardArtworkProps & { alt?: string; sizes: string; className?: string; fallbackClassName?: string }) {
   const cover = cardPortraits(image, alternate);
-  const wide = wideArt && wideArt !== cover.image && /^https:\/\/(?:media\.rawg\.io\/media\/games\/|images\.igdb\.com\/igdb\/image\/upload\/|[a-z.]+\.steamstatic\.com\/)/.test(wideArt);
+  const wide = wideArt && wideArt !== cover.image && /^https:\/\/(?:proxy\.gxcorner\.games\/resizer\/assets\/|media\.rawg\.io\/media\/(?:games|screenshots)\/|images\.ctfassets\.net\/er9ta1axz3q5\/|images\.igdb\.com\/igdb\/image\/upload\/|[a-z.]+\.steamstatic\.com\/)/.test(wideArt);
   const placeholder = <span aria-hidden="true">{title || alt}</span>;
   const fallback = wide && wideArt ? <div data-wide-art="" className="absolute inset-0 overflow-hidden">
     <HeroImage src={wideArt} alt="" sizes="160px" className="scale-125 opacity-60 blur-xl" />

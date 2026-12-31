@@ -23,5 +23,8 @@ export function compact(row,g) {
   if(Buffer.byteLength(JSON.stringify(data))<7000) return data;
 }
 export function showcases(events){
-  return events.filter(e=>e.name && Number.isSafeInteger(e.start_time)).map(e=>({id:e.id,name:e.name,start:e.start_time*1000,end:e.end_time*1000||null,url:link(e.live_stream_url,true),games:names(e.games)}));
+  return events.filter(e=>e.name && Number.isSafeInteger(e.start_time)).map(e=>({id:e.id,name:e.name,start:e.start_time*1000,end:e.end_time*1000||null,url:link(e.live_stream_url,true) || (e.event_networks??[]).map(n=>link(n.url,true)).find(Boolean) || null,
+    ...(e.description?.trim() ? {description:e.description.trim().slice(0,360)} : {}),
+    ...(/^[a-z0-9]{2,24}$/i.test(e.event_logo?.image_id??'') ? {logo:'https://images.igdb.com/igdb/image/upload/t_720p/'+e.event_logo.image_id+'.webp'} : {}),
+    games:names(e.games)}));
 }

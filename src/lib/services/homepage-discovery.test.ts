@@ -123,3 +123,13 @@ it('uses only current, owned Steam activity for Picks and anonymous recommendati
     expect(score({ ...row, slug: 'counter-strike-global-offensive' })).toBe(baseline);
   }
 });
+
+it('fills twenty release slots after rating priority without admitting missing art',async()=>{
+  const {prioritizeReleases}=await import('./homepage');
+  const pool=Array.from({length:26},(_,i)=>({score:i>=19?83:0,reviewCount:i>=19?50:0,isProvisional:i<19,
+    verdictLabel:'WORTH IT' as const,coverImage:i===0?'':'https://images.igdb.com/igdb/image/upload/t_cover_big/co'+i+'.jpg'}));
+  const selected=prioritizeReleases(pool).slice(0,20);
+  expect(selected).toHaveLength(20);
+  expect(selected.every(x=>!!x.coverImage)).toBe(true);
+  expect(selected.slice(0,7).every(x=>x.score===83)).toBe(true);
+});

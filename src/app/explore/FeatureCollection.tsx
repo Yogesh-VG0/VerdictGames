@@ -51,7 +51,7 @@ export default async function FeatureCollection({params}:{params:Record<string,s
   const result=await load(features,page).catch(()=>null);
   return <div className="mx-auto max-w-[1400px] space-y-4 px-4 py-4 sm:px-6">
     <ExploreHeader title="Game features" description="Explore verified games by theme, mode, perspective and game type." platform="" activeHref={href(page)}/>
-    <div className="discovery-layout">
+    <div className="discovery-layout explore-wide">
       <ExploreSidebar platform="" activeHref={href(page)}/>
       <div className="explore-content min-w-0 space-y-6">
         <form action="/explore" method="get" className="grid grid-cols-2 gap-3 xl:grid-cols-5">

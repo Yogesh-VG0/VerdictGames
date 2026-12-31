@@ -1054,3 +1054,13 @@ input.vg-select {
   .discovery-sidebar .sheet select.vg-select { font-size: 1rem; }
   .discovery-sidebar #discovery-filters { padding-inline: .625rem; gap: .375rem; }
 }
+
+@media (min-width: 64rem) {
+  .discovery-layout.explore-wide { grid-template-columns: minmax(0,1fr); gap: 1rem; }
+  .explore-wide .discovery-controls { grid-template-columns: repeat(auto-fit,minmax(9rem,1fr)); }
+  .explore-wide .discovery-sidebar { max-height: none; overflow: visible; position: static; padding: .875rem; }
+  .explore-wide .discovery-grid { grid-template-columns: repeat(5,minmax(0,1fr)); }
+}
+@media (min-width: 80rem) {
+  .explore-wide .discovery-grid { grid-template-columns: repeat(6,minmax(0,1fr)); }
+}

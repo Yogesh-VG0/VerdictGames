@@ -835,6 +835,11 @@ export function isHomepageRecommendationBackfillCandidate(row: GameRow): boolean
     || currentPlayers >= 750;
 }
 
+export function prioritizeReleases<T extends Pick<Game,'isProvisional'|'verdictLabel'|'score'|'reviewCount'|'coverImage'>>(games:T[]) {
+  const rated = (item:T) => !item.isProvisional && item.verdictLabel !== 'NOT YET RATED' && item.score > 0 && item.reviewCount > 0;
+  return games.filter(item => cardPortraits(item.coverImage).image).sort((a,b)=>Number(rated(b))-Number(rated(a)));
+}
+
 export async function fetchNewReleases(limit = 20): Promise<Game[]> {
   const supabase = getPublicSupabase();
   const fetchLimit = getHomepageQueryFetchLimit(limit);
@@ -1553,7 +1558,7 @@ const getCachedHomepageMostAnticipated = homepageCache(
     const { loadExplore } = await import('@/lib/services/explore');
     // Keep a short reserve from the same loaded snapshot for windows that
     // expire between cache refreshes. No additional provider request.
-    const data = await loadExplore('best-of-year', 1, HOMEPAGE_MOST_ANTICIPATED_TARGET + 5, undefined, undefined, 'want-to-play', '', undefined, { snapshotOnly: true, publishedOnly: true });
+    const data = await loadExplore('best-of-year', 1, HOMEPAGE_MOST_ANTICIPATED_TARGET * 2, undefined, undefined, 'want-to-play', '', undefined, { snapshotOnly: true, publishedOnly: true });
     signal?.throwIfAborted();
     if (data.source !== 'rawg' || data.degraded || !isValidAnticipationSnapshot(data.fetchedAt)) {
       throw new Error('Discovery snapshot temporarily unavailable');
@@ -1567,13 +1572,13 @@ const getCachedHomepageMostAnticipated = homepageCache(
         return {
           rawgId: item.rawgId, slug: item.slug, name: item.name, released: item.released, tba: item.tba,
           earlyAccess: item.earlyAccess, releaseWindow: item.releaseWindow, releaseTiming: item.releaseTiming,
-          alternateCover: item.alternateCover, wideArt: item.landscapeImage, catalogueId: item.catalogueId, image: cardPortraits(item.image, item.landscapeImage).image,
+          alternateCover: item.alternateCover, wideArt: item.landscapeImage || (item.imageKind !== "cover" ? item.image : null), catalogueId: item.catalogueId, image: cardPortraits(item.image, item.landscapeImage).image,
           added: item.added, toplay: item.toplay, genres: item.genres, platforms: item.platforms,
         };
       });
     return { data: items, fetchedAt: data.fetchedAt };
   }),
-  ["homepage-most-anticipated-v17"],
+  ["homepage-most-anticipated-v18"],
   { revalidate: 300 }
 );
 
@@ -1607,7 +1612,7 @@ export async function loadHomepageMostAnticipatedWithStatus() {
         return {
           fetchedAt: snapshot.fetchedAt,
           degraded: false,
-          data: selectHomepageAnticipated(snapshot.data.filter(game => isStillAnticipated(game, today)), HOMEPAGE_MOST_ANTICIPATED_TARGET),
+          data: selectHomepageAnticipated(snapshot.data.filter(game => (game.image || game.wideArt) && isStillAnticipated(game, today)), HOMEPAGE_MOST_ANTICIPATED_TARGET),
         };
       }
     } catch {
@@ -1677,9 +1682,8 @@ export async function fetchHomepageData(): Promise<HomepageData> {
   const trending = trendingCandidates.slice(0, HOMEPAGE_RAIL_TARGET);
   claim(trending, HOMEPAGE_RAIL_TARGET, "trending");
   const topRated = claim(topRatedRaw.filter(game => eligibleForChart(game, types)), HOMEPAGE_RAIL_TARGET, "topRated");
-  let unrated = 0;
-  const admittedReleases = newReleaseCandidates.filter(game => eligibleForChart(game, types) && !wasClaimed(game) &&
-    ((!game.isProvisional && game.verdictLabel !== 'NOT YET RATED' && game.score > 0 && game.reviewCount > 0) || ++unrated <= 4));
+  const admittedReleases = prioritizeReleases(newReleaseCandidates.filter(game =>
+    eligibleForChart(game, types) && !wasClaimed(game)));
   const newReleases = claim(admittedReleases, HOMEPAGE_RAIL_TARGET, "newReleases")
     .sort((a, b) => b.releaseDate.localeCompare(a.releaseDate));
   const exclusiveRecommendations = withoutShownEditions(

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { catalogueCardCover, cardPortraits, matchPortrait, reviewedCataloguePortrait, selectCardArtwork, selectCatalogueArtwork, upcomingGameHref } from '../artwork';
+import { gxAsset, catalogueCardCover, cardPortraits, matchPortrait, reviewedCataloguePortrait, selectCardArtwork, selectCatalogueArtwork, upcomingGameHref } from '../artwork';
 describe('real-title artwork disambiguation', () => {
   const game = { name:'Exodus (Archetype Entertainment)',slug:'exodus-archetype-entertainment',released:'2027-04-07' };
   const correct = { name:'Exodus',slug:'exodus',year:2027,companies:['Archetype Entertainment'],aliases:[],image:'correct.jpg' };
@@ -70,4 +70,14 @@ it('replaces only the known Bannerlord deluxe mismatch on the exact base game', 
     expect(reviewedCataloguePortrait({...row,...other})).toBeUndefined();
     expect(selectCatalogueArtwork({...row,...other}).image).not.toBe(expected);
   }
+});
+
+it('admits only the vertical GX field from the exact asset origin',()=>{
+  const url='https://proxy.gxcorner.games/resizer/assets/dummy_a1.jpg';
+  const igdb='https://images.igdb.com/igdb/image/upload/t_cover_big/coabc.jpg';
+  expect(cardPortraits(gxAsset(url,true)).image).toBe(url+'#gx-vertical');
+  expect(cardPortraits(gxAsset(url)).image).toBeNull();
+  expect(cardPortraits(igdb,gxAsset(url,true))).toMatchObject({image:igdb,alternate:url+'#gx-vertical'});
+  for(const bad of ['http://proxy.gxcorner.games','https://proxy.gxcorner.games.other.test','https://user@proxy.gxcorner.games','https://proxy.gxcorner.games:9999'])
+    expect(gxAsset(bad+'/resizer/assets/dummy_a1.jpg',true)).toBeNull();
 });

@@ -12,10 +12,10 @@ export default async function Events(){
     if(error) throw new Error('Showcases unavailable');
     items=(data?.payload as unknown as {items:Showcase[]})?.items??[];
   }
-  items=items.map(item=>({...item,links:item.links?.filter(game=>/^[a-z0-9-]+$/.test(game.slug) && !withdrawnCatalogueFallback('/game/'+game.slug))}));
-  return <main className="mx-auto max-w-4xl px-5 py-12">
+  items=items.map(item=>({...item,links:item.links?.filter(game=>game.slug===null ? !!game.image : /^[a-z0-9-]+$/.test(game.slug) && !withdrawnCatalogueFallback('/game/'+game.slug))}));
+  return <main className="mx-auto max-w-[1400px] px-4 py-6 sm:px-6">
     <Link prefetch={false} href="/calendar" className="underline">Release calendar</Link>
-    <h1 className="my-5 text-4xl font-bold">Game showcases</h1>
+    <h1 className="mt-3 text-3xl font-bold tracking-tight">Game showcases</h1>
     <Showcases items={items} now={renderingTime()}/>
     <p className="text-secondary">Showcase information from IGDB.</p>
   </main>;

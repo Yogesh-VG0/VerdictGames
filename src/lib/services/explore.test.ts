@@ -25,6 +25,15 @@ import { loadExplore, sortExploreItems } from './explore';
 import type { RawgListGameItem } from '@/lib/api';
 
 describe('Explore catalogue regressions', () => {
+  it('keeps low-interest titles available by date but excludes expansions in both views',async()=>{
+    const fixture={id:112375,name:'Sunlit',slug:'sunlit',released:'2099-04-02',tba:false,rating:0,ratings_count:0,tags:[],genres:[],platforms:[],added:1};
+    state.upcoming.mockResolvedValue({count:3,results:[fixture,{...fixture,id:112376,name:'Skylit',slug:'skylit',added:2},
+      {...fixture,id:1021186,slug:'forza-horizon-6-racers-paradise',name:'Forza Horizon 6: Racers Paradise',added:30}]});
+    const ranked=await loadExplore('best-of-year',1,20,2026,'action','default');
+    expect(ranked.items.map(x=>x.slug)).toEqual(['skylit']);
+    const dated=await loadExplore('best-of-year',1,20,2026,'action','oldest','',undefined,{dateBrowse:true});
+    expect(dated.items.map(x=>x.slug).sort()).toEqual(['skylit','sunlit']);
+  });
   it('reconciles reviewed full launches before the recent UTC window, platform filter and pagination', async () => {
     vi.spyOn(Date,'now').mockReturnValue(Date.parse('2026-12-22T23:59:59Z'));
     const base = { release_status:'released', review_count:0, platforms:['PC'], tags:[], genres:[], description:'' };
@@ -115,7 +124,7 @@ describe('Explore catalogue regressions', () => {
     const matches = [' Withdrawn ', 'CANCELED', 'delisted', 'upcoming', 'upcoming'];
     const results = matches.map((_,i)=>({
       id:73000+i,name:['Copper Shore','Jade Jungle','Forest Tides','Dusty Valley','Silver Hill'][i],slug:'future-adventure-'+i,released:'2099-04-01',
-      tba:false,rating:0,ratings_count:0,tags:[],genres:[],platforms:[],added:1,
+      tba:false,rating:0,ratings_count:0,tags:[],genres:[],platforms:[],added:2,
     }));
     state.upcoming.mockResolvedValue({count:results.length,results});
     state.rows=results.map((item,i)=>({id:'game-'+i,slug:item.slug,rawg_id:item.id,title:item.name,
@@ -128,7 +137,7 @@ describe('Explore catalogue regressions', () => {
 
   it('corrects the exact Metroid preview before platform filtering, while keeping it a provider preview', async () => {
     const preview = { id: 1019941, name: 'Metroid Ravenous', slug: 'metroid-ravenous', released: '2027-01-28',
-      tba: false, rating: 0, ratings_count: 0, tags: [], genres: [], platforms: [{ platform: { name: 'Nintendo Switch' } }], added: 1 };
+      tba: false, rating: 0, ratings_count: 0, tags: [], genres: [], platforms: [{ platform: { name: 'Nintendo Switch' } }], added: 2 };
     state.upcoming.mockResolvedValue({ count: 1, results: [preview] });
     const onSwitch2 = await loadExplore('best-of-year', 1, 20, 2026, 'action', 'default', 'Nintendo Switch 2');
     expect(onSwitch2.items).toMatchObject([{ slug: preview.slug, platforms: ['Nintendo Switch 2'], metricSource: 'rawg' }]);

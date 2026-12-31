@@ -136,7 +136,7 @@ export function genrePlacement(genre:string, genres:readonly string[] | null, ta
     && !(genres?.includes('RPG') && (genres.includes('Strategy') || genres.indexOf('RPG') < genres.indexOf('Adventure')));
 }
 
-export async function loadExplore(type: RawgListType, page = 1, pageSize = 20, year = new Date().getUTCFullYear() - 1, genre = 'action', sort: ExploreSort = defaultExploreSort(type), platform = '', onTiming?: (phase: ExplorePhase, milliseconds: number) => void, options?: { snapshotOnly?: boolean; publishedOnly?: boolean; releaseMonth?: string; calendar?: boolean }): Promise<RawgListResponse> {
+export async function loadExplore(type: RawgListType, page = 1, pageSize = 20, year = new Date().getUTCFullYear() - 1, genre = 'action', sort: ExploreSort = defaultExploreSort(type), platform = '', onTiming?: (phase: ExplorePhase, milliseconds: number) => void, options?: { snapshotOnly?: boolean; publishedOnly?: boolean; releaseMonth?: string; calendar?: boolean; dateBrowse?: boolean }): Promise<RawgListResponse> {
   const communityDefault = (type === 'all-time' || type === 'popular-in-year') && sort === 'default';
   if (!options?.snapshotOnly && !options?.calendar &&
       process.env.VERCEL_ENV === "preview" && process.env.VERDICT_PREVIEW_EDGE_GX === "1") {
@@ -191,6 +191,8 @@ export async function loadExplore(type: RawgListType, page = 1, pageSize = 20, y
         // Steam identifies this exact edition as DLC for Cronos: The New Dawn.
         // https://store.steampowered.com/app/4768180/
         if (item.id === 1018110 && item.slug === 'cronos-lazarus') return false;
+        // Expansion, per https://forza.net/news/forza-horizon-6-racers-paradise
+        if (item.id === 1021186 && item.slug === 'forza-horizon-6-racers-paradise') return false;
         const reviewed = getReviewedReleaseTiming(item.id, item.released);
         if (options?.calendar && options.releaseMonth &&
             releaseTimingMonth(reviewed ?? resolveReleaseTiming(item.released, { tba: item.tba })) !== options.releaseMonth) return false;
@@ -253,7 +255,9 @@ export async function loadExplore(type: RawgListType, page = 1, pageSize = 20, y
       const wants = (item: typeof safeUpcoming[number]) => count(item.added_by_status?.toplay);
       const ordered = safeUpcoming
         .filter(item => {
-          if (options?.calendar || sort === 'with-early-access') return true;
+          if (options?.calendar) return true;
+          if (sort !== 'confirmed' && !options?.dateBrowse && count(item.added) < 2) return false;
+          if (sort === 'with-early-access') return true;
           const local = byId.get(item.id);
           const timing = releaseTimings.get(item.id)!;
           if (local && hasEarlyAccessSignal(local) || hasEarlyAccessSignal({ tags: (item.tags || []).map(tag => tag.name) })
@@ -268,6 +272,8 @@ export async function loadExplore(type: RawgListType, page = 1, pageSize = 20, y
       const representatives = ordered.filter(item => {
         const local = byId.get(item.id);
         const keys = [`slug:${local?.slug || item.slug}`, `title:${normalizeTitle(local?.title || item.name)}`];
+        const reviewed = reviewedUpcomingArtwork(item.id,item.name);
+        if (reviewed) keys.push('official:'+reviewed.source);
         if (local?.steam_app_id) keys.push(`steam:${local.steam_app_id}`);
         if (keys.some(key => identities.has(key))) return false;
         for (const key of keys) identities.add(key);
@@ -341,7 +347,8 @@ export async function loadExplore(type: RawgListType, page = 1, pageSize = 20, y
           ? 'Games in the upcoming RAWG selection with a positive want-to-play count. Higher counts rank first, then more library additions.'
           : sort === 'confirmed' ? 'Upcoming releases with a calendar day, ranked by RAWG library additions.'
           : sort === 'with-early-access' ? 'Upcoming games including Early Access, ranked by RAWG library additions.'
-          : 'Upcoming games ranked by RAWG library additions. Library additions count all reported library statuses. Want-to-play counts are shown separately. Dates can change.'};
+          : options?.dateBrowse || options?.calendar ? 'Upcoming games by release date.'
+          : 'Upcoming games with at least two RAWG library additions. Library additions count all reported library statuses. Want-to-play counts are shown separately. Dates can change.'};
 
     } catch (error) {
       if(options?.snapshotOnly || sort === 'want-to-play' || error && typeof error === 'object' && 'code' in error) throw error;

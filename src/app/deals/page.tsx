@@ -1,5 +1,6 @@
 "use client";
 
+import {GenreChoices,popularGenres} from '@/components/GenreChoices';
 import DiscoverySidebar from "@/components/DiscoverySidebar";
 import SortDropdown from "@/components/ui/SortDropdown";
 
@@ -34,9 +35,7 @@ export default function DealsPage() {
   // Extract unique genres and stores from data
   const genres = useMemo(() => {
     if (!deals) return [];
-    const set = new Set<string>();
-    deals.forEach((d) => d.genres.forEach((g) => set.add(g)));
-    return Array.from(set).sort();
+    return popularGenres(deals);
   }, [deals]);
 
   const stores = useMemo(() => {
@@ -104,10 +103,9 @@ export default function DealsPage() {
               options={[{ value: "All", label: "All Stores" }, ...stores.map(value => ({ label: value, value }))]} />
           </div>}
           {genres.length > 1 && <div className="grid gap-2">
-            <label htmlFor="deals-genre" className="text-sm text-secondary">Genre</label>
-            <SortDropdown id="deals-genre" selected={selection.genre}
-              onChange={value => draft ? setDraft({ ...draft, genre: value }) : setSelectedGenre(value)}
-              options={[{ value: "All", label: "All Genres" }, ...genres.map(value => ({ label: value, value }))]} />
+            <span className="text-sm text-secondary">Genre</span>
+            <GenreChoices genres={genres} value={selection.genre}
+              choose={value=>draft?setDraft({...draft,genre:value}):setSelectedGenre(value)} />
           </div>}
           {(selectedGenre !== "All" || selectedStore !== "All") && <button className="hidden min-h-11 text-sm text-accent underline lg:block"
             onClick={() => { setSelectedGenre("All"); setSelectedStore("All"); }}>Reset filters</button>}
