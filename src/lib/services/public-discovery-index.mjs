@@ -5,7 +5,7 @@ import { chartFields, companyKey } from '../utils/chart-filters.mjs';
 
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const keys = new Set(['sort','platform','year','genre','monetization','minReviews','mode','page','after','q',...chartFields]);
-const pageSize = 25;
+const pageSize = 24;
 
 // Only consume a complete public snapshot after visibility and source verification.
 // Keep the cache serializable and omit descriptions, provider data and artwork.

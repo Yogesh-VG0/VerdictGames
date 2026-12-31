@@ -18,7 +18,7 @@ import RawgInterest from "@/components/RawgInterest";
 import CatalogueCardArtwork, { CatalogueCardSkeleton } from "@/components/CatalogueCardArtwork";
 import { catalogueGameHref, cardPortraits, upcomingGameHref } from "@/lib/utils/artwork";
 import CatalogueCardDestination from "@/components/CatalogueCardDestination";
-import { EXPLORE_GENRES, EXPLORE_MAX_PAGE, EXPLORE_PAGE_SIZE, EXPLORE_PAGE_SIZES, EXPLORE_PLATFORMS, exploreFilterKey, visibleExploreSorts, parseExploreFilters } from "@/lib/utils/explore-filters";
+import { EXPLORE_GENRES, EXPLORE_MAX_PAGE, EXPLORE_PAGE_SIZE, EXPLORE_PLATFORMS, exploreFilterKey, visibleExploreSorts, parseExploreFilters } from "@/lib/utils/explore-filters";
 import { ExploreHeader, ExploreSidebar } from './ExploreNavigation';
 import { Gamepad2 } from "lucide-react";
 import LayoutToggle from "@/components/ui/LayoutToggle";
@@ -26,7 +26,6 @@ import Pagination from "@/components/ui/Pagination";
 import { cn, scoreColor } from "@/lib/utils";
 import { formatReleaseTiming, resolveReleaseTiming } from '@/lib/utils/release-timing';
 
-const GENRES = Object.entries(EXPLORE_GENRES).map(([slug, label]) => ({ slug, label }));
 
 function formatNumber(n: number): string {
   if (n >= 1000) return `${(n / 1000).toFixed(1)}K`;
@@ -214,7 +213,7 @@ export default function ExplorePage({ initialDay, initialData, initialKey = '', 
           : confirmed ? 'Confirmed upcoming releases ranked by RAWG library additions.'
           : earlyAccess ? 'Upcoming and Early Access games by RAWG library additions.'
           : activeTab === 'best-of-year' && sort === 'want-to-play' ? 'Unreleased games by RAWG members who want to play.'
-          : activeTab === 'best-of-year' && sort === 'default' ? 'Unreleased games with at least two RAWG library additions, most first.'
+          : activeTab === 'best-of-year' && sort === 'default' ? 'Unreleased games ranked by follows, recent interest and library additions.'
           : activeTab === 'recent' && sort === 'default' ? 'Releases from the last 12 weeks ranked by review count.'
           : activeTab === 'popular-in-year' && sort === 'rating' ? 'Ranked by confidence-weighted rating with at least 100 reviews.'
           : activeTab === 'all-time' ? wantsRawg ? 'Original RAWG positions, including gaps.' : 'Ranked by Verdict, independent of RAWG positions.'
@@ -254,11 +253,6 @@ export default function ExplorePage({ initialDay, initialData, initialKey = '', 
           <LayoutToggle compact={compact} onChange={setCompact} />
         </>}>
       <div className="grid gap-4 sm:grid-cols-2 lg:contents">
-        {activeTab === 'genre' && <div className="grid gap-2">
-          <label htmlFor="explore-genre" className="text-xs text-secondary">Genre</label>
-          <SortDropdown id="explore-genre" selected={pending.genre} onChange={genre => choose({ genre })}
-            options={GENRES.map(({ slug, label }) => ({ value: slug, label }))} />
-        </div>}
         {activeTab === 'popular-in-year' && <div className="grid gap-2">
           <label htmlFor="explore-year" className="text-xs text-secondary">Release year</label>
           <Suspense fallback={<span role="status" className="text-sm text-secondary">Loading years...</span>}>
@@ -266,12 +260,6 @@ export default function ExplorePage({ initialDay, initialData, initialKey = '', 
           </Suspense>
         </div>}
         <div className="grid gap-2"><label htmlFor="explore-platform" className="text-xs text-secondary">Platform</label><SortDropdown id="explore-platform" selected={pending.platform} onChange={value => choose({ platform: value })} options={['', ...EXPLORE_PLATFORMS].map(value => ({ label: value || 'All platforms', value }))} /></div>
-        <div className="grid gap-2">
-          <label htmlFor="explore-size" className="text-xs text-secondary">Per page</label>
-          <SortDropdown id="explore-size" selected={String(pending.pageSize)}
-            options={EXPLORE_PAGE_SIZES.map(size => ({ value: String(size), label: String(size) }))}
-            onChange={value => choose({ pageSize: Number(value) === EXPLORE_PAGE_SIZE ? '' : value })} />
-        </div>
         {filterCount > 0 && <button type="button" className="hidden h-11 lg:block px-3 text-sm text-accent underline" onClick={() => choose(defaults)}>Clear all</button>}
       </div>
       </DiscoverySidebar>
@@ -293,7 +281,7 @@ export default function ExplorePage({ initialDay, initialData, initialKey = '', 
       {(isPending || result.isLoading) && <p role="status" className="flex items-center gap-2 text-sm text-secondary"><span className="h-2 w-2 rounded-full bg-accent motion-safe:animate-pulse" aria-hidden="true" />Updating games…</p>}
       <h2 className="sr-only">Explore results</h2>
       {/* Feedback belongs beside the results being replaced, not in a distant toast. */}
-      <div aria-busy={isPending || result.isLoading} className={cn("grid gap-3 sm:gap-4", compact ? "grid-cols-1" : wide ? "grid-cols-2 md:grid-cols-3 lg:grid-cols-5 xl:grid-cols-6" : "discovery-grid grid-cols-2")}>
+      <div aria-busy={isPending || result.isLoading} className={cn("grid gap-3 sm:gap-4", compact ? "grid-cols-1" : "vg-game-grid")}>
         {isPending || result.isLoading ? (
           <>{Array.from({ length: PAGE_SIZE }).map((_, i) => <CatalogueCardSkeleton key={i} compact={compact} />)}</>
         ) : result.isError && !data ? (

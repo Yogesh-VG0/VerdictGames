@@ -18,7 +18,7 @@ const select=(query:string, snapshot=index)=>selectDiscoveryPage(snapshot,new UR
 it('intersects exact provider mode evidence, genre tags, price, year, company and platform families',()=>{
   const result=select('sort=most-reviewed&mode=co-op&fromYear=2021&toYear=2023&developer=Studio&publisher=Publisher&minScore=90&minReviews=1000&genre=Strategy&monetization=Paid&platform=PlayStation+5');
   expect(result.items).toEqual([17,15,13].map(i=>({id:games[i].id,slug:games[i].slug})));
-  expect(result).toMatchObject({hasMore:false,total:3,totalIsExact:false,page:1,pageSize:25});
+  expect(result).toMatchObject({hasMore:false,total:3,totalIsExact:false,page:1,pageSize:24});
   expect(select('sort=hidden-gems&year=2022').total).toBe(10);
   expect(select('sort=highest-rated&genre=Action&year=2021').total).toBe(0);
   expect(select('sort=catalogue-rank&minReviews=1000').items[0].slug).toBe('game-10');
@@ -45,9 +45,9 @@ it('rejects cursors after a change in query, offset, snapshot or rank space',()=
   const next=query+'&page=2&after='+cursor;
   expect(()=>select(next+'&minScore=85')).toThrow('cursor');
   expect(()=>select(next.replace('page=2','page=3'))).toThrow('cursor');
-  expect(()=>select(next.replace('.25','.26'))).toThrow('cursor');
+  expect(()=>select(next.replace('.24','.26'))).toThrow('cursor');
   expect(()=>select(next,build(games.slice(0,-1)))).toThrow('cursor');
-  expect(()=>select(query+'&page=2&after='+'a'.repeat(64)+'.25')).toThrow('cursor');
+  expect(()=>select(query+'&page=2&after='+'a'.repeat(64)+'.24')).toThrow('cursor');
 });
 
 it('rejects invalid input, duplicate identities and unsupported mode evidence',()=>{

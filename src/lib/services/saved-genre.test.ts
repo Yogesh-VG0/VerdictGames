@@ -43,9 +43,9 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllEnvs());
 
-it.each([20,40])('uses one exact page of %i from saved Browse after a default genre timeout', async size => {
+it.each([24])('uses one exact page of %i from saved Browse after a default genre timeout', async size => {
   const result = await loadExplore('genre',2,size,2025,'action','default','PC');
-  expect(result).toMatchObject({ degraded:true, page:2, pageSize:size, count:45, hasNext:size === 20 });
+  expect(result).toMatchObject({ degraded:true, page:2, pageSize:size, count:45, hasNext:2*size < 45 });
   expect(result.notice).toContain('Browse order');
   expect(result.items.map(g => g.slug)).toEqual(games.slice(size,2*size).map(g => g.slug));
   expect(mock.rpc).toHaveBeenCalledTimes(1);
@@ -55,25 +55,25 @@ it.each([20,40])('uses one exact page of %i from saved Browse after a default ge
 
 it('never starts a full build or a database read when neither window is saved', async () => {
   mock.cache.mockReturnValue(undefined);
-  await expect(savedGenrePage('Action','',1,20)).rejects.toThrow('No saved snapshot');
+  await expect(savedGenrePage('Action','',1,24)).rejects.toThrow('No saved snapshot');
   expect(mock.cache).toHaveBeenCalledTimes(2);
   expect(mock.from).not.toHaveBeenCalled();
 });
 
 it('requires exact platform and genre and refuses a changed identity', async () => {
-  expect(await savedGenrePage('Action','PlayStation 5',1,20)).toBeNull();
-  expect(await savedGenrePage('Adventure','',1,20)).toBeNull();
+  expect(await savedGenrePage('Action','PlayStation 5',1,24)).toBeNull();
+  expect(await savedGenrePage('Adventure','',1,24)).toBeNull();
   expect(mock.from).not.toHaveBeenCalled();
   mock.cache.mockReturnValue(pack([{ ...games[0], slug:'stale' }]));
-  expect(await savedGenrePage('Action','',1,20)).toBeNull();
+  expect(await savedGenrePage('Action','',1,24)).toBeNull();
 });
 
 it('refuses missing visibility evidence and does not degrade unrelated failures', async () => {
   mock.checked.mockImplementation(() => { throw Error('visibility'); });
-  await expect(savedGenrePage('Action','',1,20)).rejects.toThrow('visibility');
-  await expect(loadExplore('genre',1,20,2025,'action','rating')).rejects.toMatchObject({ code:'57014' });
+  await expect(savedGenrePage('Action','',1,24)).rejects.toThrow('visibility');
+  await expect(loadExplore('genre',1,24,2025,'action','rating')).rejects.toMatchObject({ code:'57014' });
   mock.rpc.mockRejectedValue({ code:'42501' });
-  await expect(loadExplore('genre',1,20,2025,'action')).rejects.toMatchObject({ code:'42501' });
+  await expect(loadExplore('genre',1,24,2025,'action')).rejects.toMatchObject({ code:'42501' });
   expect(mock.cache).not.toHaveBeenCalled();
   expect(mock.from).not.toHaveBeenCalled();
 });
@@ -86,7 +86,7 @@ it('keeps Browse tag semantics, exact filters and the prior saved window on a co
     abortSignal: async () => ({ data: [{ ...games[0], ...fields }], error: null }),
   });
   provide({ genres: ['Adventure'], tags: ['Action'] });
-  const page = await loadExplore('genre',1,20,2025,'action','default','PC');
+  const page = await loadExplore('genre',1,24,2025,'action','default','PC');
   expect(page.notice).toContain('genre and tag matches');
   expect(page.items.map(item => item.slug)).toEqual(['game-0']);
   expect(mock.cache).toHaveBeenCalledTimes(2);
@@ -95,17 +95,17 @@ it('keeps Browse tag semantics, exact filters and the prior saved window on a co
     { release_status: 'cancelled' }, { explore_primary_safe: false },
   ]) {
     provide(change);
-    expect(await savedGenrePage('Action','PC',1,20)).toBeNull();
+    expect(await savedGenrePage('Action','PC',1,24)).toBeNull();
   }
 });
 
 it('refuses an incomplete or failed RLS read and never retries it', async () => {
-  for (const reply of [{data: games.slice(1,20),error:null}, {data:null,error:{code:'57014'}}]) {
+  for (const reply of [{data: games.slice(1,24),error:null}, {data:null,error:{code:'57014'}}]) {
     mock.from.mockReturnValueOnce({
       select: vi.fn().mockReturnThis(), in: vi.fn().mockReturnThis(), limit: vi.fn().mockReturnThis(),
       abortSignal: async () => reply,
     });
-    await expect(loadExplore('genre',1,20,2025,'action')).rejects.toMatchObject({ code:'57014' });
+    await expect(loadExplore('genre',1,24,2025,'action')).rejects.toMatchObject({ code:'57014' });
   }
   expect(mock.from).toHaveBeenCalledTimes(2);
 });

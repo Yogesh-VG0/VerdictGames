@@ -293,7 +293,7 @@ export async function readEdgePreparedBrowse(state: SearchGamesState): Promise<(
     const decoded = JSON.parse(new TextDecoder().decode(response.body));
     const data = decoded?.data;
     const discovery = hasDiscoveryScope(state);
-    if (decoded?.success !== true || data?.page !== state.page || data?.pageSize !== 25 ||
+    if (decoded?.success !== true || data?.page !== state.page || data?.pageSize !== 24 ||
       !Number.isSafeInteger(data.total) || data.total < 0 || !Array.isArray(data.items) ||
       typeof data.totalIsExact !== "boolean" || typeof data.hasMore !== "boolean") return null;
     const offset = (state.page - 1) * data.pageSize;

@@ -1,8 +1,8 @@
 import type { ExploreSort, RawgListType, RawgListResponse } from '@/lib/api';
 import { CANONICAL_PLATFORMS } from '@/lib/utils/platform';
 
-export const EXPLORE_PAGE_SIZE = 20;
-export const EXPLORE_PAGE_SIZES = [EXPLORE_PAGE_SIZE, 40] as const;
+export const EXPLORE_PAGE_SIZE = 24;
+export const EXPLORE_PAGE_SIZES = [EXPLORE_PAGE_SIZE] as const;
 export const EXPLORE_MAX_PAGE = 250;
 export const EXPLORE_GENRES = {
   'role-playing-games-rpg': 'RPG', action: 'Action', adventure: 'Adventure', shooter: 'Shooter',

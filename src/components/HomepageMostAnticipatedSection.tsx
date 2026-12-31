@@ -23,7 +23,7 @@ export default function HomepageMostAnticipatedSection({ games }: HomepageMostAn
           <SectionHeader
             title="Most Anticipated"
             className="sm:mb-4"
-            href="/explore?type=best-of-year&sort=want-to-play"
+            href="/explore"
             linkLabel="Full chart"
             icon={<Rocket className="w-5 h-5" />}
             gradient="var(--rail-anticipated)"

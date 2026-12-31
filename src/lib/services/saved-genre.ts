@@ -13,7 +13,7 @@ import { savedBrowseIndex } from './public-discovery';
 export async function savedGenrePage(genre: string, platform: string, page: number, size: number) {
   if (process.env.VERDICT_SUPABASE_DISCOVERY !== '1' || !Object.values(EXPLORE_GENRES).includes(genre) ||
       (platform && !EXPLORE_PLATFORMS.has(platform)) || !Number.isInteger(page) || page < 1 ||
-      page > EXPLORE_MAX_PAGE || (size !== 20 && size !== 40)) return null;
+      page > EXPLORE_MAX_PAGE || size !== 24) return null;
 
   const index = await savedBrowseIndex();
   const platforms = platform === 'Xbox Series X|S' ? [platform, 'Xbox Series S/X'] : [platform];

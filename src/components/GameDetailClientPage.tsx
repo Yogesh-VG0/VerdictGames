@@ -323,12 +323,13 @@ export default function GameDetailClientPage({
     return () => observer.disconnect();
   }, [initialGame.isPreview, relatedSlug, slug]);
 
-  const relatedQuery = useQuery({
+  const relatedQuery = useQuery<import("@/lib/utils/game-families").Panels>({
     queryKey: ["gamePanels", slug],
+    refetchInterval: query => query.state.data?.familyPending && query.state.dataUpdateCount < 3 ? 2000 : false,
+    staleTime: query => query.state.data?.familyPending ? 0 : 600000,
     queryFn: ({ signal }) => getGamePanels(slug, signal),
     enabled: !!game && relatedSlug === slug && !initialGame.isPreview,
     placeholderData: initialRelated ? {similar:initialRelated,family:[]} : undefined,
-    staleTime: 10 * 60 * 1000,
     retry: false,
   });
   const related = relatedQuery.data?.similar;
@@ -595,7 +596,7 @@ export default function GameDetailClientPage({
   const hasStores = !!(game.steamUrl || game.playStoreUrl || game.appStoreUrl || game.websiteUrl || game.steamOfferRemoved || priceApp);
   const previewRating = isPreviewGame && !game.isProvisional && game.previewSource === 'rawg'
     ? rawgRatingEvidence(game.rawgRating, game.reviewCount) : null;
-  const isProvisional = game.isProvisional || game.releaseStatus === "upcoming" || game.verdictLabel === "COMING SOON";
+  const isProvisional = game.isProvisional || /^(upcoming|unreleased|announced|tba|coming[ _-]soon)$/i.test(game.releaseStatus || "") || game.verdictLabel === "COMING SOON" || futureRelease(game.releaseDate);
   const notices = getGameNotices(game);
   const developerName = game.developer?.trim() || null;
   const developerSlug = game.id === valheimDeveloper.id && developerName === valheimDeveloper.name
@@ -795,21 +796,21 @@ export default function GameDetailClientPage({
           </div>
           </div>
         </div>
-        <nav aria-label="On this game page" className="mb-4 flex flex-wrap items-center gap-x-4 border-b border-border sm:mb-6 sm:gap-x-6">
+        <GameAnchors className="mb-4 flex overflow-x-auto whitespace-nowrap items-center gap-x-4 border-b border-border sm:mb-6 sm:gap-x-6">
           {[
             { id: "game-verdict", label: "Verdict" },
             { id: "game-overview", label: "Overview" },
             { id: "game-details", label: "Details" },
             ...(game.screenshots.length || game.trailerUrl ? [{ id: "game-media", label: "Media" }] : []),
-            ...(hasStores ? [{ id: "game-stores", label: "Where to play" }] : []),
-            ...(hasRequirements ? [{ id: "game-requirements", label: "Requirements" }] : []),
-            ...(!isPreviewGame ? [{ id: "game-reviews", label: "Player reviews" }] : []),
+            ...(hasStores ? [{ id: "game-stores", label: "Stores" }] : []),
+            ...(hasRequirements ? [{ id: "game-requirements", label: "Specs" }] : []),
+            ...(!isPreviewGame ? [{ id: "game-reviews", label: "Reviews" }] : []),
           ].map(({ id, label }) => (
             <a key={id} href={`#${id}`} className="inline-flex min-h-11 items-center text-sm font-medium text-secondary hover:text-accent focus-visible:outline-2 focus-visible:outline-accent">
               {label}
             </a>
           ))}
-        </nav>
+        </GameAnchors>
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
 
           {/* ─── MAIN CONTENT (ABOVE REVIEWS) ─── */}
@@ -1690,7 +1691,7 @@ export default function GameDetailClientPage({
             {related && related.length > 0 && (
               <section className="mt-12 pt-8 border-t border-border">
                 <SectionHeader title="Similar Games" icon={<Target className="w-5 h-5" />} />
-                <GameGrid games={related} columns={4} className="max-md:flex max-md:snap-x max-md:overflow-x-auto max-md:pb-3 max-md:[&>*]:w-40 max-md:[&>*]:shrink-0 max-md:[&>*]:snap-start" prioritizeImages={false} describe={candidate => {
+                <GameGrid games={related} columns={4} className="vg-panel-grid max-md:flex max-md:snap-x max-md:overflow-x-auto max-md:pb-3 max-md:[&>*]:w-40 max-md:[&>*]:shrink-0 max-md:[&>*]:snap-start" prioritizeImages={false} describe={candidate => {
                   if (game.franchise && candidate.franchise === game.franchise) return "Same franchise";
                   const [gameplay] = sharedRelatedGameplay(game.tags, candidate.tags);
                   if (gameplay) return `Shared gameplay tag · ${gameplay}`;
@@ -1724,4 +1725,38 @@ export default function GameDetailClientPage({
       <AuthModal isOpen={authModalOpen} onClose={() => setAuthModalOpen(false)} />
     </div>
   );
+}
+
+function futureRelease(value?:string|null) { return !!value && Date.parse(value)>Date.now(); }
+
+
+function GameAnchors({children,className}:{children:React.ReactNode;className:string}){
+  const links=useRef<HTMLElement>(null);
+  useEffect(()=>{
+    const nav=links.current;
+    if(!nav)return;
+    const anchors=Array.from(nav.querySelectorAll('a'));
+    const targets=anchors.map(link=>document.getElementById(link.hash.slice(1)));
+    const sync=()=>{
+      const top=window.innerHeight*.3;
+      let active=0,closest=-Infinity;
+      targets.forEach((target,i)=>{
+        if(!target)return;
+        const y=target.getBoundingClientRect().top;
+        if(y<=top && y>closest){active=i;closest=y;}
+      });
+      if(anchors[active]?.hasAttribute('aria-current'))return;
+      anchors.forEach((link,i)=>{
+        if(i===active){
+          link.setAttribute('aria-current','location');
+          if(nav.scrollWidth>nav.clientWidth)nav.scrollLeft=link.offsetLeft-(nav.clientWidth-link.offsetWidth)/2;
+        } else link.removeAttribute('aria-current');
+      });
+    };
+    const observer=new IntersectionObserver(sync,{rootMargin:'-25% 0px -65% 0px'});
+    targets.forEach(el=>{if(el)observer.observe(el)});
+    sync();
+    return ()=>observer.disconnect();
+  },[children]);
+  return <nav ref={links} aria-label="On this game page" className={'relative [&_a]:shrink-0 [&_a]:min-w-11 [&_a[aria-current]]:text-accent [&_a[aria-current]]:underline '+className}>{children}</nav>;
 }

@@ -142,12 +142,15 @@ describe('homepage trending read failures',()=>{
    expect((await fetchHeroCandidates(6))[0]).toMatchObject({id:'confirmed',verdictScore:77});
    expect(state.responses).toHaveLength(0);
  });
- it('keeps a verified release without ratings instead of requiring a quality score',async()=>{
+ it('only admits an unrated recent release with strong fresh player counts',async()=>{
   const row={id:'unrated-release',slug:'unrated-release',title:'Unrated Release',description:null,
    release_date:new Date(Date.now()-29*86400000).toISOString().slice(0,10),release_status:'released',
    cover_image:'https://images.igdb.com/co123.jpg',platforms:['PC'],genres:['RPG'],tags:[],score:60,verdict_score:0,
    review_count:0,steam_app_id:123,developer:'Studio',publisher:'Studio',score_source:'rawg'};
-  state.responses=[{data:[row],error:null}];
+  const popular={...row,current_players:10000,players_updated_at:new Date().toISOString()};
+  state.responses=[{data:[row,{...popular,players_updated_at:'2020-01-01'}],error:null}];
+  expect(await fetchNewReleases(20)).toEqual([]);
+  state.responses=[{data:[popular],error:null}];
   const [game] = await fetchNewReleases(20);
   expect(game).toMatchObject({id:'unrated-release',score:0,verdictLabel:'NOT YET RATED'});
   const slots = createHomepageSlots();
@@ -174,7 +177,7 @@ describe('homepage trending read failures',()=>{
       { ...base,id:'wrong-date',release_date:'2026-10-27' },
       { ...base,id:'early',release_status:'early-access' },
       { ...base,id:'ambiguous',slug:'unreviewed',steam_app_id:9999 },
-      { ...base,id:'outside',slug:'outside',release_date:'2026-08-20',release_status:'released' },
+      { ...base,id:'outside',slug:'outside',release_date:'2026-04-20',release_status:'released' },
       { ...base,id:'upcoming',release_status:'upcoming' },
     ];
     state.responses = [{ data:[silentHill,base,...blocked],error:null }];

@@ -86,7 +86,7 @@ export async function loadUpcomingSearch(state:SearchGamesState,localRead:Promis
     : discovery.status==='fulfilled' && discovery.value.notice || (discovery.status==='rejected'
       ? 'Upcoming discovery is temporarily unavailable. Showing saved catalogue games.'
       : 'Some upcoming details are temporarily unavailable. Showing the games we could load.');
-  const pageSize=25,start=(state.page-1)*pageSize;
+  const pageSize=24,start=(state.page-1)*pageSize;
   const upcomingYears = [...new Set(providerCards.flatMap(game=>{
     const timing=game.releaseTiming;
     return timing && timing.precision!=='tba' && timing.value && /^\d{4}/.test(timing.value) &&

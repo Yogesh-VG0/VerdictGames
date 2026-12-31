@@ -1,3 +1,5 @@
+import SiteRail from "@/components/SiteRail";
+import { Suspense as RailBoundary } from "react";
 import type { Metadata } from "next";
 import { Geist, Geist_Mono, Space_Grotesk } from "next/font/google";
 import { themeBootstrap } from "@/lib/theme-preference";
@@ -86,8 +88,9 @@ export default function RootLayout({
           Skip to main content
         </a>
         <Providers>
+          <RailBoundary fallback={null}><SiteRail /></RailBoundary>
           <NavbarTop />
-          <main id="main-content" tabIndex={-1} className="min-h-screen pb-[calc(4rem+env(safe-area-inset-bottom))] md:pb-0">{children}</main>
+          <main id="main-content" tabIndex={-1} className="min-h-screen pb-[calc(4rem+env(safe-area-inset-bottom))] lg:pb-0">{children}</main>
           <Footer initialYear={new Date().getUTCFullYear()} />
           <ScrollToTop />
           <BottomNav />

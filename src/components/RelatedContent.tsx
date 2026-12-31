@@ -19,7 +19,7 @@ export default function RelatedContent({cards}:{cards:Relative[]}) {
         className="min-h-11 rounded-xl border border-border bg-surface px-3 text-sm font-medium aria-pressed:border-accent aria-pressed:text-accent focus-visible:outline-accent">
         {t.label} <span className="ml-1 tabular-nums">{t.items.length}</span></button>)}
     </div>
-    <ul key={current.label} className="flex snap-x gap-4 overflow-x-auto pb-3 md:grid md:grid-cols-4 lg:grid-cols-6">
+    <ul key={current.label} className="vg-panel-grid flex snap-x gap-4 overflow-x-auto pb-3 md:grid md:grid-cols-4 lg:grid-cols-6">
       {current.items.map(c=>{
         const content=<><CatalogueCardArtwork image={c.cover} title={c.name} layout="portrait" sizes="180px" />
           <div className="p-3"><span className="rounded-md bg-accent/10 px-1.5 py-1 text-xs font-medium text-accent">{c.kind}</span>

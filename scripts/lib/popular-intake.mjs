@@ -44,7 +44,23 @@ export async function popularIntake(sql,slot,query,steamJson,rawg,attempts) {
     try { chart=(await steamJson(new URL('https://api.steampowered.com/ISteamChartsService/GetMostPlayedGames/v1/'))).response.ranks.slice(0,100); }
     catch { attempts.push({reason:'charts-unavailable'}); }
   }
+  // Calendar IDs are leads only. Reload provider evidence and submit them
+  // through the same admission checks, quotas and retry rules as all candidates.
   const pool=[...recent,...fresh,...next];
+  if(room('https://api.igdb.com',2)){
+    try {
+      const [feed]=await sql`select payload from public.gx_cache where feed_key='discovery:calendar:week:v1'
+        and fetched_at between now()-interval '48 hours' and now()`;
+      const ids=calendarCandidates(feed?.payload,pool);
+      if(ids.length){
+        const rows=await read('id = ('+ids.join(',')+')','hypes',ids.length);
+        pool.push(...rows.filter(g=>ids.includes(g.id)));
+      }
+    } catch(error){
+      if(isInfrastructureDbError(error))throw error;
+      attempts.push({reason:'calendar-candidates-unavailable'});
+    }
+  }
   const ranked=rankIntake(pool,rawg,chart,now);
   const released=ranked.filter(({game,released})=>{
     if(!released) return false;
@@ -108,4 +124,9 @@ export async function popularIntake(sql,slot,query,steamJson,rawg,attempts) {
     }
   }
   return {coverage,qualified};
+}
+export function calendarCandidates(rows,pool){
+  if(!Array.isArray(rows))return [];
+  const seen=new Set(pool.map(g=>g.id));
+  return [...new Set(rows.map(r=>r?.igdb).filter(id=>Number.isSafeInteger(id)&&id>0&&!seen.has(id)))].slice(0,100);
 }

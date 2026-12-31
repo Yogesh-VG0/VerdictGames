@@ -18,9 +18,12 @@ export function OrientedCardImage({ image, title, priority, belowHero, alt = '',
   const wide = cardBackdrop(wideArt, image, alternate);
   const placeholder = <span aria-hidden="true">{title || alt}</span>;
   const fallback = wide ? <div data-wide-art="" className="@container absolute inset-0 isolate overflow-hidden">
-    <HeroImage src={wide} alt={alt} sizes={sizes} fit="cover" priority={priority}
-      className="object-[50%_38%]" fallback={placeholder} fallbackClassName="poster-placeholder" />
-    <div aria-hidden="true" className="absolute inset-0 flex items-end justify-center bg-linear-to-t from-black via-black/25 to-transparent px-[6%] pb-[10%]">
+    <div className="absolute inset-0 scale-125 bg-cover bg-center blur-xl opacity-60" aria-hidden="true"
+      style={{backgroundImage:'url('+JSON.stringify(wide)+')'}} />
+    <div className="absolute inset-x-0 top-[15%] h-[55%]">
+      <HeroImage src={wide} alt={alt} sizes={sizes} fit="contain" priority={priority} fallback={placeholder} fallbackClassName="poster-placeholder" />
+    </div>
+    <div aria-hidden="true" className="absolute inset-x-0 bottom-0 h-[32%] flex items-center justify-center bg-linear-to-t from-black via-black/60 to-transparent px-[6%]">
       <span className="line-clamp-4 text-center text-[clamp(10px,9cqi,22px)] leading-tight font-black tracking-tight text-balance wrap-anywhere text-white drop-shadow-[0_1px_3px_black]">{title || alt}</span>
     </div>
   </div> : placeholder;

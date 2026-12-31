@@ -3,7 +3,7 @@ import {developerEvidence} from './artwork-studios.mjs';
 import {editionKey} from '../../src/lib/external/catalogue-credits.mjs';
 
 export const coverKey = 'discovery:upcoming:art:v1';
-export const coverFields = 'name,alternative_names.name,game_type.id,first_release_date,release_dates.y,involved_companies.developer,involved_companies.company.name,cover.image_id,external_games.uid,external_games.external_game_source';
+export const coverFields = 'name,alternative_names.name,game_type.id,game_status.status,hypes,updated_at,first_release_date,release_dates.y,involved_companies.developer,involved_companies.company.name,cover.image_id,external_games.uid,external_games.external_game_source';
 const withoutYear = name => name.replace(/\s+\((?:19|20)\d{2}\)\s*$/, '');
 const titleKey = name => editionKey(withoutYear(name));
 export function verifiedArt(row, candidates, local) {
@@ -42,7 +42,10 @@ export async function collectCovers(list, locals, query) {
       const source = await developerEvidence(row,result);
       if (source) info=verifiedArt(row,result,{...source,steam_app_id:local?.steam_app_id});
     }
-    if (info) entries[row.id]=info;
+    if (info) {
+      const match=result.find(game=>game.id===info.igdb);
+      entries[row.id]={...info,status:match.game_status?.status,interest:match.hypes,updated:match.updated_at};
+    }
   }
   if(!Object.keys(entries).length) throw Error('No matching artwork');
   return entries;

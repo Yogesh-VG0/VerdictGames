@@ -39,8 +39,8 @@ describe('stable public Browse pagination and compact cohort cache',()=>{
    loadSearchResults({...search}),loadSearchResults({...search}),loadSearchResults({...search,page:2}),
   ]);
   expect(first.items).toEqual(second.items);
-  expect(first.items).toHaveLength(25);
-  expect(next.items).toHaveLength(25);
+  expect(first.items).toHaveLength(24);
+  expect(next.items).toHaveLength(24);
   expect(next.items.some(item=>first.items.some(other=>other.id===item.id))).toBe(false);
   expect(state.wideReads).toBe(2);
   expect(state.cardReads).toBe(4);
@@ -53,17 +53,17 @@ describe('stable public Browse pagination and compact cohort cache',()=>{
   expect(state.columns[0]).toBe('id');
   expect(state.ranges).toEqual([[0,149]]);
   expect(state.cardReads).toBe(2);
-  expect(result.items).toHaveLength(25);
-  expect(new Set(result.items.map(game=>game.id)).size).toBe(25);
+  expect(result.items).toHaveLength(24);
+  expect(new Set(result.items.map(game=>game.id)).size).toBe(24);
  });
  it('shares one ranked source cohort across four pages and transfers only page cards afterward',async()=>{
   const ids:string[]=[];
   for(let page=1;page<=4;page++) {
    const result=await loadSearchResults({query:'',platform:'All',genre:'',year:'',monetization:'All',sort:'relevance',page});
-   expect(result.items).toHaveLength(25);ids.push(...result.items.map(row=>row.id));
+   expect(result.items).toHaveLength(24);ids.push(...result.items.map(row=>row.id));
   }
-  expect(new Set(ids).size).toBe(100);
-  expect((await loadSearchResults({query:'',platform:'All',genre:'',year:'',monetization:'All',sort:'relevance',page:7})).items).toHaveLength(25);
+  expect(new Set(ids).size).toBe(96);
+  expect((await loadSearchResults({query:'',platform:'All',genre:'',year:'',monetization:'All',sort:'relevance',page:7})).items).toHaveLength(24);
   expect(state.wideReads).toBe(1);expect(state.cardReads).toBe(5);expect(state.ranges).toEqual([[0,299]]);
   const cached=await Promise.all([...state.cache.values()]);
   const {decodePublic}=await import('./compact-public-cache');
@@ -76,7 +76,7 @@ describe('stable public Browse pagination and compact cohort cache',()=>{
   expect(state.columns[1].split(',')).toContain('verdict_summary');
  });
  it('hydrates the prepared order with current public scores using one indexed page read',async()=>{
-  prepared.mockResolvedValue({page:1,pageSize:25,total:2,totalIsExact:true,hasMore:false,expiresAt:Date.now()+60000,
+  prepared.mockResolvedValue({page:1,pageSize:24,total:2,totalIsExact:true,hasMore:false,expiresAt:Date.now()+60000,
    items:[{id:'game-7',slug:'game-7',score:10},{id:'game-1',slug:'game-1',score:12}]});
   const result=await loadSearchResults({query:'',platform:'All',genre:'',year:'',monetization:'All',sort:'relevance',page:1});
   expect(result.items.map(({id,score})=>[id,score])).toEqual([['game-7',90],['game-1',90]]);
@@ -84,10 +84,10 @@ describe('stable public Browse pagination and compact cohort cache',()=>{
   expect(state.cardReads).toBe(1);
  });
  it('uses the incumbent result when a prepared identity no longer matches the public source',async()=>{
-  prepared.mockResolvedValue({page:1,pageSize:25,total:1,totalIsExact:true,hasMore:false,expiresAt:Date.now()+60000,
+  prepared.mockResolvedValue({page:1,pageSize:24,total:1,totalIsExact:true,hasMore:false,expiresAt:Date.now()+60000,
    items:[{id:'game-7',slug:'old-canonical-slug'}]});
   const result=await loadSearchResults({query:'',platform:'All',genre:'',year:'',monetization:'All',sort:'relevance',page:1});
-  expect(result.items).toHaveLength(25);
+  expect(result.items).toHaveLength(24);
   expect(result.items.find(({slug})=>slug==='old-canonical-slug')).toBeUndefined();
   expect(state.wideReads).toBe(1);
  });

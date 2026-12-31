@@ -12,7 +12,8 @@ export async function GET(request: NextRequest) {
   const sp = request.nextUrl.searchParams;
   const type = (sp.get('type') ?? 'best-of-year') as RawgListType;
   const page = Number(sp.get('page') ?? 1);
-  const pageSize = Number(sp.get('pageSize') ?? EXPLORE_PAGE_SIZE);
+  const requestedSize = Number(sp.get('pageSize') ?? EXPLORE_PAGE_SIZE);
+  const pageSize = [20,40].includes(requestedSize) ? EXPLORE_PAGE_SIZE : requestedSize;
   const requestedAt = Date.now();
   const currentYear = new Date(requestedAt).getUTCFullYear();
   const year = Number(sp.get('year') ?? currentYear - 1);
@@ -20,7 +21,7 @@ export async function GET(request: NextRequest) {
   const sort = EXPLORE_TYPES.has(type) ? normalizeExploreSort(type, sp.get('sort') ?? defaultExploreSort(type)) : null;
   const platform = sp.get('platform') ?? '';
   if (!sort || platform && !EXPLORE_PLATFORMS.has(platform) || type === 'genre' && !Object.hasOwn(EXPLORE_GENRES, genre)) return jsonError('Invalid category sorting or filters.', 400);
-  if (!EXPLORE_TYPES.has(type) || !Number.isInteger(page) || page < 1 || page > EXPLORE_MAX_PAGE || !Number.isInteger(pageSize) || pageSize < 1 || pageSize > 40 || !Number.isInteger(year) || year < 1970 || year > currentYear || !/^[a-z-]{1,40}$/.test(genre)) return jsonError('Invalid browse filters.', 400);
+  if (!EXPLORE_TYPES.has(type) || !Number.isInteger(page) || page < 1 || page > EXPLORE_MAX_PAGE || !Number.isInteger(pageSize) || pageSize !== EXPLORE_PAGE_SIZE || !Number.isInteger(year) || year < 1970 || year > currentYear || !/^[a-z-]{1,40}$/.test(genre)) return jsonError('Invalid browse filters.', 400);
   const started = performance.now();
   const timings: string[] = [];
   const timed = (response: Response) => {

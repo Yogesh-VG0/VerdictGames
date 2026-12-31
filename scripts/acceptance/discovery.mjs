@@ -175,7 +175,7 @@ for (const minReviews of ['', '100', '1000', '10000'])
                 response.total !== response.items.length ||
                 response.totalIsExact ||
                 response.page !== page ||
-                response.pageSize !== 25 ||
+                response.pageSize !== 24 ||
                 response.items.length > 25
               )
                 ok = false;

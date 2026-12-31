@@ -38,7 +38,7 @@ export const SEARCH_REVALIDATE_SECONDS = 300;
 // five minutes. Trending keeps its own five-minute window.
 const RANKED_POOL_REVALIDATE_SECONDS = 1800;
 export const SEARCH_API_CACHE_CONTROL = `s-maxage=${SEARCH_REVALIDATE_SECONDS}, stale-while-revalidate=300`;
-export const SEARCH_PAGE_SIZE = 25;
+export const SEARCH_PAGE_SIZE = 24;
 const SEARCH_RESULTS_CACHE_NAMESPACE = "search-results-v20";
 // Ranking and eligibility need evidence and safety metadata, not display copy,
 // prices or hero flags. Hydrate full card fields only for the visible page.

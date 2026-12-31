@@ -1067,3 +1067,73 @@ input.vg-select {
 @media (min-width: 80rem) {
   .explore-wide .discovery-grid { grid-template-columns: repeat(6,minmax(0,1fr)); }
 }
+
+/* Application frame. The preference is restored before the body paints. */
+.site-rail { display:none }
+@media (min-width:1024px) {
+  html { --rail-width:232px }
+  html.rail-small { --rail-width:76px }
+  body { padding-inline-start: var(--rail-width) }
+  .site-rail {
+    position:fixed; inset:0 auto 0 0; z-index:51; width:var(--rail-width);
+    display:block; overflow-y:auto; scrollbar-width:thin; padding:12px 14px 24px;
+    border-right:1px solid var(--color-border); background:var(--color-background);
+  }
+  .rail-wordmark { min-height:44px; padding-left:6px }
+  .rail-group h2 { margin:14px 12px 4px; font-size:12px; font-weight:600; color:var(--color-secondary) }
+  .rail-group a {
+    display:flex; align-items:center; gap:12px; min-height:44px; padding:0 12px;
+    border-radius:10px; color:var(--color-secondary); font-size:14px; font-weight:500;
+  }
+  .rail-group a:hover { background:var(--color-surface); color:var(--color-foreground) }
+  .rail-group a[aria-current] { background:color-mix(in srgb,var(--color-accent) 14%,transparent); color:var(--color-accent); font-weight:650 }
+  .rail-small .rail-wordmark, .rail-small .rail-group span, .rail-small .rail-group h2 { display:none }
+  .rail-small .rail-group { margin-top:8px; padding-top:8px; border-top:1px solid var(--color-border) }
+  .rail-small .rail-group a { justify-content:center }
+}
+#main-content .vg-game-grid {
+  display:grid; gap:12px; grid-template-columns:repeat(2,minmax(0,1fr));
+}
+@media(min-width:640px){#main-content .vg-game-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(min-width:1024px){#main-content .vg-game-grid{gap:16px;grid-template-columns:repeat(4,minmax(0,1fr))}}
+@media(min-width:1440px){#main-content .vg-game-grid{grid-template-columns:repeat(6,minmax(0,1fr))}}
+.vg-tabs { display:flex; gap:4px; margin:18px 0 14px; overflow-x:auto; scrollbar-width:none; border-bottom:1px solid var(--color-border) }
+.vg-tabs :is(button,a) { min-height:44px; padding:0 14px; display:inline-flex; align-items:center; gap:6px; white-space:nowrap; color:var(--color-secondary); font-size:14px; font-weight:600; border-bottom:2px solid transparent }
+.vg-tabs :is(button,a):is([aria-pressed=true],[aria-current=page]) { color:var(--color-accent); border-color:currentColor }
+@media(min-width:768px){#main-content .vg-panel-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(min-width:1024px){#main-content .vg-panel-grid{gap:16px;grid-template-columns:repeat(4,minmax(0,1fr))}}
+@media(min-width:1440px){#main-content .vg-panel-grid{grid-template-columns:repeat(6,minmax(0,1fr))}}
+
+
+@media(min-width:1024px) {
+  .vg-tabs.lg\:hidden {display:none}
+  .explore-wide .discovery-controls {gap:10px;align-items:end}
+  .explore-wide .discovery-controls > * {margin-block:0}
+  .explore-wide .discovery-controls .vg-select {height:44px;min-height:44px;max-width:185px}
+  .explore-wide .discovery-controls details[open] {flex-basis:100%}
+}
+.vg-tabs :is(a,button):focus-visible { outline-offset:-3px }
+@media(max-width:639px){
+  .vg-tabs {flex-wrap:wrap;gap:0}
+  .vg-tabs :is(button,a){padding:0 8px;font-size:13px}
+}
+
+.feed-controls {display:flex;align-items:end;gap:12px;flex-wrap:wrap;margin-bottom:16px}
+.feed-controls select {min-height:44px;width:clamp(135px,18vw,210px)}
+.feed-controls > span {display:flex;align-items:center;min-height:44px}
+@media(min-width:1024px){
+  .explore-wide .discovery-controls > label.grid.gap-2 {flex:0 1 auto;min-width:0;max-width:none}
+  .explore-wide .discovery-controls > label select {width:clamp(110px,11vw,180px)}
+  .explore-wide .discovery-controls .vg-select {max-width:clamp(110px,12vw,186px)}
+  .explore-wide .discovery-controls > .flex:has(#search-genre-filter) {display:contents}
+}
+header button:not([role=switch]),.vg-tabs button,main button:not([role=switch]):not([role=tab]):not([aria-hidden=true]):not(.sr-only),
+main select,.site-rail button {min-height:44px;min-width:44px}
+#main-content :is(a[href^="/developers/"],a[href^="/search?"],a[href^="/explore?"],a[href^="/about"]) {
+  min-height:44px;min-width:44px
+}
+@media (max-width:639px){
+  .vg-tabs button {padding-inline:7px}
+  .feed-controls {gap:8px}
+  .feed-controls > span {min-height:24px}
+}

@@ -191,6 +191,7 @@ export async function getGamePanels(slug:string, signal?:AbortSignal) {
   return {
     similar:checkedPanelItems(data.similar, game=>hasGameText(game.id)&&hasGameText(game.slug)&&hasGameText(game.title)
       &&Array.isArray(game.platforms)&&Array.isArray(game.genres)),
+    familyPending: data.familyPending === true,
     family:checkedPanelItems(data.family, item=>Number.isSafeInteger(item.id)&&hasGameText(item.name)&&hasGameText(item.kind)),
   };
 }

@@ -81,3 +81,12 @@ it('admits only the vertical GX field from the exact asset origin',()=>{
   for(const bad of ['http://proxy.gxcorner.games','https://proxy.gxcorner.games.other.test','https://user@proxy.gxcorner.games','https://proxy.gxcorner.games:9999'])
     expect(gxAsset(bad+'/resizer/assets/dummy_a1.jpg',true)).toBeNull();
 });
+
+it('binds the reviewed DELTARUNE poster to its exact blank commercial record', () => {
+  const row = {id:'fixture',slug:'deltarune',steam_app_id:1671210,cover_image:null,is_featured_manual:false};
+  expect(catalogueCardCover(row)).toContain('/1671210/library_');
+  expect(catalogueCardCover({...row,slug:'deltarune-itch'})).toBe('');
+  expect(catalogueCardCover({...row,steam_app_id:1})).toBe('');
+  expect(catalogueCardCover({...row,is_featured_manual:true})).toBe('');
+  expect(catalogueCardCover({...row,cover_image:'https://media.rawg.io/a.jpg'})).toBe('https://media.rawg.io/a.jpg');
+});

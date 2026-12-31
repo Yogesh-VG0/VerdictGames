@@ -1,4 +1,4 @@
-import FeatureCollection from './FeatureCollection';
+import { permanentRedirect } from 'next/navigation';
 import { utcDay } from '@/lib/utils/utc-day';
 import type { Metadata } from 'next';
 import { buildSocialMetadata, SITE_URL } from '@/lib/seo';
@@ -46,7 +46,12 @@ export async function generateMetadata({searchParams}: {searchParams:Promise<Rec
 
 export default async function ExplorePage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const params = await searchParams;
-  if(params.collection==='features') return <FeatureCollection params={params}/>;
+  if(params.collection==='features' || (!params.type && (params.sort==='highest-rated'||params.sort==='most-reviewed'||params.sort==='top-rated'))) {
+    const next = new URLSearchParams();
+    for(const [key,value] of Object.entries(params)) if(typeof value==='string' && key!=='collection') next.set(key,value);
+    if(params.sort==='top-rated') permanentRedirect('/explore?type=all-time&sort=rating');
+    permanentRedirect('/search'+(next.size?'?'+next:''));
+  }
   if (process.env.VERDICT_CF_PREPARE === '1' && params.__vg_prepare === 'genre')
     return <DeferredResults view="genre"/>;
   if (isExploreChart(params)) return <CatalogueResults state={parseSearchPageState(params)} explore />;

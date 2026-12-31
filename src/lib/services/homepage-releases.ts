@@ -10,7 +10,7 @@ import { matchReviewedCatalogueRelease, reviewedCatalogueReleases } from "./revi
 
 export function homepageReleaseWindow(now: number) {
   const today = new Date(now).toISOString().slice(0, 10);
-  const cutoff = new Date(now - 90 * 86_400_000).toISOString().slice(0, 10);
+  const cutoff = new Date(now - 180 * 86_400_000).toISOString().slice(0, 10);
   const reviewed = reviewedCatalogueReleases.filter(game => game.date >= cutoff && game.date <= today);
   return { today, cutoff, reviewed };
 }
@@ -27,10 +27,17 @@ export function selectHomepageNewReleases(rows: GameRow[], now: number): GameRow
     return /^\d{4}-\d{2}-\d{2}$/.test(date) && date >= cutoff && date <= today
       && hasKnownFullRelease(row) && ((row.steam_app_id ?? 0) > 0 || (row.critic_source_count ?? 0) > 0) ? [row] : [];
   });
-  return dedupePublicCanonicalRows(ready, { observedNow: now }).sort((a, b) =>
-    b.release_date!.localeCompare(a.release_date!)
-    || getNewReleaseDiscoveryScore(b, now) - getNewReleaseDiscoveryScore(a, now)
+  const quality = (game:GameRow) => {
+    const fresh = getFreshPlayerSignals(game, now);
+    return getNewReleaseDiscoveryScore({...game,current_players:fresh.players,momentum:fresh.momentum},now);
+  };
+  return dedupePublicCanonicalRows(ready, { observedNow: now }).filter(game => {
+    const reviewed = (game.verdict_score ?? 0) >= 70 && (game.steam_app_id && game.steam_total_count ? game.steam_total_count : game.review_count ?? 0) >= 100;
+    const breakout = !!game.steam_app_id && Date.parse(game.release_date!) >= now - 30*86400000
+      && getFreshPlayerSignals(game,now).players >= 10000;
+    return reviewed || breakout;
+  }).sort((a, b) => quality(b) - quality(a)
     || getEvidenceReviewCount(b) - getEvidenceReviewCount(a)
-    || getFreshPlayerSignals(b, now).players - getFreshPlayerSignals(a, now).players
+    || b.release_date!.localeCompare(a.release_date!)
     || a.id.localeCompare(b.id));
 }

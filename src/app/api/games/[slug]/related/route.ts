@@ -49,15 +49,15 @@ export async function GET(
     const panels = request.nextUrl.searchParams.get('include') === 'family';
     const [related, family] = await Promise.all([
       boundedHomepageRead(remaining, () => panels ? getRelatedGamesForGame(target, limit, true) : getRelatedGamesForGame(target, limit)),
-      panels && remaining > 1900 ? relatives(target.id) : Promise.resolve([]),
+      panels ? boundedHomepageRead(remaining, () => relatives(target.id)).catch(() => null) : Promise.resolve([]),
     ]);
 
     return NextResponse.json(
-      { success: true, data: panels ? { similar: distinctSimilar(target.slug, related, family).slice(0,limit), family } : related },
+      { success: true, data: panels ? { similar: distinctSimilar(target.slug, related, family ?? []).slice(0,limit), family:family ?? [], familyPending:family===null } : related },
       {
         status: 200,
         headers: {
-          "Cache-Control": RELATED_GAMES_API_CACHE_CONTROL,
+          "Cache-Control": family===null ? "private, no-store" : RELATED_GAMES_API_CACHE_CONTROL,
           "X-Verdict-Canonical-Slug": target.slug,
         },
       }

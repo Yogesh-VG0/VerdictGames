@@ -39,7 +39,7 @@ vi.mock('@/lib/supabase/public', () => ({hasPublicSupabaseEnv:()=>true, getPubli
   query.then=(resolve:(value:unknown)=>unknown, reject:(error:unknown)=>unknown)=>{
     state.calls.push({columns,ids,filters,range});
     return (async()=>{
-      const hydration=Boolean(ids && ids.length>25);
+      const hydration=Boolean(ids && ids.length>24);
       if(hydration){state.active++;state.peak=Math.max(state.peak,state.active);}
       try {
         await new Promise(done=>setTimeout(done,2));
@@ -74,7 +74,7 @@ describe('bounded Recently Added cohort',()=>{
     const observedAt = Date.now() - 2000;
     vi.stubGlobal('fetch', vi.fn(async () => Response.json({ success: true, data: {
       items: [{ id, slug: original.slug, publishedCover: { id: original.steam_app_id, observedAt, value: cover } }],
-      page: 1, pageSize: 25, total: 1, totalIsExact: true, hasMore: false,
+      page: 1, pageSize: 24, total: 1, totalIsExact: true, hasMore: false,
     } }, { headers: { 'Cache-Control': 'private, no-store', 'X-Verdict-Catalogue-Generation': 'a'.repeat(64),
       'X-Verdict-Catalogue-Certificate': 'c'.repeat(64), 'X-Verdict-Catalogue-Expires': String(Date.now() + 60_000) } })));
     try {
@@ -94,7 +94,7 @@ describe('bounded Recently Added cohort',()=>{
     }
   });
   it('shares a cached hydrate across rankings while preserving each display order', async () => {
-    const firstPage = rows.slice(0, 25);
+    const firstPage = rows.slice(0, 24);
     const original = firstPage.map(row => row.verdict_score);
     try {
       for (const row of firstPage) row.verdict_score = 99;
@@ -103,7 +103,7 @@ describe('bounded Recently Added cohort',()=>{
       const ids = (result: typeof recent) => result.items.map(row => row.id);
       expect([...ids(recent)].sort()).toEqual([...ids(rated)].sort());
       expect(ids(recent)).not.toEqual(ids(rated));
-      expect(state.calls.filter(call => call.ids?.length === 25)).toHaveLength(1);
+      expect(state.calls.filter(call => call.ids?.length === 24)).toHaveLength(1);
     } finally {
       firstPage.forEach((row, index) => { row.verdict_score = original[index]; });
     }
@@ -134,14 +134,14 @@ describe('bounded Recently Added cohort',()=>{
     const first=await loadSearchResults(request);
     const second=await loadSearchResults({...request,page:2});
     expect(first.total).toBe(1000);expect(first.totalIsExact).toBe(false);
-    expect(first.items.map(row=>row.id)).toEqual(rows.slice(0,25).map(row=>row.id));
-    expect(second.items.map(row=>row.id)).toEqual(rows.slice(25,50).map(row=>row.id));
+    expect(first.items.map(row=>row.id)).toEqual(rows.slice(0,24).map(row=>row.id));
+    expect(second.items.map(row=>row.id)).toEqual(rows.slice(24,48).map(row=>row.id));
     const initial=state.calls.filter(call=>!call.ids);
     expect(initial).toHaveLength(1);
     expect(initial[0].range).toEqual([0,999]);
     expect(initial[0].columns.split(',')).toContain('explore_primary_safe');
     expect(initial[0].columns.split(',')).not.toContain('description');
-    expect(state.calls.filter(call=>call.ids).map(call=>call.ids!.length)).toEqual([25,25]);
+    expect(state.calls.filter(call=>call.ids).map(call=>call.ids!.length)).toEqual([24,24]);
   });
   it('loads original full safety metadata for an unclassified row and excludes classified unsafe rows',async()=>{
     const first=rows[0].explore_primary_safe,second=rows[1].explore_primary_safe;
@@ -155,7 +155,7 @@ describe('bounded Recently Added cohort',()=>{
   });
   it('reapplies platform and release-year filters to every bounded read',async()=>{
     const result=await loadSearchResults({...request,platform:'PC',year:'2012'});
-    expect(result.items).toHaveLength(25);
+    expect(result.items).toHaveLength(24);
     expect(state.calls).toHaveLength(2);
     for(const call of state.calls){
       expect(call.filters).toContainEqual(['contains','platforms',['PC']]);
@@ -169,23 +169,23 @@ describe('bounded Recently Added cohort',()=>{
     const first = await loadSearchResults(current);
     const second = await loadSearchResults({...current,page:2});
     expect(first.totalIsExact).toBe(false);
-    expect([...first.items,...second.items].map(row=>row.id)).toEqual(rows.slice(0,100).map(row=>row.id).sort((a,b)=>a.localeCompare(b)).slice(0,50));
-    expect(state.calls.map(call=>call.ids?.length)).toEqual([25,25]);
+    expect([...first.items,...second.items].map(row=>row.id)).toEqual(rows.slice(0,100).map(row=>row.id).sort((a,b)=>a.localeCompare(b)).slice(0,48));
+    expect(state.calls.map(call=>call.ids?.length)).toEqual([24,24]);
   });
   it('coalesces simultaneous cohort refreshes even when the framework starts each callback',async()=>{
     state.bypassCache=true;
     const results=await Promise.all([1,2,3].map(page=>loadSearchResults({...request,page})));
     expect(results.every(result=>result.total===1000)).toBe(true);
-    expect(new Set(results.flatMap(result=>result.items.map(row=>row.id))).size).toBe(75);
+    expect(new Set(results.flatMap(result=>result.items.map(row=>row.id))).size).toBe(72);
     expect(state.calls.filter(call=>!call.ids)).toHaveLength(1);
-    expect(state.calls.filter(call=>call.ids).map(call=>call.ids!.length)).toEqual([25,25,25]);
+    expect(state.calls.filter(call=>call.ids).map(call=>call.ids!.length)).toEqual([24,24,24]);
   });
   it('bounds 500-row sorts after the same wide-read failure was observed in Top Rated',async()=>{
     const result=await loadSearchResults({...request,sort:'top-rated'});
     expect(result.total).toBe(500);expect(result.totalIsExact).toBe(false);
-    expect(result.items.map(row=>row.id)).toEqual(rows.slice(0,500).map(row=>row.id).sort((a,b)=>a.localeCompare(b)).slice(0,25));
+    expect(result.items.map(row=>row.id)).toEqual(rows.slice(0,500).map(row=>row.id).sort((a,b)=>a.localeCompare(b)).slice(0,24));
     expect(state.calls[0].columns).toBe('id');expect(state.calls[0].range).toEqual([0,499]);
-    expect(state.calls.filter(call=>call.ids && call.ids.length>25).map(call=>call.ids!.length)).toEqual([125,125,125,125]);
+    expect(state.calls.filter(call=>call.ids && call.ids.length>24).map(call=>call.ids!.length)).toEqual([125,125,125,125]);
     expect(state.peak).toBe(2);
   });
   it('does not rebuild a filtered Top Rated cohort for an empty second page', async () => {
@@ -221,7 +221,7 @@ describe('bounded Recently Added cohort',()=>{
     vi.setSystemTime(new Date('2026-11-20T12:00:00Z'));
     expect((await loadSearchResults(trending)).items).toEqual([]);
     expect((await loadSearchResults({...trending,activity:'past'})).items[0]?.trendingReason).toBe('Past Momentum');
-    expect(state.calls.map(call=>call.ids?.length)).toEqual([25,25]);
+    expect(state.calls.map(call=>call.ids?.length)).toEqual([24,24]);
   });
 
   it('quarantines the removed Knockout City offer even with a stale positive free flag', async()=>{
@@ -262,10 +262,10 @@ describe('bounded Recently Added cohort',()=>{
     const filtered = {...request,platform:'PC',year:'2025',genre:'Action',monetization:'Paid'} as const;
     const first = await loadSearchResults(filtered);
     const second = await loadSearchResults({...filtered,page:2});
-    expect(first.items.map(game=>game.id)).toEqual(rows.slice(0,25).map(row=>row.id));
-    expect(second.items.map(game=>game.id)).toEqual(rows.slice(25,50).map(row=>row.id));
+    expect(first.items.map(game=>game.id)).toEqual(rows.slice(0,24).map(row=>row.id));
+    expect(second.items.map(game=>game.id)).toEqual(rows.slice(24,48).map(row=>row.id));
     expect(state.calls.filter(call=>!call.ids)).toHaveLength(1);
-    expect(state.calls.filter(call=>call.ids).map(call=>call.ids!.length)).toEqual([25,25]);
+    expect(state.calls.filter(call=>call.ids).map(call=>call.ids!.length)).toEqual([24,24]);
     for (const call of state.calls) expect(call.filters).toContainEqual(['or', expect.stringMatching(/^monetization\.eq\.Paid,and\(monetization\.eq\.Free,is_free\.is\.false,id\.in\./)]);
   });
 
@@ -273,10 +273,10 @@ describe('bounded Recently Added cohort',()=>{
     state.bypassCache=true;
     const filtered = {...request,platform:'PC',genre:'Action'} as const;
     const results = await Promise.all([loadSearchResults(filtered),loadSearchResults(filtered),loadSearchResults(filtered)]);
-    expect(results[0].items).toHaveLength(25);
+    expect(results[0].items).toHaveLength(24);
     expect(results).toEqual([results[0],results[0],results[0]]);
-    expect(state.calls.filter(call=>call.ids?.length===25)).toHaveLength(1);
+    expect(state.calls.filter(call=>call.ids?.length===24)).toHaveLength(1);
     await loadSearchResults(filtered);
-    expect(state.calls.filter(call=>call.ids?.length===25)).toHaveLength(2);
+    expect(state.calls.filter(call=>call.ids?.length===24)).toHaveLength(2);
   });
 });

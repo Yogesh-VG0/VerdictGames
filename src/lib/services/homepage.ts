@@ -20,7 +20,7 @@ import { matchReviewedCatalogueRelease, matchReviewedPendingCatalogueRelease } f
  * Hero:          Editorial + high-quality, visually stunning games
  * Trending:      Observed growth, player activity, established activity and editorial picks
  * Top Rated:     Confidence-weighted best-scored recent games
- * New Releases:  Card-ready recently released games (newest first)
+ * New Releases:  Recent releases ranked by quality and verified interest
  * Upcoming:      Chronological upcoming/confirmed releases
  * Recently Added:Newly ingested games that pass readiness
  * Recommendations:Anonymous high-quality discovery (homepage)
@@ -695,9 +695,9 @@ export async function fetchHomepageTrendingCandidates(establishedIds?: readonly 
    ─────────────────────────────────────────────────
    Purpose:  Card-ready recently released games
    Requires: cover_image, description not empty, release_date<=today
-   Excludes: is_provisional (unless review_count>50), unreleased
-   Sorting:  release_date DESC (newest first)
-   Recency:  2 years, fallback 5 years
+   Excludes: provisional, unreleased and low-evidence entries
+   Sorting:  quality and popularity
+   Recency:  180 days
    ═══════════════════════════════════════════════════ */
 
 export function getHomepageRecommendationScore(row: GameRow): number {
@@ -850,7 +850,7 @@ export async function fetchNewReleases(limit = 20): Promise<Game[]> {
   const eligible = ['release_status.in.(released,"full release",full_release,full-release)'];
   if (reviewed.length) eligible.push(`slug.in.(${reviewed.map(game => game.slug).join(',')})`);
 
-  // New Releases is a 90-day release-date rail, not a quality ranking.
+  // Bound the candidate read before applying the full public release checks.
   const { data, error } = await measureHomepagePhase('database', () => supabase
     .from("games")
     .select(GAME_CARD_COLUMNS_WITH_DESC + ",igdb_id,rawg_id")
@@ -860,7 +860,8 @@ export async function fetchNewReleases(limit = 20): Promise<Game[]> {
     .gte("release_date", earliestStoredDate)
     .not("cover_image", "is", null)
     .neq("cover_image", "")
-    .order("release_date", { ascending: false })
+    .or("and(verdict_score.gte.70,review_count.gte.100),current_players.gte.10000,steam_total_count.gte.100")
+    .order("review_count", { ascending: false, nullsFirst:false })
     .limit(fetchLimit)) as { data: GameRow[] | null; error: unknown };
 
   if (error) throw error;
@@ -1496,7 +1497,7 @@ const cachedTrending = async () => {
   return cachedTrendingRows(ids);
 };
 export const readSharedActivityCandidates = cachedTrending;
-const cachedNewReleases = cacheHomepageRail('homepage-new-v7', 'refresh_new_releases', () => fetchNewReleases(HOMEPAGE_SECTION_FETCH_TARGET));
+const cachedNewReleases = cacheHomepageRail('homepage-new-v8', 'refresh_new_releases', () => fetchNewReleases(HOMEPAGE_SECTION_FETCH_TARGET));
 // Keep the previous short fallback when a version check is unavailable.
 // Changing UTC dates also changes eligibility even without a database write.
 const cachedTopRatedRows = cacheHomepageRail('homepage-top-v9', 'refresh_top_rated',
@@ -1557,7 +1558,7 @@ const readAnticipated = coalesceCatalogueRead(async () => {
     const { loadExplore } = await import('@/lib/services/explore');
     // Keep a short reserve from the same loaded snapshot for windows that
     // expire between cache refreshes. No additional provider request.
-    const data = await loadExplore('best-of-year', 1, HOMEPAGE_MOST_ANTICIPATED_TARGET * 2, undefined, undefined, 'want-to-play', '', undefined, { snapshotOnly: true, publishedOnly: true });
+    const data = await loadExplore('best-of-year', 1, HOMEPAGE_MOST_ANTICIPATED_TARGET * 2, undefined, undefined, 'default', '', undefined, { snapshotOnly: true, publishedOnly: true });
     signal?.throwIfAborted();
     if (data.source !== 'rawg' || data.degraded || !isValidAnticipationSnapshot(data.fetchedAt)) {
       throw new Error('Discovery snapshot temporarily unavailable');
@@ -1688,8 +1689,7 @@ export async function fetchHomepageData(): Promise<HomepageData> {
   const topRated = claim(topRatedRaw.filter(game => eligibleForChart(game, types)), HOMEPAGE_RAIL_TARGET, "topRated");
   const admittedReleases = prioritizeReleases(newReleaseCandidates.filter(game =>
     eligibleForChart(game, types) && !wasClaimed(game)));
-  const newReleases = claim(admittedReleases, HOMEPAGE_RAIL_TARGET, "newReleases")
-    .sort((a, b) => b.releaseDate.localeCompare(a.releaseDate));
+  const newReleases = claim(admittedReleases, HOMEPAGE_RAIL_TARGET, "newReleases");
   const exclusiveRecommendations = withoutShownEditions(
     recsRaw.filter(game => eligibleForChart(game, types) && !wasClaimed(game)), [...hero, ...trending, ...topRated, ...newReleases],
   );

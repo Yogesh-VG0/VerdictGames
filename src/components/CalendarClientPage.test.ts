@@ -33,7 +33,7 @@ it('keeps all platform controls visible and distinguishes Switch 2 from the Swit
   }
 });
 
-it('exposes release days as headings above games and gives each store link its game name', () => {
+it('keeps release headings, hides unconfirmed games and opens previews on site', () => {
   const items = ['Aurora', 'Breeze'].map<CalendarGame>((title, i) => ({
     id: title, title, slug: title.toLowerCase(), platforms: ['PC'], genres: [], tags: [],
     coverImage: '', headerImage: '', screenshots: [], developer: '', publisher: '', description: '',
@@ -46,10 +46,17 @@ it('exposes release days as headings above games and gives each store link its g
     initialMonth: '2026-12', currentMonth: '2026-12', today: '2026-12-24',
     initialMonthData: { month: '2026-12', items, gxSource: 'empty', gxCount: 0, dbCount: 2 },
   }));
-  expect(html.match(/<h[1-4]\b/g)).toEqual(['<h1', '<h2', '<h3', '<h4', '<h3', '<h4']);
-  const days = html.match(/<h3\b.*?<\/h3>/g) ?? [];
-  expect(days[0]).toContain('aria-controls="calendar-day-2026-12-25"');
-  expect(days[1]).toContain('aria-controls="calendar-day-TBA"');
-  expect(days[1]).toContain('Day to be announced');
-  for (const game of items) expect(html).toContain('Steam<span class="sr-only"> for ' + game.title + ' (opens in a new tab)</span>');
+  expect(html.match(/<h[1-4]\b/g)).toEqual(['<h2','<h3','<h4']);
+  expect(html).toContain('aria-controls="calendar-day-2026-12-25"');
+  expect(html).not.toContain('calendar-day-TBA');
+  expect(html).toContain('href="/game/aurora"');
+  expect(html).not.toContain('href="https://store.steampowered.com');
+  const unconfirmed=renderToStaticMarkup(createElement(CalendarClientPage,{
+    initialMonth:'2026-12',currentMonth:'2026-12',today:'2026-12-24',initialView:'Unconfirmed',
+    initialMonthData:{month:'2026-12',items:items.map(g=>({...g,calendarHasDetailPage:false})),gxSource:'empty',gxCount:2,dbCount:0}
+  }));
+  expect(unconfirmed).toContain('aria-controls="calendar-day-TBA"');
+  expect(unconfirmed).toContain('Day to be announced');
+  expect(unconfirmed).toContain('aria-haspopup="dialog"');
+  expect(unconfirmed).not.toContain('href="https://store.steampowered.com');
 });

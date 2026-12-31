@@ -1,7 +1,7 @@
 import type { Game } from '@/lib/types';
 
 export type Relative = {id:number;name:string;year:number|null;kind:string;cover:string|null;slug?:string};
-export type Panels = { similar:Game[]; family:Relative[] };
+export type Panels = { similar:Game[]; familyPending?:boolean; family:Relative[] };
 
 export function tabFor(kind:string) {
   if (/DLC|expansion|add.on|season|pack/i.test(kind)) return 'DLC and expansions';

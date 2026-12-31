@@ -4,7 +4,7 @@ import { Suspense, useEffect, useRef, useState } from 'react';
 import { openDynamicPage } from '@/lib/catalogue-navigation';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { Home, Compass, LayoutGrid, Gamepad2, User } from 'lucide-react';
+import { Home, Compass, LayoutGrid, CalendarDays, User } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
 import { cn } from '@/lib/utils';
 import dynamic from "next/dynamic";
@@ -13,9 +13,9 @@ const AuthModal = dynamic(() => import("./AuthModal"), { ssr: false });
 
 const destinations = [
   { href: '/', label: 'Home', icon: Home },
-  { href: '/explore', label: 'Explore', icon: Compass },
+  { href: '/explore', label: 'Discover', icon: Compass },
   { href: '/search', label: 'Browse', icon: LayoutGrid },
-  { href: '/library', label: 'Library', icon: Gamepad2 },
+  { href: '/calendar', label: 'Calendar', icon: CalendarDays },
 ];
 const itemClass = 'relative flex min-h-12 flex-1 flex-col items-center justify-center gap-1 rounded-xl text-xs font-medium transition-colors';
 
@@ -41,7 +41,7 @@ function BottomNavContent() {
     }
   }, [accountHref, loading, router]);
   return <>
-    <nav aria-label="Bottom navigation" className="fixed bottom-0 inset-x-0 z-50 md:hidden border-t border-border bg-background/95 backdrop-blur-xl safe-area-bottom">
+    <nav aria-label="Bottom navigation" className="fixed bottom-0 inset-x-0 z-50 lg:hidden border-t border-border bg-background/95 backdrop-blur-xl safe-area-bottom">
       <div className="flex h-16 items-center px-2">
         {destinations.map(({ href, label, icon: Icon }) => {
           const active = pathname === href;

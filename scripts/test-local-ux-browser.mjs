@@ -46,18 +46,18 @@ async function assertCollectionFilters(page) {
   const click = name => main.getByRole('button', { name, exact: true }).click();
   const visible = text => main.getByText(text, { exact: true }).first().waitFor();
   await click('Deals');
-  await click('Action');
+  await main.getByRole('combobox', {name:'Genre', exact:true}).selectOption('Action');
   await visible('1 listing found');
   await visible('Action Example');
   await click('Free');
   await visible('2 games found');
-  await click('Sports');
+  await main.getByRole('combobox', {name:'Genre', exact:true}).selectOption('Sports');
   await visible('1 game found');
-  await click('Game Pass & PS Plus');
+  await click('Subscriptions');
   await visible('2 games found');
-  await click('Puzzle');
+  await main.getByRole('combobox', {name:'Genre', exact:true}).selectOption('Puzzle');
   await visible('1 game found');
-  await click('Free Games');
+  await click('Free');
   await visible('Sports Example');
   await visible('1 game found');
   await click('Deals');
@@ -245,7 +245,7 @@ try {
           assert.equal(await page.locator('main [aria-label="Discovery collections"],main [aria-label="Top rated by platform"]').count(), 0);
           const picks = page.locator('main section').filter({has:page.getByRole('heading',{name:'Verdict Picks'})});
           assert.ok(await picks.locator('a[href^="/game/"]').count());
-          assert.ok(await picks.locator('a[href="/explore?sort=top-rated"]').count());
+          assert.ok(await picks.locator('a[href="/explore?type=all-time&sort=rating"]').count());
           const heading = page.locator('[data-slot="gradient-text"] > span').first();
           await heading.scrollIntoViewIfNeeded();
           await page.waitForTimeout(350);
@@ -274,16 +274,16 @@ try {
             await filterButton.click();
             const filterSheet = page.getByRole('dialog', { name: 'Filters' });
             await filterSheet.waitFor();
-            const platform = page.getByRole('radiogroup', { name: 'Platform', exact: true });
-            await platform.getByRole('radio', { checked: true }).focus();
-            await page.keyboard.press('ArrowRight');
-            assert.equal(await platform.getByRole('radio', { name: 'PC', exact: true }).getAttribute('aria-checked'), 'true');
+            const platform = filterSheet.getByRole('combobox', { name: 'Platform', exact: true });
+            await platform.focus();
+            await page.keyboard.press('ArrowDown');
+            assert.equal(await platform.inputValue(), 'PC');
             await page.keyboard.press('Escape');
             await filterSheet.waitFor({ state: 'hidden' });
             assert.equal(await filterButton.evaluate(node => node === document.activeElement), true, 'Filter sheet restores focus');
             assert.equal(new URL(page.url()).searchParams.has('platform'), false, 'Dismissal discards a draft');
             await filterButton.click();
-            await platform.getByRole('radio', { name: 'PC', exact: true }).click();
+            await platform.selectOption('PC');
             await filterSheet.getByRole('button', { name: 'Apply filters' }).click();
             await page.waitForURL(url => url.searchParams.get('platform') === 'PC');
             await page.setViewportSize({ width: 320, height });
@@ -463,27 +463,20 @@ try {
           assert.equal(await trigger.evaluate(node => node === document.activeElement), true, 'Auth restores trigger focus');
         }
         if (name === 'explore') {
-          const chooser = page.getByRole('button', { name: 'Explore collections', exact: true });
-          const sheet = page.getByRole('dialog', { name: 'Explore' });
-          if (width < 1024) {
-            await chooser.click();
-            await sheet.waitFor();
-          } else {
-            assert.equal(await chooser.count(), 0);
+          const collections=page.getByRole('navigation',{name:width<1024?'Discover':'Primary navigation',exact:true});
+          for(const label of ['Trending','New Releases','Coming Soon','Top Rated','Genres']){
+            const dest=collections.getByRole('link',{name:label,exact:true});
+            await dest.focus();
+            const rect=await dest.boundingBox();
+            assert.ok(rect && rect.width>=44 && rect.height>=44 && rect.x>=0 && rect.x+rect.width<=width+1,label+' reachable by keyboard');
           }
-          const collections = page.getByRole('navigation', { name: 'Explore collections' });
-          for (const group of ['Discover', 'Releases', 'Platforms']) {
-            await collections.getByRole('heading', { name: group, exact: true }).waitFor();
-          }
-          assert.equal(await collections.locator('[aria-current="page"]').count(), 1);
-          const genre = collections.getByRole('link', { name: 'By Genre', exact: true });
-          await genre.focus();
-          const rect = await genre.boundingBox();
-          assert.ok(rect && rect.x >= 0 && rect.x + rect.width <= width + 1, 'Every Explore collection is reachable by keyboard');
-          if (width < 1024) {
-            await page.keyboard.press('Escape');
-            await sheet.waitFor({ state: 'hidden' });
-            assert.equal(await chooser.evaluate(node => node === document.activeElement), true, 'Collection sheet restores focus');
+          assert.equal(await collections.locator('[aria-current="page"]:visible').count(),width<1024?2:1);
+          if(width>=1024){
+            const toggle=collections.getByRole('button',{name:'Toggle sidebar'});
+            await toggle.click();
+            assert.ok(await collections.evaluate(el=>el.clientWidth<100));
+            await toggle.click();
+            assert.ok(await collections.evaluate(el=>el.clientWidth>200));
           }
         }
         if (name === 'calendar') {
@@ -536,7 +529,7 @@ try {
           assert.equal(await menu.evaluate(node => node === document.activeElement), true, 'Tablet drawer restores focus');
         }
         if (width === 390) {
-          assert.deepEqual(await page.getByRole('navigation', { name: 'Bottom navigation' }).locator('span').allTextContents(), ['Home', 'Explore', 'Browse', 'Library', 'You']);
+          assert.deepEqual(await page.getByRole('navigation', { name: 'Bottom navigation' }).locator('span').allTextContents(), ['Home', 'Discover', 'Browse', 'Calendar', 'You']);
         }
       }
     }
@@ -675,7 +668,7 @@ try {
       await page.goto(base + '/search?q=Hades', { waitUntil: 'load' });
       // The server-rendered input can be visible before React handles changes.
       const filterToggle = page.getByRole('button', { name: /^Filters/, expanded: false });
-      const platformFilters = page.getByRole('radiogroup', { name: 'Platform', exact: true });
+      const platformFilters = page.getByRole('dialog', {name:'Filters'}).getByRole('combobox', { name: 'Platform', exact: true });
       for (let attempt = 0; attempt < 4 && !(await platformFilters.isVisible()); attempt++) {
         await filterToggle.click();
         await platformFilters.waitFor({ state: 'visible', timeout: 1000 }).catch(error => {

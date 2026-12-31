@@ -69,7 +69,7 @@ async function main(){
   let week;
   try {
     Object.assign(sample,await readMonitor(sql));
-    if(day==='2027-01-08' && !prior.reported && at.getUTCHours()>=2) week=await firstWeek(sql);
+    if(day==='2027-01-09' && !prior.reported && at.getUTCHours()>=2) week=await firstWeek(sql);
   } catch { sample.telemetry=false; }
   finally { await closeDb(sql); }
   const state={...sample,...transitions(prior,sample),reported:prior.reported||Boolean(week)};
@@ -89,7 +89,7 @@ async function main(){
   summary('CPU per hour '+(sample.billing?.perHour?.toFixed(2)??'not measured')+'. ISR writes not measured.');
   summary('Checks needing attention now: '+(state.bad.join(', ')||'none')+'.');
   if(week){
-    const lines=['# January 1–7 operating report','','| UTC | Games added | Full refreshes | Missing successful slots | CPU s/h, trailing day | Database MB | Feed ages, hours |',
+    const lines=['# January 2–8 operating report','','| UTC | Games added | Full refreshes | Missing successful slots | CPU s/h, trailing day | Database MB | Feed ages, hours |',
       '|---|---:|---:|---|---:|---:|---|'];
     for(const r of week){
       const s=state.daily[r.date];
