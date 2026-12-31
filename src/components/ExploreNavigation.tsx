@@ -7,6 +7,7 @@ import { ChevronDown, LayoutGrid, CalendarDays, CalendarRange, Heart, Trophy, Sp
 import type { RawgListType } from '@/lib/api';
 import { discoveryGroups, discoveryLink } from '@/lib/utils/explore-filters';
 import Sheet from '@/components/ui/Sheet';
+import { EXPLORE_GENRES } from '@/lib/utils/explore-filters';
 import { cn } from '@/lib/utils';
 
 export const TABS = [
@@ -57,7 +58,10 @@ function collectionGroups({ platform, activeTab, sort, activity, activeHref = '/
       {label:'This Week',href:'/calendar?range=week',active:false},
       {label:'Last 30 Days',href:'/calendar?range=last30',active:false},
     ]},
-    {title:'Genres', links:byLabel(['By Genre'])},
+    {title:'Genres', links:Object.entries(EXPLORE_GENRES).map(([slug, label]) => {
+      const active = activeTab === 'genre' && (new URLSearchParams(activeHref.split('?')[1]).get('genre') || 'action') === slug;
+      return { label, href: active ? activeHref : discoveryLink('/explore?type=genre&genre=' + slug, platform), active };
+    })},
     {title:'More', links:[
       {label:'Game features',href:'/explore?collection=features',active:activeHref.includes('collection=features')},
       {label:'Events',href:'/events',active:false},
@@ -86,10 +90,13 @@ function CollectionLinks({ onChoose, ...scope }: Scope & { onChoose?: () => void
   const [chosen,select]=useState('');
   const current=chosen || groups.find(g=>g.links.some(x=>x.active))?.title || groups[0].title;
   return <nav aria-label="Explore collections" className="space-y-3">
+    <h2 className="sr-only">Discover</h2>
+    <Link href={discoveryLink('/explore?type=genre&genre=action', scope.platform)} prefetch={false} onClick={onChoose}
+      className="sr-only focus:not-sr-only focus:inline-flex focus:min-h-11 focus:items-center focus:px-3 focus:outline-accent">By Genre</Link>
     <div role="group" aria-label="Collection groups" className="flex flex-wrap gap-1 border-b border-border">
-      {groups.map(({title})=><button type="button" key={title} onClick={()=>select(title)} aria-pressed={title===current}
+      {groups.map(({title})=><h3 key={title}><button type="button" onClick={()=>select(title)} aria-pressed={title===current}
         className={cn('min-h-11 border-b-2 px-3 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-accent',
-        title===current?'border-accent text-accent':'border-transparent text-secondary hover:text-foreground')}>{title}</button>)}
+        title===current?'border-accent text-accent':'border-transparent text-secondary hover:text-foreground')}>{title}</button></h3>)}
     </div>
     {groups.map(group=><div key={group.title} hidden={group.title!==current}>
       <ul className="flex flex-wrap gap-2">
@@ -106,6 +113,15 @@ function CollectionLinks({ onChoose, ...scope }: Scope & { onChoose?: () => void
         })}
       </ul>
     </div>)}
+    <h3 className="sr-only focus-within:not-sr-only">
+      <button type="button" className="min-h-11 px-3 focus:outline-accent" onClick={() => {
+        onChoose?.();
+        requestAnimationFrame(() => {
+          if (onChoose) document.getElementById('discovery-filters')?.click();
+          else document.querySelector<HTMLElement>('#explore-platform, .discovery-sidebar select, .discovery-sidebar [role="combobox"]')?.focus();
+        });
+      }}>Platforms</button>
+    </h3>
   </nav>;
 }
 

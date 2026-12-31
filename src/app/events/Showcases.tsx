@@ -21,8 +21,16 @@ function ShowcaseCard({event:x,now,local,past}:{event:Showcase;now:number;local:
   const date=new Date(x.start);
   const time=local?date.toLocaleString(undefined,{dateStyle:'medium',timeStyle:'short'})+' local time':date.toUTCString();
   const covers=featured.slice(0,4);
-  return <article className="min-w-0 overflow-hidden rounded-2xl border border-border bg-surface">
-    <div className={'relative isolate flex flex-col justify-end overflow-hidden bg-gradient-to-br from-indigo-950 via-slate-900 to-violet-900 text-white '+(past?'min-h-44 p-5':'min-h-60 p-6 sm:p-9')}>
+  return <article className="flex h-full min-w-0 flex-col overflow-hidden rounded-2xl border border-border bg-surface">
+    <div className={'relative isolate flex grow flex-col justify-end overflow-hidden bg-gradient-to-br from-indigo-950 via-slate-900 to-violet-900 text-white '+(past?'min-h-44 p-5':'min-h-60 p-6 sm:p-9')}>
+      {!x.logo && !covers.length && (
+        <div aria-hidden="true" className="absolute inset-0 -z-20 overflow-hidden bg-linear-to-br from-indigo-950 via-indigo-700 to-fuchsia-500">
+          <div className="absolute inset-0 bg-[radial-gradient(#ffffff55_1px,transparent_1px)] bg-size-[12px_12px]" />
+          {[0, 1, 2, 3].map(i => <div key={i}
+            className="absolute top-1/3 aspect-square w-2/3 -translate-y-1/2 rotate-45 rounded-[28%] border-8 border-cyan-100/50"
+            style={{ right: (-15 - i * 8) + '%' }} />)}
+        </div>
+      )}
       <div aria-hidden="true" className="absolute inset-y-0 right-0 -z-20 flex w-3/4 justify-end">
         {x.logo ? <SafeImage src={x.logo} alt="" fill sizes="60vw" className="object-contain object-right p-5"/> :
           covers.map(g=><div key={g.name} className="relative min-w-0 flex-1"><SafeImage src={g.image!} alt="" fill sizes="25vw" className="object-cover"/></div>)}
@@ -57,7 +65,7 @@ export function Showcases({items,now}:{items:Showcase[];now:number}){
     if(!group.length)return null;
     return <section key={String(past)} className="my-8">
       <h2 className="mb-4 text-xl font-bold">{past?'Past showcases':'Live and upcoming'}</h2>
-      <div className={past?'grid items-start gap-4 sm:grid-cols-2 xl:grid-cols-3':group.length===1?'grid':'grid gap-5 lg:grid-cols-2'}>
+      <div className={past?'grid gap-4 sm:grid-cols-2 xl:grid-cols-3':group.length===1?'grid':'grid gap-5 lg:grid-cols-2'}>
         {group.map(x=><ShowcaseCard key={x.id} event={x} now={at} local={!!clock} past={past}/>)}
       </div>
     </section>;

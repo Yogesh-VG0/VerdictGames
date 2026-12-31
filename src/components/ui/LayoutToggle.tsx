@@ -5,7 +5,7 @@ export default function LayoutToggle({ compact, onChange, className }: {
   compact: boolean; onChange: (list: boolean) => void; className?: string;
 }) {
   return (
-    <div role="group" aria-label="Results layout" className={cn("flex shrink-0 rounded-xl border border-control-border", className)}>
+    <div role="group" aria-label="Results layout" className={cn("flex w-fit shrink-0 justify-self-start rounded-xl border border-control-border", className)}>
       <button type="button" aria-label={compact ? "Grid" : "List"} title={compact ? "Grid" : "List"}
         onClick={() => onChange(!compact)}
         className="grid h-[2.625rem] w-11 place-items-center rounded-[.7rem] text-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-accent min-[430px]:hidden">

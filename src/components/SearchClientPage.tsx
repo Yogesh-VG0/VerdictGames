@@ -4,6 +4,7 @@ import { dealSortOptions, orderDeals, type DealsSortMode } from "@/lib/utils/dea
 import { preferredScrollBehavior } from '@/lib/utils/motion';
 import SearchSuggestions from './SearchSuggestions';
 import { ExploreHeader, ExploreSidebar } from './ExploreNavigation';
+import { dealStores, dealsForStore } from '@/lib/utils/deal-stores';
 import {GenreChoices,popularGenres} from '@/components/GenreChoices';
 import DiscoverySidebar from './DiscoverySidebar';
 import LayoutToggle from './ui/LayoutToggle';
@@ -348,7 +349,7 @@ function SearchClientPageContent({
 
   const availableStores = useMemo(() => {
     if (!dealsData) return [];
-    return popularGenres(dealsData);
+    return dealStores(dealsData);
   }, [dealsData]);
 
   const availableServices = useMemo(() => {
@@ -362,9 +363,7 @@ function SearchClientPageContent({
 
   const availableDealsGenres = useMemo(() => {
     if (!dealsData) return [];
-    const set = new Set<string>();
-    dealsData.forEach((deal) => deal.genres.forEach((candidate) => set.add(candidate)));
-    return Array.from(set).sort();
+    return popularGenres(dealsData);
   }, [dealsData]);
 
   const availableFreeGenres = useMemo(() => {
@@ -380,8 +379,7 @@ function SearchClientPageContent({
 
   const filteredDeals = useMemo(() => {
     if (!dealsData) return [];
-    const result = dealsData.filter(deal =>
-      (gxStore === "All" || deal.storeName === gxStore) &&
+    const result = dealsForStore(dealsData, gxStore).filter(deal =>
       (dealsGenre === "All" || deal.genres.includes(dealsGenre))
     );
     return orderDeals(result, dealsSortMode);
@@ -1348,6 +1346,8 @@ function SearchClientPageContent({
                       <div className="relative catalogue-poster-frame overflow-hidden">
                         <OrientedCardImage layout="portrait"
                           image={game.cover ?? null}
+                          alternate={game.alternateCover ?? undefined}
+                          wideArt={game.wideArt || game.cover}
                           alt={game.title}
                           sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 20vw"
                           className="transition-transform duration-200 motion-safe:group-hover:scale-[1.03]"
@@ -1450,6 +1450,8 @@ function SearchClientPageContent({
                       <div className="relative catalogue-poster-frame overflow-hidden">
                         <OrientedCardImage layout="portrait"
                           image={game.cover ?? null}
+                          alternate={game.alternateCover ?? undefined}
+                          wideArt={game.wideArt || game.cover}
                           alt={game.title}
                           sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 20vw"
                           className="transition-transform duration-200 motion-safe:group-hover:scale-[1.03]"

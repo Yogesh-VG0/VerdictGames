@@ -55,7 +55,7 @@ it.each([
     const selected = Array.from(html.matchAll(/<a [^>]*aria-current="page"[^>]*>(.*?)<\/a>/g),
       match => match[1].replace(/<[^>]*>/g, ''));
     expect(html.match(/aria-label="Explore collections"/g)).toHaveLength(1);
-    expect(html).toContain('href="/explore?type=genre&amp;platform=PC"');
+    expect(html).toContain('href="/explore?type=genre&amp;genre=action&amp;platform=PC"');
     expect(html).not.toContain('lg:overflow-y-auto');
     expect(selected).toEqual([label]);
   } finally {
