@@ -10,12 +10,13 @@ export async function details(id:string, source:number) {
   } catch { /* Extra details are optional. */ }
 }
 
-type Signal={themes:string[], modes:string[], similar:number[], interest:number};
+type Signal={perspectives?:string[], themes:string[], modes:string[], similar:number[], interest:number};
 export function bonus(a:Signal,b:Signal,id:number) {
   const theme = a.themes.some(t=>b.themes.includes(t));
   const mode = a.modes.some(m=>b.modes.includes(m));
   const direct = a.similar.includes(id);
-  return (direct?14:0)+(theme?5:0)+(mode?2:0)+(direct||theme ? Math.min(2,Math.log10(1+b.interest)):0);
+  const perspective=a.perspectives?.some(p=>b.perspectives?.includes(p));
+  return (perspective?4:0)+(direct?14:0)+(theme?5:0)+(mode?2:0)+(direct||theme ? Math.min(2,Math.log10(1+b.interest)):0);
 }
 
 export async function relatedBonus(target:string,ids:string[]) {
@@ -23,7 +24,7 @@ export async function relatedBonus(target:string,ids:string[]) {
   if(!ids.length) return scores;
   try {
     const {data}=await getServerSupabase().from('discovery_snapshots')
-      .select('game_id,source_id,themes:payload->themes,modes:payload->modes,similar:payload->similar,interest:payload->interest')
+      .select('game_id,source_id,themes:payload->themes,modes:payload->modes,perspectives:payload->perspectives,similar:payload->similar,interest:payload->interest')
       .eq('kind','game').in('game_id',[target,...ids.slice(0,40)]).abortSignal(AbortSignal.timeout(800));
     const source=data?.find(x=>x.game_id===target);
     if(source) for(const row of data??[]) if(row.game_id) scores.set(row.game_id,bonus(source as unknown as Signal,row as unknown as Signal,row.source_id));

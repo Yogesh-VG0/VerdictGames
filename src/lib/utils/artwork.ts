@@ -39,6 +39,29 @@ export function artworkKind(url?: string | null): 'cover' | 'artwork' | undefine
 
 // Each candidate comes from the same record. Never promote a landscape
 // fallback, an unrecognised host, or an inferred Steam URL to a poster.
+export function cardBackdrop(...sources: (string | null | undefined)[]) {
+  for (const src of sources) {
+    if (!src || isPortraitArtwork(src)) continue;
+    try {
+      const url = new URL(src);
+      if (url.protocol !== 'https:' || url.username || url.password || url.port) continue;
+      const { hostname, pathname } = url;
+      if ((hostname === 'media.rawg.io' && /^\/media\/(games|screenshots)\//.test(pathname)) ||
+          (hostname === 'images.igdb.com' && pathname.startsWith('/igdb/image/upload/') && !pathname.includes('/t_screenshot')) ||
+          (hostname === 'images.ctfassets.net' && pathname.startsWith('/er9ta1axz3q5/')) ||
+          (hostname === 'is1-ssl.mzstatic.com' && pathname.startsWith('/image/thumb/')) ||
+          hostname === 'play-lh.googleusercontent.com' ||
+          (hostname === 'res.cloudinary.com' && pathname.includes('/image/upload/')) ||
+          (hostname === 'cms-assets.xboxservices.com' && pathname.startsWith('/assets/')) ||
+          gxAsset(src) ||
+          (['cdn.akamai.steamstatic.com', 'shared.akamai.steamstatic.com', 'shared.fastly.steamstatic.com',
+            'cdn.cloudflare.steamstatic.com', 'steamcdn-a.akamaihd.net'].includes(hostname)
+            && /^\/(?:store_item_assets\/)?steam\/apps\/\d+\//.test(pathname))) return src;
+    } catch { continue; }
+  }
+  return null;
+}
+
 export function cardPortraits(...candidates: (string | null | undefined)[]) {
   const covers = [...new Set(candidates)].filter((url): url is string => !!url && isPortraitArtwork(url));
   const image = covers.find(url => url.startsWith('https://images.igdb.com/')) ?? covers[0] ?? null;

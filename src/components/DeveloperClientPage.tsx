@@ -4,7 +4,7 @@ import type { DeveloperHub } from "@/lib/api";
 import GameCard from "@/components/GameCard";
 import FadeInSection from "@/components/FadeInSection";
 import ScoreRing from "@/components/ui/ScoreRing";
-import { Building2 } from "lucide-react";
+import { StudioLogo } from './StudioLogo';
 import Link from "next/link";
 
 type DeveloperPageHub = Pick<DeveloperHub, "name" | "gameCount" | "averageScore"> & {
@@ -13,11 +13,12 @@ type DeveloperPageHub = Pick<DeveloperHub, "name" | "gameCount" | "averageScore"
 
 interface Props {
   initialHub: DeveloperPageHub;
+  logo?: string;
 }
 
 // The server has already loaded and validated this public snapshot. Do not
 // replace it on mount with a previous navigation's browser query cache.
-export default function DeveloperClientPage({ initialHub: hub }: Props) {
+export default function DeveloperClientPage({ initialHub: hub, logo }: Props) {
   return (
     <div className="max-w-6xl mx-auto px-4 py-3 space-y-4 sm:py-8 sm:space-y-6 page-enter">
       {process.env.NEXT_PUBLIC_VERDICT_CHARTS === '1' && (
@@ -28,6 +29,7 @@ export default function DeveloperClientPage({ initialHub: hub }: Props) {
         <div
           className="flex items-center justify-between gap-4"
         >
+          <StudioLogo name={hub.name} logo={logo}/>
           <div className="min-w-0">
             <h1 className="text-2xl font-bold text-foreground [overflow-wrap:anywhere] sm:text-4xl">{hub.name}</h1>
             <p className="mt-1 text-sm text-secondary">{hub.gameCount} game{hub.gameCount !== 1 ? "s" : ""}{!(hub.averageScore != null && hub.averageScore > 0) && " · No rated games yet"}</p>

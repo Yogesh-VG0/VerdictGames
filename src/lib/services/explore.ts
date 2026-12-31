@@ -136,7 +136,26 @@ export function genrePlacement(genre:string, genres:readonly string[] | null, ta
     && !(genres?.includes('RPG') && (genres.includes('Strategy') || genres.indexOf('RPG') < genres.indexOf('Adventure')));
 }
 
+const previousPages = new Map<string, {at:number; value:RawgListResponse}>();
 export async function loadExplore(type: RawgListType, page = 1, pageSize = 20, year = new Date().getUTCFullYear() - 1, genre = 'action', sort: ExploreSort = defaultExploreSort(type), platform = '', onTiming?: (phase: ExplorePhase, milliseconds: number) => void, options?: { snapshotOnly?: boolean; publishedOnly?: boolean; releaseMonth?: string; calendar?: boolean; dateBrowse?: boolean }): Promise<RawgListResponse> {
+  const read = () => queryExplore(type,page,pageSize,year,genre,sort,platform,onTiming,options);
+  if (options || renderingCachedHome() || process.env.VERCEL_ENV !== 'production') return read();
+  const key = JSON.stringify([type,page,pageSize,year,genre,sort,platform,new Date().toISOString().slice(0,10)]);
+  try {
+    const value = await boundedHomepageRead(3700, read);
+    if (!value.degraded && value.items.length) {
+      if (previousPages.size >= 24) previousPages.delete(previousPages.keys().next().value!);
+      previousPages.set(key,{at:Date.now(),value});
+    }
+    return value;
+  } catch(error) {
+    const last = previousPages.get(key);
+    if (!last || Date.now()-last.at > 900_000) throw error;
+    return {...last.value,degraded:true,notice:'Showing the last saved results for these filters.'};
+  }
+}
+
+async function queryExplore(type: RawgListType, page = 1, pageSize = 20, year = new Date().getUTCFullYear() - 1, genre = 'action', sort: ExploreSort = defaultExploreSort(type), platform = '', onTiming?: (phase: ExplorePhase, milliseconds: number) => void, options?: { snapshotOnly?: boolean; publishedOnly?: boolean; releaseMonth?: string; calendar?: boolean; dateBrowse?: boolean }): Promise<RawgListResponse> {
   const communityDefault = (type === 'all-time' || type === 'popular-in-year') && sort === 'default';
   if (!options?.snapshotOnly && !options?.calendar &&
       process.env.VERCEL_ENV === "preview" && process.env.VERDICT_PREVIEW_EDGE_GX === "1") {
@@ -217,7 +236,9 @@ export async function loadExplore(type: RawgListType, page = 1, pageSize = 20, y
             }
             return rows;
           })
-        : readUpcomingMatches(ids, includeReviewedNintendo)).catch(() => {matchesUnavailable=true;return [];});
+        : ids.length <= 100 ? readUpcomingMatches(ids, includeReviewedNintendo)
+          : Promise.all(Array.from({length:Math.ceil(ids.length/100)},(_,i) =>
+              readUpcomingMatches(ids.slice(i*100,i*100+100),i===0 && includeReviewedNintendo))).then(pages=>pages.flat())).catch(() => {matchesUnavailable=true;return [];});
       const byId = new Map((matches || []).map(item => [item.rawg_id, item]));
       const reviewed = metroidRavenousRelease;
       const nintendoCatalogue = includeReviewedNintendo ? matches.find(row =>
@@ -357,28 +378,7 @@ export async function loadExplore(type: RawgListType, page = 1, pageSize = 20, y
   }
   if (!items) {
     let compact: Awaited<ReturnType<typeof readCataloguePage>>;
-    try {
-      // The installed SQL counts historical Early Access tags before slicing.
-      // For the upcoming fallback, filter the smaller status/date pool before paging.
-      // Stored dates can still point to Early Access. Reconcile reviewed launch
-      // identities before filtering, ordering and paging the narrow recent cohort.
-      compact = type === 'best-of-year' || type === 'recent' ? null : await measure('catalogue_query', () =>
-        readCataloguePage(type,year,EXPLORE_GENRES[genre] || '',platform,type === 'all-time' ? 'default' : sort,page,pageSize,today));
-    } catch (error) {
-      const genreName = EXPLORE_GENRES[genre];
-      if (type !== 'genre' || sort !== 'default' || !genreName ||
-        !error || typeof error !== 'object' || !('code' in error) || error.code !== '57014') throw error;
-      // The incumbent's database timeout must not trigger a second dynamic
-      // ranking. A separately certified Browse projection can show matches
-      // with explicit alternate ordering while the ranking is unavailable.
-      const verified = (await import('./homepage-isr')).verifiedVercelHome();
-      const saved = verified
-        ? await (await import('./saved-genre')).savedGenrePage(genreName, platform, page, pageSize)
-        : await (await import('./search')).readAuthoritativePreparedBrowse({
-            query: '', genre: genreName, platform: (platform || 'All') as import('@/lib/types').Platform | 'All',
-            year: '', monetization: 'All', sort: 'relevance', page,
-          });
-      if (!saved?.items.length) throw error;
+    const fromIndex = (saved: NonNullable<Awaited<ReturnType<typeof import('./saved-genre').savedGenrePage>>>, verified: boolean):RawgListResponse => {
       const visible: RawgListGameItem[] = saved.items.filter(game=>genrePlacement(genre,game.genres,game.tags??[])).map(game => ({
         catalogueId: game.id, rawgId: game.rawgId ?? 0, slug: game.slug, name: game.title,
         ...selectCatalogueArtwork({ cover_image: game.coverImage, header_image: game.headerImage, steam_app_id: game.steamAppId }),
@@ -391,6 +391,30 @@ export async function loadExplore(type: RawgListType, page = 1, pageSize = 20, y
         source: 'catalogue', degraded: true, fallbackOrder: 'browse', definition: 'Genre matches in Browse relevance order.',
         notice: verified && genre!=='role-playing-games-rpg' ? 'Genre rankings are temporarily unavailable. Showing genre and tag matches in Browse order.'
           : 'Genre rankings are temporarily unavailable. Showing catalogue matches in Browse order.' };
+    };
+    try {
+      // The installed SQL counts historical Early Access tags before slicing.
+      // For the upcoming fallback, filter the smaller status/date pool before paging.
+      // Stored dates can still point to Early Access. Reconcile reviewed launch
+      // identities before filtering, ordering and paging the narrow recent cohort.
+      compact = type === 'best-of-year' || type === 'recent' ? null : await measure('catalogue_query', () =>
+        readCataloguePage(type,year,EXPLORE_GENRES[genre] || '',platform,type === 'all-time' ? 'default' : sort,page,pageSize,today));
+    } catch (error) {
+      const genreName = EXPLORE_GENRES[genre];
+      if (type !== 'genre' || sort !== 'default' || !genreName ||
+        !error || typeof error !== 'object' || !(('code' in error && error.code==='57014') || (error instanceof Error && error.name==='TimeoutError'))) throw error;
+      // The incumbent's database timeout must not trigger a second dynamic
+      // ranking. A separately certified Browse projection can show matches
+      // with explicit alternate ordering while the ranking is unavailable.
+      const verified = (await import('./homepage-isr')).verifiedVercelHome();
+      const saved = verified
+        ? await (await import('./saved-genre')).savedGenrePage(genreName, platform, page, pageSize)
+        : await (await import('./search')).readAuthoritativePreparedBrowse({
+            query: '', genre: genreName, platform: (platform || 'All') as import('@/lib/types').Platform | 'All',
+            year: '', monetization: 'All', sort: 'relevance', page,
+          });
+      if (!saved?.items.length) throw error;
+      return fromIndex(saved,verified);
     }
     if (compact) {
       // A cached SQL page can predate the edition correction. Leave an

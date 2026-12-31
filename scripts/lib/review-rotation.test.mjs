@@ -244,3 +244,12 @@ test('link a claimed review probe to its parent without labelling it a standalon
   assert.deepEqual(reviewCompanionSource({ ...offHour, ...env }, start),
     { ...expected, parent_slot: offHour.AUTOMATIC_SLOT });
 });
+
+test('automatic review window requires its own guard and caps writes at four',()=>{
+  const start = Date.parse('2026-12-31T07:13:00Z');
+  const env={...slot(start),STEAM_REVIEW_ROTATION:'auto4',STEAM_REVIEW_GUARD:'ready',
+    CATALOGUE_SCOPED_PUBLICATION_HOLD:'true',CATALOGUE_PUBLISHER_ENABLED:'false'};
+  assert.equal(reviewWindow(env,start)?.cap,4);
+  for(const flag of ['STEAM_REVIEW_GUARD','CATALOGUE_PLAYER_CRON_ENABLED','CATALOGUE_BOUNDED_STEAM_REVIEWS','STEAM_REVIEW_CLAIMED'])
+    assert.equal(reviewWindow({...env,[flag]:undefined},start),null);
+});

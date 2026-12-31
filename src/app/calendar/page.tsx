@@ -1,3 +1,5 @@
+import { Showcases } from '@/app/events/Showcases';
+import { calendarEvents } from '@/lib/services/calendar-events';
 import Link from "next/link";
 import { calendarFacet } from "@/lib/utils/calendar-metadata";
 import {getServerSupabase} from '@/lib/supabase/server';
@@ -20,6 +22,7 @@ interface CalendarPageProps {
 
 export async function generateMetadata({ searchParams }: CalendarPageProps): Promise<Metadata> {
   const resolvedSearchParams = searchParams ? await searchParams : undefined;
+  if(resolvedSearchParams?.view==='events')return {title:'Game showcases',alternates:{canonical:'/calendar?view=events'}};
   const state = parseCalendarPageState(resolvedSearchParams);
   const range = releaseRange(resolvedSearchParams?.range);
   if (range) return {
@@ -50,6 +53,15 @@ export default async function CalendarPage({ searchParams }: CalendarPageProps) 
   const state = parseCalendarPageState(resolvedSearchParams);
   const now = new Date();
   const range = releaseRange(resolvedSearchParams?.range);
+  const eventsOnly=resolvedSearchParams?.view==='events';
+  const tabs=<nav aria-label="Calendar views" className="mx-auto flex max-w-7xl gap-3 px-5 pt-5">
+    {['Releases','Events'].map((label,i)=><Link key={label} prefetch={false} href={i?'/calendar?view=events':'/calendar'}
+      aria-current={eventsOnly===!!i?'page':undefined}
+      className="inline-flex min-h-11 items-center rounded-xl border border-border px-4 font-semibold aria-current:bg-accent/15 aria-current:text-accent">{label}</Link>)}
+  </nav>;
+  const events=calendarEvents();
+  if(eventsOnly)return <>{tabs}<div className="mx-auto max-w-7xl px-5 py-6"><h1 className="text-3xl font-bold">Game showcases</h1>
+    <Showcases items={await events} now={now.getTime()} /><p className="text-sm text-secondary">Showcases from IGDB and GX Corner</p></div></>;
   const initialMonthData = range ? await loadReleaseWindow(range,now,month=>loadCalendarMonth(month,200)) : await loadCalendarMonth(state.month).catch(() => ({
     month: state.month, items: [], gxSource: "empty" as const, gxCount: 0, dbCount: 0, unavailable: true,
   }));
@@ -71,6 +83,6 @@ export default async function CalendarPage({ searchParams }: CalendarPageProps) 
     if (typeof value === 'string') params.set(key, value);
   }
   const { platform, future } = calendarFilters(params);
-  return <><div className="mx-auto max-w-7xl px-5 pt-5 text-right"><Link prefetch={false} href="/events" className="underline">Game showcases</Link></div><CalendarClientPage weekly={weekly} serverFacet={calendarFacet(resolvedSearchParams) || state.hadInvalidMonth} range={range} initialMonth={range ? currentMonth : state.month} initialPlatform={platform} initialFuture={range==='last30' ? false : future}
+  return <>{tabs}<CalendarClientPage showcases={(await events).map(({id,name,start})=>({id,name,start}))} weekly={weekly} serverFacet={calendarFacet(resolvedSearchParams) || state.hadInvalidMonth} range={range} initialMonth={range ? currentMonth : state.month} initialPlatform={platform} initialFuture={range==='last30' ? false : future}
     initialSelection={eventSelection(params)} initialView={calendarView(resolvedSearchParams?.status)} initialMonthData={initialMonthData} today={today} currentMonth={currentMonth} /></>;
 }

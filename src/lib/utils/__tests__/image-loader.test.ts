@@ -34,3 +34,12 @@ describe('provider-side responsive images', () => {
     expect(providerImageLoader({ src: other, width: 500 })).toBe(other);
   });
 });
+
+it('limits phone hero substitutions to the exact Steam and Play paths',async()=>{
+  const {compactGameHero}=await import('../image-loader');
+  const app='https://cdn.akamai.steamstatic.com/steam/apps/3240220/';
+  expect(compactGameHero(app+'library_hero.jpg')).toBe(app+'header.jpg');
+  expect(compactGameHero(app+'other/library_hero.jpg')).toBeUndefined();
+  expect(compactGameHero('https://play-lh.googleusercontent.com/id')).toMatch(/=w640$/);
+  expect(compactGameHero('https://play-lh.googleusercontent.com.example.org/id')).toBeUndefined();
+});

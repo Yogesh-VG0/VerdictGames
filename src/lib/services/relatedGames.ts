@@ -186,6 +186,9 @@ function scoreCandidate(target: RelatedGameTarget, candidate: RelatedCandidateBu
     score += 12;
   }
 
+  // Distinguish third-person open worlds from unrelated broad Action titles.
+  if (signals.tags.includes('openworld') && signals.tags.includes('thirdperson') &&
+      candidateTags.has('openworld') && candidateTags.has('thirdperson')) score += 55;
   const genreScore = (candidateGenres.has(signals.genres[0]) ? 40 : 0)
     + (candidateGenres.has(signals.genres[1]) ? 24 : 0)
     + (candidateGenres.has(signals.genres[2]) ? 14 : 0);
@@ -404,7 +407,7 @@ function memoizeRow<T>(project: (row: GameRow) => T) {
 }
 
 function rankCandidates(game: RelatedGameTarget, buckets: RelatedCandidateBucket[], now: number, today: string,
-  projectSignals = candidateSignals, projectCard = mapGameRowAt, bonuses = new Map<string,number>()): RelatedRankings {
+  projectSignals = candidateSignals, projectCard = mapGameRowAt, bonuses = new Map<string,number>(), poolSize = MAX_RELATED_RESULTS): RelatedRankings {
   const signals = targetSignals(game);
   const eligible = buckets.filter(candidate => isEligibleCandidate(game, candidate.row, today))
     .map(candidate => ({ row: candidate.row, score: scoreCandidate(game, candidate, signals, projectSignals(candidate.row)) + (bonuses.get(candidate.row.id) ?? 0) }))
@@ -427,11 +430,11 @@ function rankCandidates(game: RelatedGameTarget, buckets: RelatedCandidateBucket
   const all: Game[] = [], quality: Game[] = [];
   for (const { row } of eligible) {
     const qualifies = isQualityGame(row, "generic");
-    if (!qualifies && all.length >= MAX_RELATED_RESULTS) continue;
+    if (!qualifies && all.length >= poolSize) continue;
     const card = projectCard(row, now);
-    if (all.length < MAX_RELATED_RESULTS) all.push(card);
+    if (all.length < poolSize) all.push(card);
     if (qualifies) quality.push(card);
-    if (quality.length === MAX_RELATED_RESULTS) break;
+    if (quality.length === poolSize) break;
   }
   return { all, quality };
 }
@@ -441,11 +444,11 @@ async function fetchRelatedRankings(game: RelatedGameTarget): Promise<RelatedRan
   const today = new Date(now).toISOString().slice(0, 10);
   const candidates = await fetchCandidateRows(game,today);
   const scores = await relatedBonus(game.id,candidates.map(x=>x.row.id));
-  const rankings = rankCandidates(game, candidates, now, today, candidateSignals, mapGameRowAt, scores);
+  const rankings = rankCandidates(game, candidates, now, today, candidateSignals, mapGameRowAt, scores, 24);
   // Every supported limit selects quality when it is full. Keep the same
   // cache shape and key so existing entries and rollback readers still work.
   // Offline consumers of rankCandidates retain both pools.
-  return rankings.quality.length === MAX_RELATED_RESULTS
+  return rankings.quality.length >= MAX_RELATED_RESULTS
     ? { all: [], quality: rankings.quality }
     : rankings;
 }
@@ -506,12 +509,12 @@ const readCachedRelatedRankings = compactPublicCache(
   createBudgetedPublicRead<RelatedRankings>(32),
 );
 
-export async function getRelatedGamesForGame(game: RelatedGameTarget, limit = 4): Promise<Game[]> {
+export async function getRelatedGamesForGame(game: RelatedGameTarget, limit = 4, expandForSeries = false): Promise<Game[]> {
   const safeLimit = clampLimit(limit);
   // Ranking inputs invalidate previously scored lists for the same identity
   // after the shorter tracked target refresh has observed their update.
   const rankings = await readCachedRelatedRankings(game);
   const visible = (item: Game) => !withdrawnCatalogueFallback('/game/' + item.slug);
   const quality = rankings.quality.filter(visible);
-  return (quality.length >= safeLimit ? quality : rankings.all.filter(visible)).slice(0, safeLimit);
+  return (quality.length >= safeLimit ? quality : rankings.all.filter(visible)).slice(0, expandForSeries ? 24 : safeLimit);
 }

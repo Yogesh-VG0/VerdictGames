@@ -13,7 +13,7 @@ const player = job === 'refresh-player-counts' && matchesSlot(hourlyPlayersCron,
 const upcoming = job === 'refresh-upcoming-snapshot' && matchesSlot('53 2,8,14,20 * * *', time);
 const tasks = [
   ['refresh-steam-reviews', 'scripts/refresh-steam-reviews.mjs',
-    player && (hour % 6 === 4 || reviewWindow(process.env)) && process.env.CATALOGUE_BOUNDED_STEAM_REVIEWS === 'true'],
+    player && (reviewWindow(process.env) || (process.env.STEAM_REVIEW_ROTATION!=='auto4' && hour % 6 === 4)) && process.env.CATALOGUE_BOUNDED_STEAM_REVIEWS === 'true'],
   ['steam-score-correction-collect', 'scripts/run-steam-score-correction-queue.mjs',
     player && hour % 6 === 1 && process.env.CATALOGUE_BOUNDED_STEAM_SCORE_CORRECTIONS === 'true'],
   ['seed-curated-lists', 'scripts/seed-curated-lists.mjs',

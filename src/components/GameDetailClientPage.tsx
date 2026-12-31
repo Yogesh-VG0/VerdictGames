@@ -14,7 +14,7 @@ import {
   refreshGameDetail,
   getGameReviews,
   type GameReviewsPage,
-  getRelatedGames,
+  getGamePanels,
   getGameNews,
   getGameAchievements,
   getSystemRequirements,
@@ -61,6 +61,7 @@ import { getGameNotices } from "@/lib/utils/gameNotices";
 import { useAuth } from "@/hooks/useAuth";
 import { validChartFilters } from "@/lib/utils/chart-filters.mjs";
 import { slugify } from "@/lib/utils/slugify";
+import RelatedContent from './RelatedContent';
 import { relatedDeveloperFor, sharedRelatedGameplay } from "@/lib/utils/related-gameplay";
 import { formatReleaseTiming, resolveReleaseTiming } from '@/lib/utils/release-timing';
 import { aWayOutDeveloper, valheimDeveloper } from '@/lib/utils/reviewed-game-metadata.mjs';
@@ -323,14 +324,14 @@ export default function GameDetailClientPage({
   }, [initialGame.isPreview, relatedSlug, slug]);
 
   const relatedQuery = useQuery({
-    queryKey: ["relatedGames", slug],
-    queryFn: ({ signal }) => getRelatedGames(slug, 4, signal),
+    queryKey: ["gamePanels", slug],
+    queryFn: ({ signal }) => getGamePanels(slug, signal),
     enabled: !!game && relatedSlug === slug && !initialGame.isPreview,
-    initialData: initialRelated,
+    placeholderData: initialRelated ? {similar:initialRelated,family:[]} : undefined,
     staleTime: 10 * 60 * 1000,
     retry: false,
   });
-  const related = relatedQuery.data;
+  const related = relatedQuery.data?.similar;
 
   // Steam-only calls cannot resolve a missing or shared listing. A fresh
   // detail response can change the mapping while the page is mounted.
@@ -625,6 +626,7 @@ export default function GameDetailClientPage({
         <div className="absolute inset-0 -z-10 overflow-hidden">
           {hero ? (
             <HeroImage
+              detail
               src={hero}
               alt=""
               alternate={alternateHero}
@@ -1399,10 +1401,6 @@ export default function GameDetailClientPage({
                         <dt>Store</dt><dd><a href={url} rel="noreferrer" className="underline">{new URL(url).hostname.replace(/^www\./,"")}</a></dd>
                       </div>
                     ))}
-                    {!!game.discovery?.related.length && <div><dt className="font-semibold">Related content</dt>
-                      <dd><ul className="flex overflow-x-auto gap-2 py-2">{game.discovery.related.map(item=>
-                        <li key={item.name} className="min-w-40 rounded-lg border border-border p-3"><small className="block text-secondary">{item.kind}</small>{item.name}</li>
-                      )}</ul></dd></div>}
                     {reviewedSteamModes && (
                       <div className="flex justify-between gap-4">
                         <dt className="text-tertiary">Verified Steam modes</dt>
@@ -1686,12 +1684,13 @@ export default function GameDetailClientPage({
 
         {/* Observe a stable anchor even before related games have loaded. */}
         <div ref={relatedSection} data-related-anchor className="min-h-px">
+          {!!relatedQuery.data?.family.length && <RelatedContent key={slug} cards={relatedQuery.data.family} />}
           {relatedQuery.isError && !related && <PanelRetry label="Related games" retry={() => void relatedQuery.refetch()} />}
           <FadeInSection>
             {related && related.length > 0 && (
               <section className="mt-12 pt-8 border-t border-border">
-                <SectionHeader title="You Might Also Like" icon={<Target className="w-5 h-5" />} />
-                <GameGrid games={related} columns={4} prioritizeImages={false} describe={candidate => {
+                <SectionHeader title="Similar Games" icon={<Target className="w-5 h-5" />} />
+                <GameGrid games={related} columns={4} className="max-md:flex max-md:snap-x max-md:overflow-x-auto max-md:pb-3 max-md:[&>*]:w-40 max-md:[&>*]:shrink-0 max-md:[&>*]:snap-start" prioritizeImages={false} describe={candidate => {
                   if (game.franchise && candidate.franchise === game.franchise) return "Same franchise";
                   const [gameplay] = sharedRelatedGameplay(game.tags, candidate.tags);
                   if (gameplay) return `Shared gameplay tag · ${gameplay}`;
@@ -1699,7 +1698,7 @@ export default function GameDetailClientPage({
                     relatedDeveloperFor({ id, slug, developer, steam_app_id: steamAppId });
                   if (game.developer && developer(candidate) === developer(game)) return "Same developer";
                   const sharedGenre = game.genres.find(genre => candidate.genres.includes(genre));
-                  return sharedGenre ? `Shared genre · ${sharedGenre}` : undefined;
+                  return sharedGenre ? `Shared genre · ${sharedGenre}` : "Similar gameplay";
                 }} />
               </section>
             )}

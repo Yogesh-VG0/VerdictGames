@@ -16,12 +16,13 @@ function countdown(ms:number) {
 }
 
 function ShowcaseCard({event:x,now,local,past}:{event:Showcase;now:number;local:boolean;past:boolean}) {
+  const [expanded,setExpanded]=useState(false);
   const featured=(x.links??[]).filter(game=>cardPortraits(game.image).image);
   const live=x.start<=now && !!x.end && x.end>now;
   const date=new Date(x.start);
   const time=local?date.toLocaleString(undefined,{dateStyle:'medium',timeStyle:'short'})+' local time':date.toUTCString();
   const covers=featured.slice(0,4);
-  return <article className="flex h-full min-w-0 flex-col overflow-hidden rounded-2xl border border-border bg-surface">
+  return <article id={'event-'+x.id} className="flex h-full min-w-0 flex-col overflow-hidden rounded-2xl border border-border bg-surface">
     <div className={'relative isolate flex grow flex-col justify-end overflow-hidden bg-gradient-to-br from-indigo-950 via-slate-900 to-violet-900 text-white '+(past?'min-h-44 p-5':'min-h-60 p-6 sm:p-9')}>
       {!x.logo && !covers.length && (
         <div aria-hidden="true" className="absolute inset-0 -z-20 overflow-hidden bg-linear-to-br from-indigo-950 via-indigo-700 to-fuchsia-500">
@@ -46,11 +47,12 @@ function ShowcaseCard({event:x,now,local,past}:{event:Showcase;now:number;local:
       {x.description && <p className="line-clamp-3 text-sm leading-relaxed text-secondary">{x.description}</p>}
       {x.url && <a href={x.url} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-accent px-4 text-sm font-semibold text-accent-foreground">{past?'View stream':'Watch'}<ExternalLink size={15}/></a>}
       {featured.length>0 && <ul aria-label="Featured games" className="flex flex-wrap gap-3">
-        {featured.map((g,i)=>{
+        {(expanded?featured:featured.slice(0,4)).map((g,i)=>{
           const card=<><CatalogueCardArtwork image={g.image} layout="portrait" title={g.name} sizes="112px"/><span className="mt-1 line-clamp-2 text-xs font-medium">{g.name}</span></>;
           return <li key={i} className="w-[calc(33.333%-0.5rem)] max-w-28">{g.slug?<Link prefetch={false} href={'/game/'+g.slug} className="block hover:text-accent">{card}</Link>:card}</li>;
         })}
       </ul>}
+      {featured.length>4&&<button type="button" aria-expanded={expanded} onClick={()=>setExpanded(!expanded)} className="min-h-11 text-sm font-semibold text-accent">{expanded?'Show fewer':'+'+(featured.length-4)+' more'}</button>}
     </div>}
   </article>;
 }

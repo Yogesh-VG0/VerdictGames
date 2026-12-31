@@ -1552,8 +1552,7 @@ function isStillAnticipated(game: HomepageAnticipatedGame, today: string): boole
   return timing.value >= today.slice(0, timing.value.length);
 }
 
-const getCachedHomepageMostAnticipated = homepageCache(
-  coalesceCatalogueRead(async () => {
+const readAnticipated = coalesceCatalogueRead(async () => {
     const signal = currentHomepageSignal();
     const { loadExplore } = await import('@/lib/services/explore');
     // Keep a short reserve from the same loaded snapshot for windows that
@@ -1577,8 +1576,13 @@ const getCachedHomepageMostAnticipated = homepageCache(
         };
       });
     return { data: items, fetchedAt: data.fetchedAt };
-  }),
-  ["homepage-most-anticipated-v18"],
+  });
+
+// The Home document already retains its last good render. On regeneration read
+// the current saved feed directly so an inner stale entry cannot renew the old art.
+const cachedAnticipated = homepageCache(
+  readAnticipated,
+  ["homepage-most-anticipated-v19"],
   { revalidate: 300 }
 );
 
@@ -1606,7 +1610,7 @@ export async function loadHomepageMostAnticipatedWithStatus() {
       // Next retains the last successful cache value during stale revalidation.
       // The isolated build may run outside the database region. Keep each
       // database call bounded and allow the full sequence only at build time.
-      const snapshot = await boundedHomepageRead(renderingCachedHome() ? 9000 : 3500, getCachedHomepageMostAnticipated);
+      const snapshot = await boundedHomepageRead(renderingCachedHome() ? 9000 : 3500, renderingCachedHome() ? readAnticipated : cachedAnticipated);
       if (isValidAnticipationSnapshot(snapshot.fetchedAt)) {
         const today = new Date(Date.now()).toISOString().slice(0, 10);
         return {

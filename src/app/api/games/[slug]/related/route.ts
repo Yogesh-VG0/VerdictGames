@@ -1,3 +1,5 @@
+import { relatives } from '@/lib/services/game-families';
+import { distinctSimilar } from '@/lib/utils/game-families';
 import { withdrawnCatalogueFallback } from '@/lib/catalogue-withdrawal-fallback';
 import { NextRequest, NextResponse } from "next/server";
 import { jsonBadRequest, jsonUnavailable, jsonNotFound } from "@/lib/api/response";
@@ -44,10 +46,14 @@ export async function GET(
     stage = "candidate-lookup";
     const remaining = Math.floor(deadline - performance.now());
     if (remaining <= 0) throw new DOMException("Related lookup expired", "TimeoutError");
-    const related = await boundedHomepageRead(remaining, () => getRelatedGamesForGame(target, limit));
+    const panels = request.nextUrl.searchParams.get('include') === 'family';
+    const [related, family] = await Promise.all([
+      boundedHomepageRead(remaining, () => panels ? getRelatedGamesForGame(target, limit, true) : getRelatedGamesForGame(target, limit)),
+      panels && remaining > 1900 ? relatives(target.id) : Promise.resolve([]),
+    ]);
 
     return NextResponse.json(
-      { success: true, data: related },
+      { success: true, data: panels ? { similar: distinctSimilar(target.slug, related, family).slice(0,limit), family } : related },
       {
         status: 200,
         headers: {

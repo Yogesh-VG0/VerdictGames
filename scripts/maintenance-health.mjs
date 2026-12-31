@@ -48,7 +48,10 @@ try {
     await tx`SET LOCAL statement_timeout='1200ms'`;
     await tx`SET LOCAL transaction_timeout='4500ms'`;
     const rows = await tx`
-    SELECT job_name, max(finished_at) FILTER (WHERE status = 'success') AS last_success,
+    SELECT job_name,
+      min(started_at) FILTER (WHERE status IN ('skipped','deferred')) as first_skip,
+      max(started_at) FILTER (WHERE status IN ('skipped','deferred')) as last_skip,
+      max(finished_at) FILTER (WHERE status = 'success') AS last_success,
       max(finished_at) FILTER (WHERE status = 'success' AND (rows_created>0 OR rows_updated>0)) AS last_change,
       sum(coalesce(rows_created,0)::bigint+coalesce(rows_updated,0))
         FILTER (WHERE status='success' AND finished_at>=now()-interval '24 hours') AS changes_day,
@@ -158,6 +161,9 @@ try {
     if (activeRotation && job === 're-enrich') continue;
     const row = rows.find(item => item.job_name === job);
     const last = row?.last_success;
+    const cutoff = Date.now()-86400000;
+    if (row?.first_skip && +new Date(row.first_skip)<=cutoff && +new Date(row.last_skip)>cutoff
+        && (!last || +new Date(last)<=cutoff)) stale.push(job+' skipped for 24 hours');
     if (!last || Date.now() - new Date(last).getTime() > hours * 3_600_000) stale.push(job);
     summary.push(`| ${job} | ${last?.toISOString() ?? 'Unavailable'} | ${row?.last_change?.toISOString() ?? '-'} | ${row?.changes_day ?? 0} | ${row?.last_problem?.toISOString() ?? '-'} |`);
   }

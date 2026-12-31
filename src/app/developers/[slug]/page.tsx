@@ -1,3 +1,4 @@
+import { studioLogos } from '@/lib/services/studio-art';
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 import DeveloperClientPage from '@/components/DeveloperClientPage';
@@ -33,5 +34,6 @@ export default async function DeveloperPage({ params }: Props) {
       score, verdictLabel, confidence, scoreSource, isProvisional, releaseStatus, releaseTiming,
       rawgId, isPreview, trendingReason };
   });
-  return <DeveloperClientPage initialHub={{ name, gameCount, averageScore, games }} />;
+  const logos=await studioLogos([name]);
+  return <DeveloperClientPage logo={logos.get(name.toLowerCase())} initialHub={{ name, gameCount, averageScore, games }} />;
 }

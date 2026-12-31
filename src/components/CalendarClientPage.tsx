@@ -34,6 +34,7 @@ function CalendarArtwork({ game, priority }: { game: CalendarGame; priority: boo
 
 import CatalogueCardArtwork from '@/components/CatalogueCardArtwork';
 interface CalendarClientPageProps {
+  showcases?:Array<{id:number;name:string;start:number}>;
   weekly?: Array<{slug:string;day:string;name:string;platforms:string[];cover:string;interest:number}>;
   range?: ReleaseRange;
   serverFacet?: boolean;
@@ -190,7 +191,7 @@ const allEvents: EventSelection = { notable: false, kind: 'all' };
 const pageSize = 36;
 
 export default function CalendarClientPage({ initialMonth, initialMonthData, today: initialToday,
-  range, weekly = [], serverFacet = false, initialSelection = allEvents, initialView = 'All', initialPlatform = 'All', initialFuture = false }: CalendarClientPageProps) {
+  range, showcases = [], weekly = [], serverFacet = false, initialSelection = allEvents, initialView = 'All', initialPlatform = 'All', initialFuture = false }: CalendarClientPageProps) {
 
   const [today, setToday] = useState(initialToday);
   const span = range && releaseWindow(range, new Date(today));
@@ -315,8 +316,14 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
       (a.releaseDate || 'TBA').slice(0, 10).localeCompare((b.releaseDate || 'TBA').slice(0, 10))
       || Number(isNotableRelease(b)) - Number(isNotableRelease(a))) : entries;
   }, [byPlatform, groups, range, selection.notable, view]);
+  const showDays = new Map<string,typeof showcases>();
+  if(selectedPlatform==='All'&&view==='All'&&selection.kind==='all')for(const item of showcases){
+    const date=new Date(item.start).toISOString().slice(0,10);
+    if(future&&date<today)continue;
+    if(span ? date<span.first||date>span.last : date.slice(0,7)!==selectedMonth)continue;
+    showDays.set(date,[...(showDays.get(date)??[]),item]);
+  }
   const grouped = useMemo(() => {
-    if (!games.length) return {} as Record<string, CalendarGame[]>;
     const map: Record<string, CalendarGame[]> = {};
     for (const game of games.slice(0, visible)) {
       const timing = game.releaseTiming;
@@ -614,12 +621,14 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
       <>
         {isMonthLoading ? (
           <p key="month-loading" role="status" className="py-16 text-center text-secondary">Loading releases…</p>
-        ) : games.length > 0 ? (
+        ) : games.length > 0 || (showDays.size>0 && !alternative.length) ? (
           <div
             key={selectedMonth}
             className={`space-y-2 transition-opacity ${isMonthLoading ? "opacity-60" : ""}`}
           >
-            {Object.entries(grouped).map(([date, dayGames], dayIndex) => {
+            {[...new Set([...Object.keys(grouped),...showDays.keys()])].sort().map((date,dayIndex) => {
+              const dayGames=grouped[date]??[];
+              const events=showDays.get(date)??[];
               const formatted = date === "TBA"
                   ? "Day to be announced"
                 : formatCalendarDay(date);
@@ -645,13 +654,16 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
                             </time>
                           )}
                           {isToday && <span className="text-xs font-semibold text-accent">Today</span>}
-                          <span className="text-xs tabular-nums text-secondary">{dayGames.length} event{dayGames.length !== 1 ? "s" : ""}</span>
+                          <span className="text-xs tabular-nums text-secondary">{dayGames.length+events.length} event{dayGames.length+events.length !== 1 ? "s" : ""}</span>
                         </span>
                         <ChevronDown aria-hidden="true" className={`size-4 text-secondary motion-safe:transition-transform ${isCollapsed ? "-rotate-90" : ""}`} />
                       </button>
                     </h3>
 
                     <div id={`calendar-day-${date}`} hidden={isCollapsed}>
+                      {events.map(item=><Link key={item.id} prefetch={false} href={'/calendar?view=events#event-'+item.id}
+                        className="my-2 flex min-h-11 items-center gap-3 rounded-xl bg-accent/10 p-3 text-sm font-semibold hover:underline">
+                        <span className="rounded-md bg-accent px-2 py-1 text-xs text-accent-foreground">Event</span>{item.name}</Link>)}
                       {!isCollapsed && (
                         <div
                           className="min-w-0"

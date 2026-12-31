@@ -59,3 +59,12 @@ it('links the shared studio cards to their canonical developer routes', () => {
   expect(entries.map(({ slug, count })=>[slug,count])).toEqual([['hazelight',2],['dvoid',1]]);
   expect(studioPage(entries, { q:'Hazelight Studios' }).total).toBe(1);
 });
+
+it('retains only the three best-known credited games across directory paging',()=>{
+  const studios=buildStudioDirectory([4,13,9,100].map(n=>({
+    ...game,slug:'title-'+n,id:String(n),review_count:n,
+  })),true);
+  expect(studioPage(studios,{}).entries[0]).toMatchObject({
+    count:4,highlights:['title-100','title-13','title-9']
+  });
+});

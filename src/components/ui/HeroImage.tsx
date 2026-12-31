@@ -5,7 +5,7 @@ import { Gamepad2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import SafeImage from "@/components/ui/SafeImage";
 import { isProviderHeroArtwork } from '@/lib/utils/artwork-policy.mjs';
-import { cloudinaryHeroImageLoader, igdbHeroImageLoader, isCloudinaryHeroArtwork } from '@/lib/utils/image-loader';
+import { compactGameHero, cloudinaryHeroImageLoader, igdbHeroImageLoader, isCloudinaryHeroArtwork } from '@/lib/utils/image-loader';
 
 /**
  * Resilient hero image component.
@@ -17,6 +17,7 @@ type HeroImageProps = {
   src: string;
   alt: string;
   priority?: boolean;
+  detail?: boolean;
   eager?: boolean;
   background?: boolean;
   revealAfterDecode?: boolean;
@@ -32,6 +33,7 @@ type HeroImageProps = {
 function HeroImageContent({
   src,
   alt,
+  detail = false,
   priority = false,
   eager = false,
   background = false,
@@ -61,7 +63,8 @@ function HeroImageContent({
     );
   }
 
-  return (
+  const compact = detail && !useAlternate ? compactGameHero(activeSrc) : undefined;
+  const image = (
     <SafeImage
       src={activeSrc}
       alt={alt}
@@ -69,9 +72,9 @@ function HeroImageContent({
       className={cn("object-cover", revealAfterDecode && decodedSrc !== activeSrc && "opacity-0", className)}
       style={{ objectFit: useAlternate && alternateFit ? alternateFit : fit }}
       sizes={sizes}
-      preload={priority && !eager && !revealAfterDecode && !useAlternate}
-      loading={eager || revealAfterDecode ? "eager" : undefined}
-      fetchPriority={background ? "low" : eager ? "high" : undefined}
+      preload={!compact && priority && !eager && !revealAfterDecode && !useAlternate}
+      loading={compact || eager || revealAfterDecode ? "eager" : undefined}
+      fetchPriority={background ? "low" : compact || eager ? "high" : undefined}
       loader={cloudinary ? cloudinaryHeroImageLoader
         : activeSrc.startsWith('https://images.igdb.com/') && isProviderHeroArtwork(activeSrc) ? igdbHeroImageLoader : undefined}
       unoptimized={cloudinary ? false : undefined}
@@ -92,6 +95,7 @@ function HeroImageContent({
       )}
     />
   );
+  return compact ? <picture><source media="(max-width: 640px)" srcSet={compact} />{image}</picture> : image;
 }
 
 export default function HeroImage(props: HeroImageProps) {

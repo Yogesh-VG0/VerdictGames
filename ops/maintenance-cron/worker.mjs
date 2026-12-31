@@ -26,6 +26,22 @@ export async function dispatchScheduled(controller, env, {
       !Object.keys(slots).some(cron => matchesSlot(cron, time))) {
     return watchPublicHealth(env, { send, now, deadline: time + maxDispatchAgeMs });
   }
+  // An idle tick only. GitHub serializes refreshes and the publisher checks
+  // the current UTC day's committed receipt before processing a fallback.
+  if (minute===9 && new Date(time).getUTCHours()===14 &&
+      env.DISCOVERY_FALLBACK==='enabled' &&
+      !Object.keys(slots).some(cron => matchesSlot(cron,time))) {
+    const token = await dispatchCredential(env,send,now);
+    if (!token || now()-time>maxDispatchAgeMs) throw new Error('Discovery dispatch unavailable');
+    const response=await send(dispatchUrl.replace('317757346','discovery.yml'),{
+      method:'POST',redirect:'manual',signal:AbortSignal.timeout(12000),
+      headers:{Authorization:'Bearer '+token,'Content-Type':'application/json','User-Agent':'VerdictGames-maintenance-cron'},
+      body:JSON.stringify({ref:'main',inputs:{fallback_day:new Date(time).toISOString().slice(0,10)}}),
+    });
+    await response.body?.cancel();
+    if (![200,204].includes(response.status))throw new Error('Discovery dispatch HTTP '+response.status);
+    return;
+  }
   const plan = parsePlan(env.CATALOGUE_EXTERNAL_CRON_PLAN);
   const cron = plan?.schedules.find(schedule => matchesSlot(schedule, time));
   if (!externalOwns(plan, cron, time)) return;

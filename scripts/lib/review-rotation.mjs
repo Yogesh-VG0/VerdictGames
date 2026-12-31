@@ -11,7 +11,7 @@ export function reviewCompanionSource(env, now = Date.now()) {
       env.PRIMARY_JOB !== 'refresh-player-counts' || env.STEAM_REVIEW_CLAIMED !== 'true' ||
       env.CATALOGUE_BOUNDED_STEAM_REVIEWS !== 'true' ||
       !isFreshSlot(slot, now) || !matchesSlot(hourlyPlayersCron, time) ||
-      (new Date(time).getUTCHours() % 6 !== 4 && !reviewWindow(env, now))) return {};
+      ((env.STEAM_REVIEW_ROTATION==='auto4'||new Date(time).getUTCHours() % 6 !== 4) && !reviewWindow(env, now))) return {};
   return { github_run_id: env.GITHUB_RUN_ID, parent_slot: slot };
 }
 
@@ -21,8 +21,10 @@ export function reviewCompanionSource(env, now = Date.now()) {
 export function reviewWindow(env, now = Date.now()) {
   const time = parseUtcMinute(env.AUTOMATIC_SLOT);
   if (env.PRIMARY_JOB !== 'refresh-player-counts' || env.CATALOGUE_BOUNDED_STEAM_REVIEWS !== 'true' ||
-      env.STEAM_REVIEW_ROTATION !== 'v1' || env.STEAM_REVIEW_CLAIMED !== 'true' ||
-      env.CATALOGUE_SCOPED_PUBLICATION_HOLD !== 'false' || env.CATALOGUE_PUBLISHER_ENABLED !== 'true' ||
+      env.STEAM_REVIEW_CLAIMED !== 'true' ||
+      (env.STEAM_REVIEW_ROTATION === 'auto4'
+        ? env.STEAM_REVIEW_GUARD !== 'ready'
+        : env.STEAM_REVIEW_ROTATION !== 'v1' || env.CATALOGUE_SCOPED_PUBLICATION_HOLD !== 'false' || env.CATALOGUE_PUBLISHER_ENABLED !== 'true') ||
       env.CATALOGUE_PLAYER_CRON_ENABLED !== 'true' || env.CATALOGUE_ADAPTIVE_STEAM_ENABLED !== 'true' ||
       !isFreshSlot(env.AUTOMATIC_SLOT, now) || !matchesSlot(hourlyPlayersCron, time)) return null;
   const hour = new Date(time).getUTCHours();
@@ -31,7 +33,7 @@ export function reviewWindow(env, now = Date.now()) {
   const start = n => Math.floor(n * 65536 / 127).toString(16).padStart(4, '0') + '0000-0000-0000-0000-000000000000';
   return { shard, after: start(shard), last: shard === 126 ? 'ffffffff-ffff-ffff-ffff-ffffffffffff' :
     (Math.floor((shard + 1) * 65536 / 127) - 1).toString(16).padStart(4, '0') + 'ffff-ffff-ffff-ffff-ffffffffffff',
-    cap: 16 };
+    cap: env.STEAM_REVIEW_ROTATION==='auto4'?4:16 };
 }
 
 export function reviewOrder(games, states) {
