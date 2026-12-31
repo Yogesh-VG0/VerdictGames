@@ -1,3 +1,4 @@
+import { isSteamPortraitArtwork } from '@/lib/utils/artwork-policy.mjs';
 import {renderingCachedHome, homepageSignal} from './homepage-budget';
 import { getServerSupabase } from '@/lib/supabase/server';
 import { getRawgUpcoming, type RawgListItem } from '@/lib/external/rawg';
@@ -19,7 +20,7 @@ async function readPublishedUpcomingSnapshot() {
       const { data: rows, error } = await getServerSupabase().from('gx_cache').select('feed_key,payload,fetched_at')
         .in('feed_key', [UPCOMING_SNAPSHOT_KEY, artKey]).abortSignal(homepageSignal(AbortSignal.timeout(renderingCachedHome() ? 4500 : 3000)));
       const data = rows?.find(r => r.feed_key === UPCOMING_SNAPSHOT_KEY);
-      const art = rows?.find(r => r.feed_key === artKey)?.payload as Record<string, {name:string; released:string|null; cover?:string; app?:string; igdb?:number; status?:string;interest?:number;updated?:number;gain?:number}> | undefined;
+      const art = rows?.find(r => r.feed_key === artKey)?.payload as Record<string, {name:string; released:string|null; cover?:string; app?:string; poster?:string; igdb?:number; status?:string;interest?:number;updated?:number;gain?:number}> | undefined;
       if (!error && data && isUpcomingSnapshot(data.payload) && Number.isFinite(Date.parse(data.fetched_at))) {
         stored = { results: data.payload.results.map((item:RawgListItem) => {
           const saved = art?.[item.id];
@@ -27,7 +28,7 @@ async function readPublishedUpcomingSnapshot() {
           return { ...item,
             anticipation: {igdb:saved.igdb,status:saved.status, interest:saved.interest, updated:saved.updated, gain:saved.gain},
             savedCover: /^[a-z0-9]{2,24}$/i.test(saved.cover ?? '') ? `https://images.igdb.com/igdb/image/upload/t_cover_big/${saved.cover}.jpg` : undefined,
-            savedSteam: /^[1-9][0-9]{0,8}$/.test(saved.app ?? '') ? `https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/${saved.app}/library_600x900.jpg` : undefined,
+            savedSteam: saved.poster && saved.app && isSteamPortraitArtwork(saved.poster,Number(saved.app)) ? saved.poster : undefined,
           };
         }), fetchedAt: data.fetched_at, complete: data.payload.complete === true && data.payload.count === data.payload.results.length };
         if (stored.complete) return stored;

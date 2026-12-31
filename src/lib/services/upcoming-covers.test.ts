@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { verifiedArt, collectCovers } from '../../../scripts/lib/upcoming-covers.mjs';
+import { verifiedArt, collectCovers, refreshUpcomingPosters } from '../../../scripts/lib/upcoming-covers.mjs';
 import { weekSchedule } from '../../../scripts/lib/week-schedule.mjs';
 
 const row = {id:71, name:'Orbits™', released:'2027-12-31'};
@@ -43,4 +43,21 @@ it('uses a trailing year for search normalization only and retains edition and e
     return [game];
   });
   expect(entries).toMatchObject({71:{name:dated.name}});
+});
+
+it('retries missing upcoming portraits weekly and preserves only same-app evidence',async()=>{
+  const now=Date.UTC(2027,0,1);
+  const entry={...row,igdb:28,app:'701'};
+  const saved={71:{...entry,checkedAt:now,poster:'verified'}};
+  const fresh=()=>({71:{...entry}});
+  const skip=fresh();
+  expect(await refreshUpcomingPosters(skip,saved,()=>{throw Error()},now+1)).toBe(0);
+  expect(skip[71]).toMatchObject({poster:'verified'});
+  const retry=fresh();
+  expect(await refreshUpcomingPosters(retry,saved,async()=>null,now+7*86400000)).toBe(1);
+  expect(retry[71]).toMatchObject({poster:'verified'});
+  const other=fresh();
+  other[71].app='702';
+  await refreshUpcomingPosters(other,saved,async()=>null,now+1);
+  expect(other[71]).not.toHaveProperty('poster');
 });

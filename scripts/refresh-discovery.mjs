@@ -3,7 +3,8 @@ import {isWithdrawn,catalogueIdentityPath} from '../src/lib/catalogue-identity.m
 import postgres from 'postgres';
 import {setTimeout as pause} from 'node:timers/promises';
 import {weekSchedule,scheduleKey} from './lib/week-schedule.mjs';
-import {collectCovers,coverKey} from './lib/upcoming-covers.mjs';
+import {readQualifiedSteamPortrait} from './lib/steam-portrait-artwork.mjs';
+import {collectCovers,coverKey,refreshUpcomingPosters} from './lib/upcoming-covers.mjs';
 import {combineEvents} from './lib/calendar-events.mjs';
 import {publishSimilar} from './lib/publish-similar.mjs';
 import {relationFields, saveGroups, verifiedBundle, editionSignal} from './lib/discovery-groups.mjs';
@@ -152,6 +153,11 @@ async function refresh(){
       if(old?.igdb===item.igdb && Number.isFinite(old.interest) && Number.isFinite(item.interest)
          && Date.now()-Date.parse(previous.fetched_at)<7*86400000) item.gain=Math.max(0,item.interest-old.interest);
     }
+    const probes=await refreshUpcomingPosters(covers,previous?.payload,async id=>{
+      await pause(500);
+      return readQualifiedSteamPortrait(id);
+    });
+    console.log({upcomingPosterProbes:probes});
     // Publish the three feeds together only after every provider call
     // finished. A failed daily fetch keeps the prior complete set.
     phase = 'snapshot commit';

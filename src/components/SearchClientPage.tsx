@@ -1160,7 +1160,7 @@ function SearchClientPageContent({
                           ) : artwork}
                           <div className="p-3 flex-1 flex flex-col gap-1.5">
                             {gameHref ? (
-                              <Link prefetch={false} href={gameHref}>
+                              <Link prefetch={false} href={gameHref} className="flex min-h-11 min-w-0 items-center">
                                 <h3 className="text-sm font-semibold text-foreground leading-tight line-clamp-1 group-hover:text-pixel-green transition-colors">
                                   {game.title}
                                 </h3>
@@ -1276,7 +1276,7 @@ function SearchClientPageContent({
                           ) : artwork}
                           <div className="p-3 flex-1 flex flex-col gap-1.5">
                             {gameHref ? (
-                              <Link prefetch={false} href={gameHref}>
+                              <Link prefetch={false} href={gameHref} className="flex min-h-11 min-w-0 items-center">
                                 <h3 className="text-sm font-semibold text-foreground leading-tight line-clamp-1 group-hover:text-accent transition-colors">
                                   {game.title}
                                 </h3>

@@ -1137,3 +1137,34 @@ main select,.site-rail button {min-height:44px;min-width:44px}
   .feed-controls {gap:8px}
   .feed-controls > span {min-height:24px}
 }
+
+/* Keep small inline labels usable without shrinking the text. */
+.vg-tabs a, main a:is([href="/"],[href="/search"],[href="/news"]) {
+  min-width:44px;min-height:44px;
+}
+main a:is([href="/about#scoring"],[href="https://gxcorner.games"],[href="https://rawg.io"]),
+main p a[href="/search"] {
+  display:inline-flex;align-items:center;justify-content:center;min-width:44px;min-height:44px;
+}
+
+/* Match the compact list header and native filters in the preview. */
+.vg-tabs {margin-block:10px 8px}
+nav[aria-label="Discover"] .vg-tabs.lg\:hidden {
+  flex-wrap:nowrap; padding-bottom:6px; border:0;gap:6px;
+}
+nav[aria-label="Discover"] .vg-tabs.lg\:hidden a {
+  flex:none;border:1px solid var(--color-border); border-radius:10px;
+  padding-inline:12px; background:var(--color-surface);
+}
+nav[aria-label="Discover"] .vg-tabs.lg\:hidden a[aria-current] {
+  border-color:var(--color-accent); background:color-mix(in srgb,var(--color-accent) 12%,transparent)
+}
+@media(min-width:1024px) {
+  .explore-wide .discovery-sidebar {padding:0;background:none;border:0;box-shadow:none}
+  .explore-wide .discovery-controls {gap:8px}
+  .explore-wide .discovery-controls > label:has(select),
+  .feed-controls > label:has(select) {font-size:0;line-height:0;gap:0}
+  .discovery-controls select,.feed-controls select {font-size:14px;line-height:1.4}
+  .explore-wide .discovery-controls label:is([for="search-sort"],[for="search-genre-filter"],[for="search-year-filter"]) {position:absolute;clip-path:inset(50%);width:1px;height:1px}
+  .explore-wide .discovery-controls #search-sort {margin:0}
+}

@@ -50,3 +50,26 @@ export async function collectCovers(list, locals, query) {
   if(!Object.keys(entries).length) throw Error('No matching artwork');
   return entries;
 }
+
+// Never construct an asset path from an app ID. Older snapshots have only
+// the ID. Reuse a validated URL for the same identity for one week.
+export async function refreshUpcomingPosters(entries, prior, read, now=Date.now()) {
+  const queue=[];
+  for(const [key,item] of Object.entries(entries)){
+    if(!/^[1-9]\d{0,8}$/.test(item.app??'')) continue;
+    const old=prior?.[key];
+    if(old?.igdb===item.igdb && old?.app===item.app && old.name===item.name && old.released===item.released){
+      if(old.poster) item.poster=old.poster;
+      item.checkedAt=old.checkedAt;
+      if(old.checkedAt<=now && now-old.checkedAt<7*86400000)continue;
+    }
+    if(!item.cover)queue.push(item);
+  }
+  queue.sort((a,b)=>(a.checkedAt||0)-(b.checkedAt||0));
+  for(const item of queue.slice(0,24)){
+    const image=await read(Number(item.app));
+    if(image)item.poster=image;
+    item.checkedAt=now;
+  }
+  return Math.min(24,queue.length);
+}
