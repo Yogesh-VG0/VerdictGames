@@ -83,14 +83,18 @@ export function inspectStorefrontReceipts(rows) {
   let invalid = 0;
   for (const row of rows) {
     const {slot, reservation, confirmation, generation, game_id:game} = row;
-    if (!Number.isFinite(parseUtcMinute(slot)) || !/T(08|20):53:00\.000Z$/.test(slot) ||
+    const position=row.ordinal??0;
+    const capacity=row.ranked===true ? ({'02':3,'08':2,'14':3,'20':2})[slot?.slice(11,13)] : /T(08|20):53:00\.000Z$/.test(slot)?1:0;
+    const key=slot+'-'+position;
+    if (!Number.isFinite(parseUtcMinute(slot)) || !slot.endsWith(':53:00.000Z') || !capacity ||
+        !Number.isInteger(position) || position<0 || position>=capacity ||
         !/^[0-9a-f]{64}$/.test(reservation) || confirmation !== reservation ||
         generation !== reservation || !game || row.visible !== true ||
-        slots.has(slot) || games.has(game) || generations.has(generation)) {
+        slots.has(key) || games.has(game) || generations.has(generation)) {
       invalid++;
       continue;
     }
-    slots.add(slot);
+    slots.add(key);
     games.add(game);
     generations.add(generation);
   }

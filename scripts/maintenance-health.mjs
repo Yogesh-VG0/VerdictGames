@@ -60,7 +60,7 @@ try {
       SELECT job_name,started_at,finished_at,status,rows_created,rows_updated,
              max(finished_at) FILTER (WHERE status='success') OVER (PARTITION BY job_name) AS latest
       FROM public.scheduler_runs
-      WHERE job_name = ANY(${Object.keys(expectations)}::text[]) AND started_at >= now() - interval '10 days'
+      WHERE NOT (coalesce(metadata,'{}') ? 'admission_parent') AND job_name = ANY(${Object.keys(expectations)}::text[]) AND started_at >= now() - interval '10 days'
         AND finished_at BETWEEN started_at AND now()
     ) AS recent
     GROUP BY job_name
@@ -103,7 +103,9 @@ try {
         await tx`SET LOCAL statement_timeout='1200ms'`;
         await tx`SET LOCAL lock_timeout='200ms'`;
         return inspectStorefrontReceipts(await tx`
-          SELECT r.metadata->>'nominal_slot' AS slot,
+          SELECT coalesce(r.metadata->>'nominal_slot',r.metadata->>'admission_slot') AS slot,
+            (r.metadata ? 'admission_candidates' OR r.metadata ? 'admission_parent') AS ranked,
+            (r.metadata->>'admission_ordinal')::int AS ordinal,
             r.metadata->>'storefront_reservation' AS reservation,
             r.metadata->>'storefront_confirmation' AS confirmation,
             d.generation, d.game_id, d.published_at,
@@ -121,10 +123,10 @@ try {
           LEFT JOIN catalogue_mutation.scoped_withdrawal w ON w.game_id=d.game_id
           WHERE (r.metadata ? 'storefront_reservation' OR r.metadata ? 'storefront_confirmation'
               OR (r.finished_at BETWEEN now()-interval '30 hours' AND now()-interval '20 minutes'
-                AND r.metadata->>'nominal_slot' ~ 'T(08|20):53:00[.]000Z$'
-                AND r.metadata#>>'{identity_attempt,lane}'='igdb-storefront'
+                AND (r.metadata->>'nominal_slot' ~ 'T(08|20):53:00[.]000Z$' OR r.metadata ? 'admission_candidates')
+                AND r.metadata#>>'{identity_attempt,lane}' IN ('igdb-storefront','igdb-nintendo')
                 AND r.metadata#>>'{qualified_identity,state}'='qualified-private-proposal'
-                AND r.metadata#>>'{qualified_identity,record,release_status}'='released'))
+                AND r.metadata#>>'{qualified_identity,record,release_status}' IN ('released','upcoming')))
             AND (d.published_at IS NULL OR d.published_at>=now()-interval '24 hours'
               OR r.metadata->>'storefront_reservation' IS DISTINCT FROM r.metadata->>'storefront_confirmation')
           LIMIT 5`);
@@ -149,7 +151,7 @@ try {
             CASE WHEN finished_at BETWEEN started_at AND now() THEN finished_at END AS finished_at,
             metadata->>'nominal_slot' AS slot FROM public.scheduler_runs
           WHERE job_name IN ('re-enrich','refresh-upcoming-snapshot','refresh-player-counts','refresh-trending')
-            AND started_at>=now()-interval '31 hours'`;
+            AND NOT (coalesce(metadata,'{}') ? 'admission_parent') AND started_at>=now()-interval '31 hours'`;
       });
       const {missing, failed, empty} = inspectSlotOutcomes(claims, finished);
       summary.push(`| Hosted slots, 30h to 90m ago | ${claims.length} expected | ${missing.length} missing, incomplete or duplicated | ${failed.length} failed | ${empty.length} empty activity refreshes |`);

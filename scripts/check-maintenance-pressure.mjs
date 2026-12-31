@@ -67,6 +67,15 @@ export async function reviewReadiness({paging,probe,usage,now=Date.now()}) {
   } catch { return false; }
 }
 
+async function localReviewReady() {
+  const sql=connectDb('review-allowance');
+  try {
+    const {fits}=await import('./lib/review-allowance.mjs');
+    return await fits(sql) && await checkLivePaging(process.env.SUPABASE_METRICS_API_KEY) && await probeDatabase();
+  } catch { return false; }
+  finally { await closeDb(sql,'review-allowance'); }
+}
+
 export async function probeDatabase() {
   const sql = connectDb('maintenance-pressure');
   try {
@@ -106,11 +115,11 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     probe: probeDatabase,
     now: Date.now(),
   });
-  const reviewReady=reviewRequested && await reviewReadiness({
+  const reviewReady=reviewRequested && (!process.env.SUPABASE_USAGE_READ_TOKEN ? await localReviewReady() : await reviewReadiness({
     paging:()=>checkLivePaging(process.env.SUPABASE_METRICS_API_KEY),
     probe:probeDatabase,
     usage:()=>readEgress({org:process.env.USAGE_ORG,project:process.env.USAGE_PROJECT,token:process.env.SUPABASE_USAGE_READ_TOKEN}),
-  });
+  }));
   if (reviewRequested && !reviewReady)
     console.warn('::warning::Hourly Steam review rotation deferred. Check project egress, live paging, recent timeouts and database probe.');
   if (!verdict.runJob) {

@@ -73,3 +73,45 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: node scripts/check-health-schedule.mjs
+
+
+  monitor:
+    needs: verify
+    if: >-
+      always() && !cancelled() && github.repository == 'Yogesh-VG0/VerdictGames' &&
+      github.ref == 'refs/heads/main' && github.run_attempt == '1' &&
+      (github.event_name == 'schedule' || github.actor_id == vars.CATALOGUE_EXTERNAL_CRON_ACTOR_ID)
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    concurrency: verdict-automatic-monitor
+    permissions:
+      actions: read
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 24
+      - run: npm ci --omit=dev --ignore-scripts --no-audit
+      - name: Check automatic receipts and reconcile the owner alert
+        env:
+          PUBLIC_RESULT: ${{ needs.verify.result }}
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          SCHEDULER_DB_MAX_CONNECTIONS: '1'
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/automatic-monitor.mjs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always() && hashFiles('freshness.json') != ''
+        with:
+          name: freshness
+          path: freshness.json
+          retention-days: 3
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always() && hashFiles('january-8.md') != ''
+        with:
+          name: january-8
+          path: january-8.md
+          retention-days: 30

@@ -1,5 +1,5 @@
 import { readTeamUsage, vercelMeters } from './lib/vercel-usage.mjs';
-import { appendFileSync } from 'node:fs';
+import { appendFileSync, writeFileSync } from 'node:fs';
 import { isGap, lastMarker, marker, notify } from './lib/resource-alerts.mjs';
 import { readWorkerRequests } from './lib/worker-request-usage.mjs';
 import { readEgress } from './lib/project-egress.mjs';
@@ -104,7 +104,16 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       console.error('::warning::Worker request meter unavailable. Check Analytics Read and account scope.');
     }
   }
-  const alerts = assess(receipts);
+  const messages = assess(receipts);
+  const alerts = messages.filter(a=>!isGap(a));
+  const missing=messages.filter(isGap).map(a=>a.split(' ')[0]+' not measured');
+  if(process.env.GITHUB_STEP_SUMMARY) {
+    if(missing.length) appendFileSync(process.env.GITHUB_STEP_SUMMARY,missing.join('\n\n')+'\n');
+    const cpu=receipts.fluid_cpu_duration;
+    if(cpu && !messages.some(a=>a.startsWith('fluid_cpu_duration ') && /missing|stale|invalid/.test(a)))
+      writeFileSync('daily-usage.json',JSON.stringify({at:cpu.at,used:cpu.used,perHour:cpu.perDay*150,
+        high:cpu.perDay*150>8.4 || alerts.some(a=>a.startsWith('fluid_cpu_duration '))}));
+  }
   if (process.env.GITHUB_STEP_SUMMARY) {
     const rows = vercelMeters.filter(k => receipts[k]).map(k => {
       const r = receipts[k];

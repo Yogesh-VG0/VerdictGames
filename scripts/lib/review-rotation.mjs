@@ -1,3 +1,4 @@
+import {allowance} from './review-allowance.mjs';
 import { legacySharedSteamKeys } from '../../src/lib/utils/steam-identity.mjs';
 import { hourlyPlayersCron, isFreshSlot, matchesSlot, parseUtcMinute } from '../../ops/maintenance-cron/slots.mjs';
 
@@ -33,7 +34,7 @@ export function reviewWindow(env, now = Date.now()) {
   const start = n => Math.floor(n * 65536 / 127).toString(16).padStart(4, '0') + '0000-0000-0000-0000-000000000000';
   return { shard, after: start(shard), last: shard === 126 ? 'ffffffff-ffff-ffff-ffff-ffffffffffff' :
     (Math.floor((shard + 1) * 65536 / 127) - 1).toString(16).padStart(4, '0') + 'ffff-ffff-ffff-ffff-ffffffffffff',
-    cap: env.STEAM_REVIEW_ROTATION==='auto4'?4:16 };
+    cap: env.STEAM_REVIEW_ROTATION==='auto4'?allowance(now).cap:16 };
 }
 
 export function reviewOrder(games, states) {
@@ -50,18 +51,18 @@ export async function reviewCoverage(tx) {
   // Compute global ownership, attempts and the denominator just once in
   // the caller's repeatable-read transaction. Only rejected IDs travel
   // between statements. Never return them in a health receipt.
-  const [{total,rejected:shared,failed,unattended}] = await tx`
+  const ownersQuery = tx`
     WITH excluded AS MATERIALIZED (
       SELECT g.id FROM unnest(${legacySharedSteamKeys}::text[]) AS legacy(key)
       JOIN public.games g ON g.slug=split_part(legacy.key, ':', 1)
         AND g.steam_app_id=split_part(legacy.key, ':', 2)::integer
-    ), inventory AS MATERIALIZED (
+    ), inventory AS NOT MATERIALIZED (
       SELECT g.id,g.steam_app_id,g.id NOT IN (SELECT id FROM excluded) AS eligible,
         s.failures,s.attempted_at
       FROM public.games g LEFT JOIN public.steam_review_refresh_state s ON s.game_id=g.id
       WHERE g.steam_app_id>0
     ), owners AS (
-      SELECT *, count(*) FILTER (WHERE eligible) OVER (PARTITION BY steam_app_id) AS n
+      SELECT id,eligible,failures,attempted_at, count(*) FILTER (WHERE eligible) OVER (PARTITION BY steam_app_id) AS n
       FROM inventory
     )
     SELECT count(*)::int AS total,
@@ -69,10 +70,9 @@ export async function reviewCoverage(tx) {
       count(*) FILTER (WHERE failures>0)::int AS failed,
       count(*) FILTER (WHERE attempted_at IS NULL OR attempted_at>now() OR attempted_at<now()-interval '45 days')::int AS unattended
       FROM owners`;
-  if (!Array.isArray(shared) || shared.length>total) throw Error('Invalid Steam owner count');
   // Check exact source keys separately so the global owner window never
   // sorts a claims join. Neither check may be restricted to cached games.
-  const [{mismatched}] = await tx`
+  const claimsQuery = tx`
     SELECT coalesce(array_agg(id),'{}'::uuid[]) AS mismatched FROM (
       SELECT g.id FROM (SELECT id,steam_app_id FROM public.games WHERE steam_app_id>0) g
       LEFT JOIN (SELECT source_name,source_game_id,game_id FROM public.game_sources WHERE source_name='steam') m
@@ -81,6 +81,8 @@ export async function reviewCoverage(tx) {
       GROUP BY g.id
       HAVING count(*)<>1 OR NOT bool_and(m.game_id IS NOT DISTINCT FROM g.id)
     ) invalid`;
+  const [[{total,rejected:shared,failed,unattended}],[{mismatched}]]=await Promise.all([ownersQuery,claimsQuery]);
+  if (!Array.isArray(shared) || shared.length>total) throw Error('Invalid Steam owner count');
   if (!Array.isArray(mismatched)) throw Error('Invalid Steam source observation');
   const rejected = [...new Set([...shared, ...mismatched])];
   if (rejected.length>total) throw Error('Invalid Steam ownership observation');
@@ -134,7 +136,7 @@ export async function reviewCoverage(tx) {
 export async function inspectReviewSnapshot(sql) {
   try {
     return await sql.begin('isolation level repeatable read read only', async tx => {
-      await tx`SELECT set_config('lock_timeout','250ms',true),
+      await tx`SELECT set_config('jit','off',true), set_config('lock_timeout','250ms',true),
         set_config('statement_timeout','1200ms',true),
         set_config('transaction_timeout','4500ms',true)`;
       return reviewCoverage(tx);
