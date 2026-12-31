@@ -1,3 +1,4 @@
+import {isHeld} from './steam-intake-policy.mjs';
 import {igdbEssentialRecord} from '../../src/lib/external/igdb-record.mjs';
 import {isPublicContentAllowed} from '../../src/lib/utils/public-safety.mjs';
 import {slugify} from '../../src/lib/utils/slug-format.mjs';
@@ -83,6 +84,7 @@ export async function popularIntake(sql,slot,query,steamJson,rawg,attempts) {
     if(status.get(game.id)?.present) continue;
     const attempt={slug,providerId:game.id,lane:app?'igdb-storefront':'igdb-nintendo'};
     attempts.push(attempt);
+    if(isHeld(game.id,app)){attempt.reason='owner-hold';continue;}
     if(retry.has(game.id)){attempt.reason='retry-after-23h';continue;}
     if(status.get(game.id)?.claimed!==false || ranked.filter(r=>r.slug===slug || (app && r.app===app)).length!==1){
       attempt.reason='duplicate-or-claimed';continue;
@@ -93,7 +95,7 @@ export async function popularIntake(sql,slot,query,steamJson,rawg,attempts) {
         attempt.reason='no-supported-official-store';continue;
       }
       if(!app && !igdbEssentialRecord(game)?.developer){attempt.reason='no-credited-developer';continue;}
-      if(app) proof=await prepareIgdbStorefrontIdentity(sql,game,{onDeferred:why=>{attempt.reason=why;}});
+      if(app) proof=await prepareIgdbStorefrontIdentity(sql,game,{pool,onEvidence:receipt=>{attempt.storefront=receipt;},onDeferred:why=>{attempt.reason=why;}});
       else if(process.env.CATALOGUE_HOSTED_DISCOVERY_CONSOLE_STOREFRONT==='true' && room('https://www.nintendo.com')) {
         const match=await pickNintendoCandidate(sql,[game],0);
         if(match) proof=await prepareNintendoDiscoveryIdentity(sql,game,match.url);

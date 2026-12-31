@@ -69,7 +69,7 @@ export function reviewSample(text,now) {
 
 // Supabase can serve the same collector snapshot to successive HTTP calls.
 // Two independent source intervals must each fit every existing rate ceiling.
-export async function reviewPaging(key,{read=readSupabaseHostMetrics,now=Date.now,sleep=delay,log=console.log}={}) {
+export async function reviewPaging(key,{read=readSupabaseHostMetrics,now=Date.now,sleep=delay,log=console.log,observe=()=>{}}={}) {
   if(!key){log('Steam paging unavailable: missing metrics credential');return false;}
   let prior,intervals=0;
   for(let attempt=0;attempt<6;attempt++){
@@ -90,6 +90,7 @@ export async function reviewPaging(key,{read=readSupabaseHostMetrics,now=Date.no
       const rates=Object.fromEntries(Object.entries(series).map(([key,[name]])=>
         [key,(current.counters[name]-prior.counters[name])/seconds]));
       const ok=pagingWithinBudget(rates);
+      observe(rates);
       log(JSON.stringify({check:'Steam paging',seconds,rates,limits:Object.fromEntries(
         Object.entries(series).map(([key,[,limit]])=>[key,limit])),ok}));
       if(!ok)return false;

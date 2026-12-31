@@ -40,6 +40,16 @@ export async function firstWeek(sql) {
     const [row]=await sql.begin('read only',async tx=>{
       await tx.unsafe("SET LOCAL lock_timeout='200ms';SET LOCAL statement_timeout='1400ms'").simple();
       return tx`SELECT
+        (SELECT jsonb_agg(jsonb_build_object('slot',p.metadata->>'nominal_slot',
+             'evidence',p.metadata->'review_evidence','status',r.status,'written',r.rows_updated)
+             ORDER BY p.started_at)
+          FROM public.scheduler_runs p LEFT JOIN public.scheduler_runs r
+            ON r.job_name='refresh-steam-reviews' AND r.started_at BETWEEN p.started_at AND p.started_at+interval '1 hour'
+            AND r.metadata->>'parent_slot'=p.metadata->>'nominal_slot'
+            AND r.metadata->>'github_run_id'=p.metadata->>'github_run_id'
+          WHERE p.job_name='refresh-player-counts' AND p.metadata ? 'github_run_id'
+            AND p.started_at>=${start} AND p.started_at<${end}
+            AND p.metadata->>'nominal_slot' IS NOT NULL) AS reviews,
         (SELECT count(distinct d.game_id)::int FROM catalogue_mutation.discovery_release d
          JOIN public.scheduler_runs r ON r.id=d.run_id WHERE d.published_at>=${start} AND d.published_at<${end}
          AND r.metadata->>'storefront_confirmation'=d.generation) AS added,
@@ -63,7 +73,7 @@ export async function firstWeek(sql) {
         if(matchesSlot(cron,t)&&!row.receipts?.includes(job+' '+new Date(t).toISOString())) missed.push(job+' '+hour+'h');
       }
     }
-    days.push({date:start.toISOString().slice(0,10),added:row.added,refreshed:row.refreshed,missed});
+    days.push({date:start.toISOString().slice(0,10),added:row.added,refreshed:row.refreshed,missed,reviews:row.reviews});
   }
   return days;
 }

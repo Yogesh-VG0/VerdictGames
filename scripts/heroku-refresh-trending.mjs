@@ -171,6 +171,11 @@ const hasSlot = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:00\.000Z$/.test(automaticSlot);
 const runEvidence = process.env.GITHUB_ACTIONS === "true" && /^\d{1,20}$/.test(githubRun)
   ? { github_run_id: githubRun, ...(hasSlot ? { nominal_slot: automaticSlot } : {}) }
   : {};
+if(JOB_NAME==='refresh-player-counts' && runEvidence.nominal_slot && process.env.REVIEW_EVIDENCE){
+  const {reviewEvidence}=await import('./lib/steam-week.mjs');
+  const evidence=reviewEvidence(process.env.REVIEW_EVIDENCE);
+  if(evidence)runEvidence.review_evidence=evidence;
+}
 const run = await startRun(sql, JOB_NAME, runEvidence);
 const trendingIds = [];
 const trendingGroupKeys = new Set();

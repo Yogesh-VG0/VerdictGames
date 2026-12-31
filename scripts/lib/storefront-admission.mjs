@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {isHeld} from './steam-intake-policy.mjs';
 import {matchesWriter} from '../../ops/maintenance-cron/vercel-rotation.mjs';
 import {isFreshSlot} from '../../ops/maintenance-cron/slots.mjs';
 import {observeVercel} from '../observe-vercel.mjs';
@@ -13,7 +14,7 @@ const operator='10f15f968af22bb2131bd7d1c166a7c5a86e1e6a4e2065077c055376f1cd37fc
 export function eligibleAdmission(env,slot,proof,attempt,now=Date.now()) {
   if(!env.VERDICT_STOREFRONT_ADMISSION || !slot || !proof ||
      !/^\d{4}-\d\d-\d\dT(02|08|14|20):53:00\.000Z$/.test(slot) ||
-     !proof.record || attempt?.lane!==(proof.record.console_store?'igdb-nintendo':'igdb-storefront') || attempt.providerId!==proof.record?.igdb_id ||
+     !proof.record || isHeld(proof.record.igdb_id,proof.record.steam_app_id) || attempt?.lane!==(proof.record.console_store?'igdb-nintendo':'igdb-storefront') || attempt.providerId!==proof.record?.igdb_id ||
      attempt.slug!==proof.record.slug || (proof.record.release_status!=='released' &&
        !(proof.record.release_status==='upcoming' && Date.parse(proof.record.release_date)>now))) return false;
   const {GITHUB_SHA:sha,VERDICT_VERCEL_HOME_CHUNK:chunk}=env;
@@ -158,6 +159,8 @@ export async function admitBatch(sql,parent,source,qualified) {
           SELECT r.job_name,r.status,r.started_at,r.finished_at,0,
           jsonb_build_object('admission_parent',r.id,'admission_ordinal',${ordinal}::int,
           'admission_slot',r.metadata->>'nominal_slot','github_run_id',r.metadata->>'github_run_id',
+          'identity_attempt',(SELECT a FROM jsonb_array_elements(r.metadata->'identity_attempts') a
+            WHERE a->>'providerId'=${String(proof.record.igdb_id)} LIMIT 1),
           'qualified_identity',r.metadata->'admission_candidates'->${ordinal}::int)
           FROM public.scheduler_runs r JOIN public.scheduler_runs prev ON prev.id=${prior}
           WHERE r.id=${parent} AND r.status='success' AND r.job_name='refresh-upcoming-snapshot'
