@@ -1,3 +1,4 @@
+import { refreshReference } from './lib/purchaser-reference.mjs';
 import assert from 'node:assert/strict';
 import { connectDb, closeDb } from './lib/db-connect.mjs';
 import { hasOptionalMaintenanceFetchCapacity, readMaintenanceBudget } from './lib/maintenance-provider-budget.mjs';
@@ -16,6 +17,9 @@ const canariesOnly = process.env.CATALOGUE_STEAM_CORRECTION_CANARIES_ONLY === 't
 let run;
 try {
   run = await startRun(sql, job, { nominal_slot: slot }, { strict: true });
+  const purchaser = await refreshReference(sql, () => Date.now() < deadline - 17_000 && isFreshSlot(slot)
+    && hasOptionalMaintenanceFetchCapacity('https://api.steampowered.com', 1)).catch(() => 'unavailable');
+  console.log(JSON.stringify({ purchaser }));
   const seed = await seedSteamScoreCorrections(sql, { canariesOnly });
   const collection = await collectSteamScoreCorrections(sql, {
     canariesOnly,

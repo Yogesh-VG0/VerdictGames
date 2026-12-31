@@ -1,3 +1,6 @@
+import { getServerSupabase } from '@/lib/supabase/server';
+import { matchesPurchaserOwner } from './document-contract';
+import { steamReviewSummaryForApp } from '@/lib/external/steam-review-summary.mjs';
 import { isLegacySharedSteamListing, disputedSteamEdition } from '../utils/steam-identity.mjs';
 import { GAME_DETAIL_COLUMNS } from './document-contract';
 import { compactPublicCache } from './compact-public-cache';
@@ -340,6 +343,18 @@ async function projectGameRecord(row: GameRow, includePublishedFields: boolean, 
   ]) : [row, [], undefined, undefined] as const;
   const evidence = reviewedTiming ?? releaseEvidence?.(identity, row.release_date);
   const game = withVerifiedMobileStoreUrls(mapGameRow(projectedRow), mobileListings);
+  if (!publication && row.steam_app_id === 933110 && matchesPurchaserOwner(933110,row.id,row.slug)) {
+    const observation = await readSavedPurchasers().catch(() => null);
+    if (observation && Date.now()-observation.observedAt <= 86_400_000) game.steamReviewSummary = observation;
+  }
+  // Use only the stored, scored Steam identity. Shared legacy listings must
+  // never inherit the artwork of the game that replaced them.
+  if (!game.headerImage && allowSteam && game.steamAppId === row.steam_app_id &&
+      Number.isSafeInteger(game.steamAppId) && (game.steamAppId ?? 0)>0 && (row.steam_total_count ?? 0)>0) {
+    const base = 'https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/'+game.steamAppId;
+    game.headerImage = base+'/library_hero.jpg';
+    game.heroArtworkFallback = base+'/header.jpg';
+  }
   game.discovery = (row as GameRow & {discovery?: Game['discovery']}).discovery;
   if (needsReleaseEvidence) game.releaseTiming = resolveReleaseTiming(row.release_date, {
     upcoming: true,
@@ -354,7 +369,17 @@ async function projectGameRecord(row: GameRow, includePublishedFields: boolean, 
     refreshableFields: refreshableFields || optionalMobile || needsReleaseEvidence };
 }
 
+// Share only the actual database miss, never the long-window cache result.
+const pendingSource = createRelatedReadCoalescer<GameRow | null>();
 const coalesceGameRecord = createRelatedReadCoalescer<GameRow | null>();
+
+const readSavedPurchasers = compactPublicCache(async () => {
+  const { data,error } = await getServerSupabase().from('gx_cache').select('payload')
+    .eq('feed_key','steam:purchasers:933110:v1').abortSignal(AbortSignal.timeout(1500)).maybeSingle();
+  const value = steamReviewSummaryForApp(data?.payload,933110);
+  if (error || !value?.total) throw Error('No purchaser observation');
+  return value;
+}, ['purchaser-reference-v1'], {revalidate: 600});
 
 async function getCachedGameRecord(args: {
   slug?: string | null;
@@ -373,7 +398,7 @@ async function getCachedGameRecord(args: {
     let queriedSource = false;
     const fetchRecord = async () => {
       queriedSource = true;
-      return fetchGameRecord(args);
+      return pendingSource(JSON.stringify(key), () => fetchGameRecord(args));
     };
     const read = (revalidate: number) => compactPublicCache(fetchRecord, key, { revalidate })();
     const record = await read(lifetime);

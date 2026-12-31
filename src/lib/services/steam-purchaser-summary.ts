@@ -1,16 +1,12 @@
+import { readPurchaserCounters } from '@/lib/external/collect-purchasers.mjs';
 import { unstable_cache } from 'next/cache';
-import { fetchSteamReviews } from '@/lib/external/steam-reviews-api.mjs';
-import { parseSteamReviewSummary, steamReviewSummaryForApp } from '@/lib/external/steam-review-summary.mjs';
+import { steamReviewSummaryForApp } from '@/lib/external/steam-review-summary.mjs';
 import { matchesPurchaserOwner, reviewedPurchaserApp } from './document-contract';
 
 type Identity = { id:string;slug:string;steam_app_id?:number|null };
 export async function collectPurchaserSummary(appId:number, send:typeof fetch=fetch) {
   if (!reviewedPurchaserApp(appId)) throw new Error('Unreviewed Steam identity');
-  const response=await fetchSteamReviews(appId, {languages:['all'],limit:1,
-    fetchOptions:{signal:AbortSignal.timeout(1800),cache:'no-store'}}, send);
-  const summary=parseSteamReviewSummary(response.query_summary);
-  if (!summary || !summary.total) throw new Error('Invalid Steam purchaser evidence');
-  return {...summary,appId,observedAt:Date.now()};
+  return readPurchaserCounters(appId, send);
 }
 
 // Persist only aggregate counters. Throwing during revalidation retains the

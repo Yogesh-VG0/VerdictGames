@@ -606,6 +606,8 @@ export default function GameDetailClientPage({
   const observedPlayerCount = observation?.currentPlayers;
   const missingObservation = deferredActivity && observedPlayerCount === undefined;
   const steamReviewSummary = game.steamReviewSummary;
+  const hero = game.headerImage || game.heroArtworkFallback || game.coverImage;
+  const alternateHero = [game.heroArtworkFallback, game.coverImage].find(image => image && image !== hero);
   const reviewConfidence = verdictConfidencePercent(game);
   const reviewedSteamModes = formatReviewedSteamModes(game);
   const steamEvidence = displaySteamReviewEvidence(game);
@@ -621,11 +623,12 @@ export default function GameDetailClientPage({
       {/* ═══════════════ HERO ═══════════════ */}
       <section className="relative isolate flex min-h-[17.5rem] flex-col justify-end bg-slate-950 pt-16 md:min-h-[clamp(20rem,48vh,32rem)]">
         <div className="absolute inset-0 -z-10 overflow-hidden">
-          {game.headerImage ? (
+          {hero ? (
             <HeroImage
-              src={game.headerImage}
+              src={hero}
               alt=""
-              alternate={game.heroArtworkFallback}
+              alternate={alternateHero}
+              alternateFit={alternateHero === game.coverImage ? 'contain' : 'cover'}
               priority
             />
           ) : (
