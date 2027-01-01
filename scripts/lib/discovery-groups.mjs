@@ -94,6 +94,20 @@ export function member(g) {
     year:g.first_release_date>0?new Date(g.first_release_date*1000).getUTCFullYear():null,
     cover:/^[a-z0-9]{2,24}$/i.test(g.cover?.image_id??'')?g.cover.image_id:null};
 }
+// A comma is part of many legal studio names. Try the complete directory
+// credit before splitting multi-studio credits. Never use a partial name if
+// IGDB actually credited the complete studio.
+export function studioLogosForCredit(g,credit) {
+  if (typeof credit !== 'string' || !credit.trim()) return [];
+  const whole=credit.trim();
+  const exact=(g.involved_companies??[]).some(c=>c.developer && c.company?.name &&
+    studioDisplayName(c.company.name.trim()).toLowerCase()===studioDisplayName(whole).toLowerCase());
+  const names=exact?[whole]:whole.split(/[,;|]/).map(x=>x.trim()).filter(Boolean);
+  return names.flatMap(name=>{
+    const logo=companyLogo(g,name);
+    return logo&&name.length<120?[{name:studioDisplayName(name),logo}]:[];
+  });
+}
 export function companyLogo(g,name) {
   const companies=(g.involved_companies??[]).filter(c=>c.developer&&c.company?.name && name && studioDisplayName(c.company.name.trim()).toLowerCase()===studioDisplayName(name.trim()).toLowerCase());
   const logo=companies.length===1&&companies[0].company?.logo?.image_id;
@@ -147,9 +161,8 @@ export async function saveGroups(sql,igdb,batch,rows,known) {
     for(const [id] of direct)wanted.add(id);
     changes.set('family:'+item.id,{source:g.id,direct,series:[...series.keys()]});
     if(item.seriesOnly)continue;
-    for(const name of (item.developer||'').split(/[,;|]/).map(x=>x.trim()).filter(Boolean)){
-      const logo=companyLogo(g,name);
-      if(logo&&name.length<120)changes.set('studio:'+studioDisplayName(name).toLowerCase(),{logo});
+    for(const {name,logo} of studioLogosForCredit(g,item.developer)){
+      changes.set('studio:'+name.toLowerCase(),{logo});
     }
   }
   const pending=[...wanted].filter(id=>!known.has('member:'+id)&&!changes.has('member:'+id));

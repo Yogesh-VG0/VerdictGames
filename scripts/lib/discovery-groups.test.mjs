@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {family,member,companyLogo,verifiedBundle,saveGroups} from './discovery-groups.mjs';
+import {family,member,companyLogo,studioLogosForCredit,verifiedBundle,saveGroups} from './discovery-groups.mjs';
 test('relations use stable IDs, shared membership, parents, and exclude self',()=>{
   const a=family({id:1,dlcs:[1,2],expansions:[2,3],version_parent:4,ports:[5],
     collections:[{id:7,games:[1,2,3,3]}],franchises:[{id:7,games:[4,5]}]});
@@ -71,4 +71,14 @@ test('rare common mechanics outweigh feature overlap and famous but unrelated ga
     release_date:'2020-01-01',review_count:i*10000}));
   const {lists}=rankCatalogue(rows,'2026-12-31');
   assert.deepEqual(lists.get('id0'),['id1']);
+});
+
+test('logos preserve commas in credited studio names, roles and reviewed aliases',()=>{
+  const dev=(name,id)=>({developer:true,company:{name,logo:{image_id:id}}});
+  const g={involved_companies:[dev('Studio, Inc.','abc123'),dev('Studio','xyz567'),dev('Hazelight','logo2')]};
+  assert.deepEqual(studioLogosForCredit(g,'Studio, Inc.'),[{name:'Studio, Inc.',logo:'abc123'}]);
+  assert.deepEqual(studioLogosForCredit(g,'Hazelight Studios'),[{name:'Hazelight Studios',logo:'logo2'}]);
+  g.involved_companies.push(dev('Studio, Inc.','another'));
+  assert.deepEqual(studioLogosForCredit(g,'Studio, Inc.'),[]);
+  assert.deepEqual(studioLogosForCredit({involved_companies:[{...dev('Studio','logo1'),developer:false}]},'Studio'),[]);
 });

@@ -1,5 +1,6 @@
 "use client";
 
+import { reviewPage, steamReviewPreview } from "@/lib/utils/steam-review-preview";
 import { matchingSteamPanel } from "@/lib/services/steam-panel";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -51,8 +52,8 @@ function ReviewCard({ review }: { review: SteamPlayerReview }) {
       </div>
 
       {/* Review text — fixed height for consistent card sizing across pagination */}
-      <p className="text-sm text-secondary leading-relaxed line-clamp-6 min-h-[8.5rem]">
-        {review.reviewText}
+      <p className="text-sm text-secondary leading-relaxed [overflow-wrap:anywhere] line-clamp-6 min-h-[8.5rem]">
+        {steamReviewPreview(review.reviewText)}
       </p>
 
       {/* Footer: helpful count */}
@@ -99,13 +100,13 @@ function NumberedPagination({
   };
 
   return (
-    <div className="flex items-center justify-center gap-1.5 pt-2">
+    <div className="flex flex-wrap items-center justify-center gap-1.5 pt-2">
       <button
         type="button"
         aria-label="Previous Steam reviews page"
         onClick={() => onPageChange(currentPage - 1)}
         disabled={currentPage === 1}
-        className="p-1.5 rounded-lg border border-border text-secondary hover:text-foreground hover:bg-surface-2 transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
+        className="grid size-11 place-items-center rounded-lg border border-border text-secondary hover:text-foreground hover:bg-surface-2 transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
       >
         <ChevronLeft className="w-3.5 h-3.5" />
       </button>
@@ -120,7 +121,7 @@ function NumberedPagination({
             aria-current={page === currentPage ? 'page' : undefined}
             onClick={() => onPageChange(page)}
             className={cn(
-              "min-w-[28px] h-7 rounded-lg text-[11px] font-medium transition-colors",
+              "min-w-11 h-11 rounded-lg text-[11px] font-medium transition-colors",
               page === currentPage
                 ? "bg-accent text-accent-foreground"
                 : "text-secondary hover:text-foreground hover:bg-surface-2 border border-border"
@@ -135,7 +136,7 @@ function NumberedPagination({
         aria-label="Next Steam reviews page"
         onClick={() => onPageChange(currentPage + 1)}
         disabled={currentPage === totalPages}
-        className="p-1.5 rounded-lg border border-border text-secondary hover:text-foreground hover:bg-surface-2 transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
+        className="grid size-11 place-items-center rounded-lg border border-border text-secondary hover:text-foreground hover:bg-surface-2 transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
       >
         <ChevronRight className="w-3.5 h-3.5" />
       </button>
@@ -178,8 +179,7 @@ export default function SteamReviews({ appId, slug, className, initialData }: St
     ? `https://store.steampowered.com/app/${data.steamAppId}#app_reviews_hash`
     : null;
 
-  const totalPages = Math.ceil(data.reviews.length / REVIEWS_PER_PAGE);
-  const pageReviews = data.reviews.slice((page - 1) * REVIEWS_PER_PAGE, page * REVIEWS_PER_PAGE);
+  const { current, totalPages, items: pageReviews } = reviewPage(data.reviews, page, REVIEWS_PER_PAGE);
 
   return (
     <div className={cn("space-y-3", className)}>
@@ -206,7 +206,7 @@ export default function SteamReviews({ appId, slug, className, initialData }: St
       <p className="text-xs text-secondary">Selected English-language reviews from Steam</p>
       {/* Always render REVIEWS_PER_PAGE slots to prevent container height changes */}
       <div className="space-y-3">
-        {Array.from({ length: REVIEWS_PER_PAGE }).map((_, i) => {
+        {Array.from({ length: Math.min(data.reviews.length, REVIEWS_PER_PAGE) }).map((_, i) => {
           const review = pageReviews[i];
           if (review) return <ReviewCard key={review.recommendationId} review={review} />;
           // Invisible spacer matching card height so container never shrinks
@@ -214,7 +214,7 @@ export default function SteamReviews({ appId, slug, className, initialData }: St
         })}
       </div>
 
-      <NumberedPagination currentPage={page} totalPages={totalPages} onPageChange={setPage} />
+      <NumberedPagination currentPage={current} totalPages={totalPages} onPageChange={setPage} />
 
       <p className="text-[10px] text-tertiary pt-1">
         Reviews sourced from Steam. All reviews belong to their respective authors.

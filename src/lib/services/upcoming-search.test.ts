@@ -82,10 +82,35 @@ describe('Upcoming discovery and catalogue union',()=>{
   expect(tba.releaseDate).toBe('');expect(tba.releaseDateTba).toBe(true);
   expect(mergeUpcomingCards([],[tba,edition,adult,dated],state).map(game=>game.id)).toEqual([dated.id,tba.id]);
  });
+ it('returns an explicitly partial snapshot when the shared catalogue hangs',async()=>{
+  const providers=Array.from({length:36},(_,index)=>item(index+1, {name:'Launch '+(index+1),slug:'launch-'+(index+1)}));
+  mocks.explore.mockResolvedValue({items:providers,count:providers.length,degraded:false});
+  const timeout=AbortSignal.timeout.bind(AbortSignal);
+  const timer=vi.spyOn(AbortSignal,'timeout').mockImplementation(ms=>timeout(ms===4500?20:ms));
+  const shared=Promise.withResolvers<{cards:ReturnType<typeof upcomingCard>[];totalIsExact:boolean}>();
+  try{
+   const result=await loadUpcomingSearch(state,shared.promise);
+   expect(result.items).toHaveLength(24);
+   expect(new Set(result.items.map(game=>game.slug)).size).toBe(24);
+   expect(result.hasMore).toBe(true);
+   expect(result.totalIsExact).toBe(false);
+   expect(result.notice).toContain('unavailable');
+   expect(mocks.explore).toHaveBeenCalledTimes(1);
+   shared.resolve({cards:[],totalIsExact:true});
+   expect((await shared.promise).totalIsExact).toBe(true);
+  }finally{timer.mockRestore();}
+ });
  it('reports a partial-source outage without pretending the small local subset is complete',async()=>{
   mocks.explore.mockRejectedValue(new Error('provider unavailable'));
   const card=upcomingCard(item(1));const result=await loadUpcomingSearch(state,Promise.resolve({cards:[card],totalIsExact:true}));
   expect(result.items).toEqual([card]);expect(result.totalIsExact).toBe(false);expect(result.notice).toMatch(/temporarily unavailable/);
+ });
+ it('keeps verified batches during a catalogue outage but never serves an expired feed',async()=>{
+   const feed={items:[item(8)],count:1,degraded:true};
+   mocks.explore.mockResolvedValueOnce({...feed,verifiedSubset:true}).mockResolvedValueOnce(feed);
+   const read=()=>loadUpcomingSearch(state,Promise.reject(new Error('catalogue timed out')));
+   expect(await read()).toMatchObject({total:1,totalIsExact:false,items:[{rawgId:8}]});
+   await expect(read()).rejects.toThrow('catalogue timed out');
  });
  it('does not report an empty successful catalogue when both sources fail',async()=>{
   mocks.explore.mockRejectedValue(new Error('provider unavailable'));

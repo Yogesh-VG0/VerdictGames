@@ -21,6 +21,12 @@ describe('public search cache boundary',()=>{
       expect(response.headers.get('vary')).toContain('Cookie');
     } finally {log.mockRestore();}
   });
+  it('never publishes a temporary Browse fallback to the shared cache',async()=>{
+    mocks.load.mockResolvedValueOnce({items:[],total:0,totalIsExact:false,notice:'Limited selection'});
+    const response=await GET(new NextRequest('http://localhost/api/search'));
+    expect(response.status).toBe(200);
+    expect(response.headers.get('cache-control')).toBe('no-store');
+  });
   it('shares only simultaneous identical public reads and keeps responses independent', async()=>{
     mocks.load.mockResolvedValue({items:[],total:0});
     const search = (page: number) => GET(new NextRequest('http://localhost/api/search?page=' + page));

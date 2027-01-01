@@ -905,6 +905,8 @@ export interface RawgListGameItem {
 }
 
 export interface RawgListResponse {
+  /** Fresh snapshot with failed identity batches omitted. */
+  verifiedSubset?: boolean;
   /** Platforms with at least one game in this section, before the platform filter. */
   platforms?: string[];
   fallbackOrder?: 'reviews' | 'browse';
