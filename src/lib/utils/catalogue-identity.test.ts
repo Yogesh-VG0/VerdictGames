@@ -4,7 +4,8 @@ import { catalogueCredits } from '../external/catalogue-credits.mjs';
 import { normalizeMixedTitle, canonicalProviderTitle, editionMarker, sameCompany } from './provider-title.mjs';
 import { developerHubCredits, reviewedGameMetadata, reviewedPlatformGames, reviewedStoreDevelopers } from './reviewed-game-metadata.mjs';
 import { switchEditions } from './reviewed-nintendo-release.mjs';
-import { reviewedSpelling } from './catalogue-spelling.mjs';
+import { GAME_DETAIL_SLUG_REDIRECTS } from './game-slug-redirects.mjs';
+import { reviewedSpellings, reviewedSpelling } from './catalogue-spelling.mjs';
 
 
 describe('separate editions',()=>{
@@ -69,4 +70,12 @@ describe('shared provider validation',()=>{
 it('repairs isolated lookalikes without transliterating Cyrillic titles', () => {
   expect(['MОUSE','Observеr','Marathon (Itсh)','StarСraft II: Legacy of the Void','ШХД: ЗИМА / ITS WINTER'].map(normalizeMixedTitle))
     .toEqual(['MOUSE','Observer','Marathon (Itch)','StarCraft II: Legacy of the Void','ШХД: ЗИМА / ITS WINTER']);
+});
+
+it('keeps every reviewed alias and its destination consistent with permanent redirects',()=>{
+  for (const entry of reviewedSpellings) {
+    const redirects:Record<string,string>=GAME_DETAIL_SLUG_REDIRECTS;
+    if(redirects[entry.slug]) expect(redirects[entry.slug]).toBe(entry.target);
+    expect(redirects[entry.target]).toBeUndefined();
+  }
 });
