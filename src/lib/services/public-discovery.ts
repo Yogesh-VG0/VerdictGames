@@ -84,7 +84,7 @@ export async function prepareDiscoverySnapshot(denied:string[], read:(
     const saved = modes.get(row.id);
     return saved ? [[row.id,{source:'igdb',slug:row.slug,...saved}] as const] : [];
   }));
-  const base = buildDiscoveryIndex(permitted,evidence,day,savedTypes);
+  const base = buildDiscoveryIndex(permitted,evidence,day,savedTypes,true);
   const index = { ...base, ...browseFacets(permitted,base.rows,day) };
   for (const key of ['highest-rated-v2','most-reviewed-v2','hidden-gems-v2','co-op-v1','multiplayer-v1','review-counts-v1'])
     if (!index.witnesses.includes(key)) throw new Error('Incomplete discovery evidence');
@@ -120,14 +120,14 @@ const snapshot = unstable_cache((async (denied:string[], {day:utcDay}: ReturnTyp
   if (error) throw error;
   return classified.decode<Source>(data);
 }, ...await Promise.all([savedChartTypes(),savedModes()]));
-}).bind(null), ['discovery-public-v11',visibilityExclusions,evidenceRevision], {revalidate:21600,tags:['discovery-index','public-explore']});
+}).bind(null), ['discovery-public-v12',visibilityExclusions,evidenceRevision], {revalidate:21600,tags:['discovery-index','public-explore']});
 
 // The previous release used a bound callback with this same native cache
-// identity. During rollout, prefer the current v10 window over older data.
+// identity. During rollout, prefer the current v11 window over older data.
 // Never rebuild or write compact data under a key a rollback would read.
 const legacy = unstable_cache((async ():Promise<string> => {
   throw Error('No saved snapshot');
-}).bind(null) as typeof snapshot, ['discovery-public-v10',visibilityExclusions,evidenceRevision],
+}).bind(null) as typeof snapshot, ['discovery-public-v11',visibilityExclusions,evidenceRevision],
 {revalidate:21600,tags:['discovery-index','public-explore']});
 
 async function savedFallback(denied:string[], windows:ReturnType<typeof discoveryWindows>) {
@@ -284,7 +284,10 @@ export async function publicDiscoveryPage(state:SearchGamesState) {
   // Only the local visibility-filtered snapshot walks the entire result set.
   // External cursor responses retain their existing page-only count contract.
   const { matchedCount, ...page } = selectDiscoveryPage(index,params);
-  return {...page,total:matchedCount,totalIsExact:true,expiresAt:Date.now()+12000};
+  if (state.sort==='catalogue-rank') verifiedRankIndex(index);
+  const proof = state.sort==='highest-rated' ? verifiedRankIndex(index).rankProof : undefined;
+  const items=page.items.map(item=>({...item,proof:proof?.[item.id]}));
+  return {...page,items,total:matchedCount,totalIsExact:true,expiresAt:Date.now()+12000};
 }
 
 
@@ -366,4 +369,18 @@ export async function catalogueBrowseIds(state:SearchGamesState) {
       (!state.year || matches('year',[state.year])) &&
       (state.monetization==='All' || matches('monetization',[state.monetization.toLowerCase()]));
   }).map(offset=>rows[offset].id as string);
+}
+
+type RankedCard = {id:string;slug:string;rank:number;platforms:string[]};
+type WeightedIndex = Index & {rankProof:Record<string,[number,number,number]>; leaders:RankedCard[]};
+function verifiedRankIndex(index:Index):WeightedIndex {
+  if(!index.witnesses.includes('weighted-v1') || !index.rankProof || !index.leaders)
+    throw Error('Weighted snapshot not available');
+  return index as WeightedIndex;
+}
+export async function rankedLeaders() {
+  const index=verifiedRankIndex(await readIndex());
+  if(index.leaders.length!==250 || new Set(index.leaders.map(g=>g.id)).size!==250)
+    throw Error('Incomplete weighted ranking');
+  return index.leaders.map((g,i)=>({...g,rank:i+1,proof:index.rankProof[g.id]}));
 }

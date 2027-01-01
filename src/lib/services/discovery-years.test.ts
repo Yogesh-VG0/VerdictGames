@@ -9,8 +9,8 @@ const mocks = vi.hoisted(() => ({
 vi.mock('./discovery-codec', { spy:true });
 vi.mock('./public-verdict-ranks', () => ({ checkedExclusions: mocks.checked, rankColumns: 'id,slug,title' }));
 vi.mock('next/cache', () => ({ unstable_cache: (read:()=>Promise<unknown>, keys:string[]) => {
-  if (keys[0] === 'discovery-public-v11') return mocks.snapshot;
-  if (keys[0] === 'discovery-public-v10') return async () => { throw Error('No legacy'); };
+  if (keys[0] === 'discovery-public-v12') return mocks.snapshot;
+  if (keys[0] === 'discovery-public-v11') return async () => { throw Error('No legacy'); };
   return async () => {
     const key = JSON.stringify(keys);
     mocks.reads(key);

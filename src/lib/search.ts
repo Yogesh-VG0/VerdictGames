@@ -63,13 +63,18 @@ export const chartFor = (sort: SortOption) => CHART_SORTS.find(chart => chart.va
 // A corrected identity can change a card between index publication and hydration.
 // Reject the page if it no longer supports the published order.
 export function matchesChartPage(sort: SortOption, year: string | undefined,
-  games: readonly { id: string, reviewCount: number, verdictScore?: number, releaseDate: string, isProvisional?: boolean }[]) {
+  games: readonly { id: string, reviewCount: number, verdictScore?: number, releaseDate: string, isProvisional?: boolean }[], proof?:readonly (readonly number[]|undefined)[]) {
   return games.every((game, i) => {
     const score = game.verdictScore ?? 0;
     if (game.isProvisional || !Number.isFinite(score) || score <= 0 || score > 100 ||
         !Number.isSafeInteger(game.reviewCount) || game.reviewCount < 100 ||
         (year && !game.releaseDate.startsWith(year + '-')) ||
         (sort === 'hidden-gems' && (score < 80 || game.reviewCount >= 1000))) return false;
+    if (proof) {
+      const row=proof[i];
+      return sort==='highest-rated' && row?.length===3 && Number.isSafeInteger(row[0]) && row[0]>0 &&
+        score===row[1] && game.reviewCount===row[2] && (!i || row[0]>(proof[i-1]?.[0]??Infinity));
+    }
     if (!i) return true;
     const prior = games[i - 1];
     const rating = (prior.verdictScore ?? 0) - score;

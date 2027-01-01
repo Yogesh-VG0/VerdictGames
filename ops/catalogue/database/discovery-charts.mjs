@@ -1,3 +1,4 @@
+import { rankedEvidenceRows } from '../../../src/lib/utils/ranking-evidence.mjs';
 import { eligibleForChart } from '../../../src/lib/utils/chart-content.mjs';
 import { companyKey } from '../../../src/lib/utils/chart-filters.mjs';
 import { catalogueRankKeys } from './catalogue-rank-keys.mjs';
@@ -7,7 +8,7 @@ import { isPublicContentAllowed } from '../../../src/lib/utils/public-safety.mjs
 
 // Derive only from an accepted projection. The caller supplies a deterministic
 // as-of day, never the clock of a resumed staging process.
-export function chartPostings(games, { day, previous = [], savedTypes = new Map() }) {
+export function chartPostings(games, { day, previous = [], weighted = false, savedTypes = new Map() }) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || new Date(day).toISOString().slice(0, 10) !== day)
     throw new Error('A valid chart day is required');
   const eligible = games
@@ -57,7 +58,7 @@ export function chartPostings(games, { day, previous = [], savedTypes = new Map(
   const score = (a, b) =>
     b.verdict_score - a.verdict_score || b.review_count - a.review_count || a.id.localeCompare(b.id);
   const charts = {
-    'highest-rated': [...eligible].sort(score),
+    'highest-rated': weighted ? rankedEvidenceRows(eligible) : [...eligible].sort(score),
     // Preserve the original detail page and its historical observation. Do
     // not rank an obsolete listing alongside the current app's review pool.
     'most-reviewed': eligible.filter(g=>!isLegacySharedSteamListing(g.slug,g.steam_app_id)).sort((a, b) => b.review_count - a.review_count || score(a, b)),

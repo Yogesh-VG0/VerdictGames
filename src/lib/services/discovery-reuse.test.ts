@@ -4,7 +4,7 @@ import { catalogueYears, upcomingCandidateIds, savedBrowseIndex } from './public
 
 const mocks = vi.hoisted(() => ({ snapshot: vi.fn(), legacy: vi.fn(), checked: vi.fn() }));
 vi.mock('./public-verdict-ranks', () => ({ checkedExclusions: mocks.checked, rankColumns: 'id,slug,title' }));
-vi.mock('next/cache', () => ({ unstable_cache: (_read:unknown, keys:string[]) => keys.includes('discovery-public-v10') ? mocks.legacy : mocks.snapshot }));
+vi.mock('next/cache', () => ({ unstable_cache: (_read:unknown, keys:string[]) => keys.includes('discovery-public-v11') ? mocks.legacy : mocks.snapshot }));
 const pack = (year: number) => gzipSync(JSON.stringify({
   revision: 'a'.repeat(64), witnesses: ['highest-rated-v2'],
   years: { 'all:All': [year], 'released:All': [year] },

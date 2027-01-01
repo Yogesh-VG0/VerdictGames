@@ -578,6 +578,11 @@ const readScopedBrowsePool = compactPublicCache(
   { revalidate: RANKED_POOL_REVALIDATE_SECONDS, tags: ['public-search'] },
 );
 
+function rankingProof(items:readonly {id:string}[]) {
+  const proof=items.map(item=>(item as {proof?:readonly number[]}).proof);
+  return proof.some(Boolean)?proof:undefined;
+}
+
 export async function readRankedCards(platform: string, page: number, size: number) {
   const { readVerdictRanks } = await import('./edge-prepared-browse');
   const { verifiedVercelHome } = await import('./homepage-isr');
@@ -598,7 +603,7 @@ export async function readRankedCards(platform: string, page: number, size: numb
       throw new Error('Ranking identity changed');
     return { ...game, rank };
   });
-  if (!(Date.now() < expiresAt) || !matchesChartPage(scope.sort, '', games)) throw new Error('Ranking changed');
+  if (!(Date.now() < expiresAt) || !matchesChartPage(scope.sort, '', games,rankingProof(items))) throw new Error('Ranking changed');
   return { games, total };
 }
 
@@ -684,7 +689,7 @@ export async function readHomepageScoreChart() {
   if (cards.length!==items.length || items.some(item=>byId.get(item.id)?.slug!==item.slug))
     throw new Error('Home score chart identity changed');
   const ordered=items.map(item=>byId.get(item.id)!);
-  if (!matchesChartPage(scope.sort,'',ordered) || ordered.some(game=>!matchesChartFilters(game,scope)))
+  if (!matchesChartPage(scope.sort,'',ordered,rankingProof(items)) || ordered.some(game=>!matchesChartFilters(game,scope)))
     throw new Error('Home score chart no longer matches its verified order');
   return {items:ordered};
 }
@@ -717,7 +722,7 @@ export async function readAuthoritativePreparedBrowse(state: SearchGamesState): 
     if (!items.every(({ id, slug }) => byId.get(id)?.slug === slug)) return refused('identity');
     if (state.minReviews && cards.some(game => game.reviewCount < Number(state.minReviews))) return refused('reviews');
     const ordered = items.map(({ id }) => byId.get(id)!);
-    if (chartFor(state.sort) && (!matchesChartPage(state.sort, state.year, ordered) ||
+    if (chartFor(state.sort) && (!matchesChartPage(state.sort, state.year, ordered,rankingProof(items)) ||
       ordered.some(game => !matchesChartFilters(game, state)))) return refused('ranking');
     // A complete first window also exhausts the visibility-filtered scope.
     // Later cursors never imply a global count.

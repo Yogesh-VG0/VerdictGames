@@ -123,7 +123,9 @@ export async function publicVerdictRanks(platform:string, page:number, size:numb
   if (!Number.isInteger(size) || size < 1 || size > 40 || !Number.isSafeInteger(page) || page < 1)
     throw new Error('Invalid ranking window');
   const denied = checkedExclusions(process.env.VERDICT_DISCOVERY_EXCLUSIONS ?? '');
-  const {ranks:global} = await ranking(denied);
+  const global = process.env.VERDICT_SUPABASE_DISCOVERY==='1'
+    ? await (await import('./public-discovery')).rankedLeaders()
+    : (await ranking(denied)).ranks;
   const scoped = platform ? global.filter(row => row.platforms.includes(platform)) : global;
   // No page lease. This bounds only the current request's hydration of
   // public cards. The proxy independently verifies visibility on each visit.
@@ -132,5 +134,7 @@ export async function publicVerdictRanks(platform:string, page:number, size:numb
 
 export async function homeScorePrefix() {
   const denied = checkedExclusions(process.env.VERDICT_DISCOVERY_EXCLUSIONS ?? '');
+  if(process.env.VERDICT_SUPABASE_DISCOVERY==='1')
+    return (await (await import('./public-discovery')).rankedLeaders()).slice(0,25);
   return (await ranking(denied,true)).home;
 }

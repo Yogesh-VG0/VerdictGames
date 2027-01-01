@@ -1,3 +1,4 @@
+import {catalogueAgreement} from './catalogue-agreement.mjs';
 import { createHash } from "node:crypto";
 import { isSoundtrackBundle } from "./essential-discovery.mjs";
 import { RawgRequestError, rawgFetchJson } from "./rawg-client.mjs";
@@ -317,6 +318,7 @@ export async function prepareNintendoDiscoveryIdentity(sql, game, url, {
     description: metadata.description.slice(0, 4000), tags: metadata.tags.slice(0, 16), genres: metadata.genres.slice(0, 16),
     console_store: { provider: 'nintendo', id: store.id, url, releaseDate: store.releaseDate, platform: store.platform } };
   if (!isPublicContentAllowed(record)) return null;
+  if (catalogueAgreement(record, game)) return null;
   return sealUnclaimedIdentity(sql, record, [['igdb', String(record.igdb_id)], ['nintendo', store.id]]);
 }
 
@@ -387,6 +389,7 @@ export async function prepareIgdbStorefrontIdentity(sql, game, {
     publisher: metadata.publisher, header_image: metadata.header_image, cover_image: metadata.cover_image,
     description: metadata.description.slice(0, 4000), tags: metadata.tags.slice(0, 16),
     genres: metadata.genres.slice(0, 16), platforms: metadata.platforms };
+  if (catalogueAgreement(record,game)) return defer('catalogue-identity-mismatch');
   if (!isPublicContentAllowed(record)) return defer('public-eligibility');
   const mappings = [['igdb', String(record.igdb_id)], ['steam', String(appId)]];
   return (await sealUnclaimedIdentity(sql, record, mappings)) ?? defer('source-identity-or-ownership');

@@ -9,14 +9,15 @@ const pageSize = 24;
 
 // Only consume a complete public snapshot after visibility and source verification.
 // Keep the cache serializable and omit descriptions, provider data and artwork.
-export function buildDiscoveryIndex(games, evidence, day, savedTypes = new Map()) {
+export function buildDiscoveryIndex(games, evidence, day, savedTypes = new Map(), weighted = false) {
   if (!games.length || !(evidence instanceof Map)) throw new Error('Missing discovery snapshot');
   const witnesses = new Set();
   const slugs = new Set();
   let skipped = 0;
   const rows = [];
+  const sources = new Map(games.map(g=>[g.id,g]));
   const hash = createHash('sha256').update(JSON.stringify(['public-discovery-v1',day]));
-  for (const { game, facets } of catalogueRows(games, [], evidence, { day, savedTypes })) {
+  for (const { game, facets } of catalogueRows(games, [], evidence, { day, savedTypes, weighted })) {
     const [id,slug,,,,publisher,,card,source,fields] = game;
     if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id)) throw new Error('Invalid discovery identity');
     // One malformed address must not take down every chart, genre and studio.
@@ -36,7 +37,20 @@ export function buildDiscoveryIndex(games, evidence, day, savedTypes = new Map()
     }
     rows.push({id,slug,publisher,year:JSON.parse(fields).year[0] ?? '',score:JSON.parse(card).verdict_score,postings});
   }
-  return { revision:hash.digest('hex'), witnesses:[...witnesses], rows };
+  const rankProof = Object.create(null);
+  const leaders = [];
+  if (weighted) {
+    for (const row of rows) {
+      const rank = row.postings.find(([kind,key])=>kind==='chart' && key==='highest-rated')?.[2];
+      if(rank) {
+        const g=sources.get(row.id);
+        rankProof[row.id]=[rank,row.score,g.review_count];
+        leaders.push({id:row.id,slug:row.slug,rank,platforms:(g.platforms??[]).map(p=>p==='Xbox Series S/X'?'Xbox Series X|S':p)});
+      }
+    }
+    witnesses.add('weighted-v1');
+  }
+  return { revision:hash.digest('hex'), witnesses:[...witnesses], rows, ...(weighted && {rankProof,leaders:leaders.sort((a,b)=>a.rank-b.rank).slice(0,250)}) };
 }
 
 export function selectDiscoveryPage(index, params) {
@@ -68,9 +82,14 @@ export function selectDiscoveryPage(index, params) {
       if (posting && kind === 'chart') position = posting[2];
       return Boolean(posting);
     });
+    if (!chart && index.rankProof) {
+      const proof = index.rankProof[row.id];
+      if (!proof) continue;
+      position = proof[0];
+    }
     if (matched) matches.push({ id:row.id, slug:row.slug, position });
   }
-  if (chart) matches.sort((a,b) => a.position-b.position);
+  if (chart || index.rankProof) matches.sort((a,b) => a.position-b.position);
   if (offset && offset >= matches.length) throw new Error('Invalid discovery offset');
   const items = matches.slice(offset,offset+pageSize).map(({id,slug}) => ({id,slug}));
   const hasMore = matches.length > offset+pageSize;
