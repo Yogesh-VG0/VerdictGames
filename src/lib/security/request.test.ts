@@ -30,6 +30,7 @@ describe('safe OAuth redirects', () => {
 
 describe('rate-limit resource rotation', () => {
   it('shares budgets across different game slugs and review IDs', () => {
+    expect(rateLimitBucket('/api/search/suggest')).toBe(rateLimitBucket('/api/search'));
     expect(rateLimitBucket('/api/games/hades/news')).toBe(rateLimitBucket('/api/games/doom/news'));
     expect(rateLimitBucket('/api/reviews/a/vote')).toBe(rateLimitBucket('/api/reviews/b/vote'));
     expect(rateLimitBucket('/api/games/top-rated')).not.toBe(rateLimitBucket('/api/games/hades'));

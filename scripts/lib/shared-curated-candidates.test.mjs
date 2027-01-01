@@ -7,11 +7,12 @@ import { compareEditorialGames } from '../../src/lib/utils/editorial-eligibility
 const key = n => '00000000-0000-0000-0000-' + String(n).padStart(12, '0');
 const now = Date.parse('2026-12-08T10:00Z');
 const openWorld = 'top-open-world-adventures';
-const coOp = 'best-co-op-games';
+// A second collection the same open-world fixture also qualifies for.
+const actionRpg = 'best-action-rpgs';
 const candidate = (n, fields = {}) => ({
   id: key(n), slug: 'test-game-' + n, title: 'Game ' + n, description: 'A standalone story adventure.',
-  cover_image: 'https://example.com/cover.jpg', genres: ['Adventure'], tags: ['Open World', 'Co-op'],
-  release_date: '2025-01-01', release_status: 'released', score: 90, review_count: 420, confidence: 0.8, ...fields,
+  cover_image: 'https://example.com/cover.jpg', genres: ['Action', 'RPG'], tags: ['Open World', 'Action RPG'],
+  release_date: '2025-01-01', release_status: 'released', score: 90, review_count: 4200, confidence: 0.8, ...fields,
 });
 
 test('public reads stay bounded and a failed batch cannot advance the checkpoint', async () => {
@@ -39,16 +40,16 @@ test('public reads stay bounded and a failed batch cannot advance the checkpoint
 
 test('one public UUID pass updates every list and revisits changed eligibility', () => {
   const first = Array.from({ length: 384 }, (_, i) => candidate(i + 1));
-  let snapshot = updateCuratedShortlists([openWorld, coOp], null, first, now);
+  let snapshot = updateCuratedShortlists([openWorld, actionRpg], null, first, now);
   assert.equal(snapshot.cursor, key(384));
   assert.equal(snapshot.shortlists[openWorld].length, 24);
-  assert.equal(snapshot.shortlists[coOp].length, 24);
-  snapshot = updateCuratedShortlists([openWorld, coOp], snapshot,
+  assert.equal(snapshot.shortlists[actionRpg].length, 24);
+  snapshot = updateCuratedShortlists([openWorld, actionRpg], snapshot,
     [candidate(385, { score: 99 }), candidate(386, { score: 100, is_adult: true })], now);
   assert.equal(snapshot.cursor, key(0));
-  for (const list of [openWorld, coOp]) assert.equal(snapshot.shortlists[list][0].id, key(385));
-  snapshot = updateCuratedShortlists([openWorld, coOp], snapshot, [candidate(385, { cover_image: null })], now);
-  for (const list of [openWorld, coOp]) assert.ok(!snapshot.shortlists[list].some(game => game.id === key(385)));
+  for (const list of [openWorld, actionRpg]) assert.equal(snapshot.shortlists[list][0].id, key(385));
+  snapshot = updateCuratedShortlists([openWorld, actionRpg], snapshot, [candidate(385, { cover_image: null })], now);
+  for (const list of [openWorld, actionRpg]) assert.ok(!snapshot.shortlists[list].some(game => game.id === key(385)));
   assert.throws(() => updateCuratedShortlists([openWorld], null, [candidate(2), candidate(1)], now), /UUID range/);
 });
 
@@ -66,7 +67,7 @@ test('a stronger candidate can replace one proven automatic placement without re
 
 test('uses saved cross-list appearances and skips a repeated challenger in favor of the next qualified game', async () => {
   const retained = Array.from({ length: 12 }, (_, i) => key(i + 1));
-  const others = [coOp];
+  const others = [actionRpg];
   const ranked = [key(14), key(15), key(13), ...retained];
   const query = async (callback, publicRead) => {
     assert.equal(publicRead, true);

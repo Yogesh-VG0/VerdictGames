@@ -4,18 +4,26 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { getPublicSupabase } from '@/lib/supabase/public';
 import type { Database, GameRow, ListRow } from '@/lib/supabase/types';
 import type { GameListSummary } from '@/lib/types';
-import { editorialListTitle, isAnnualEditorialList, passesCuratedListSelection } from '@/lib/utils/curatedLists';
+import { collectionDescription, collectionPosition, editorialListTitle, isAnnualEditorialList, passesCuratedListSelection, retiredCollection } from '@/lib/utils/curatedLists';
 import { ANNUAL_LIST_TARGET } from '@/lib/utils/editorial-eligibility.mjs';
 import { readAnnualListEvidence } from '@/lib/services/annual-list-evidence';
 import { dedupePublicCanonicalRows } from '@/lib/utils/publicCanonical';
 import { isPublicSafeGame } from '@/lib/utils/publicSafety';
 import { coalesceCatalogueRead } from '@/lib/db/cached-catalogue';
 import { hasUsableCardImage } from '@/lib/utils/mediaReadiness';
+import { cardPortraits } from '@/lib/utils/artwork';
 import { GAME_CARD_COLUMNS_WITH_DESC } from '@/lib/db/columns';
 
 export const LIST_PAGE_SIZE = 24;
 export interface ListSummaries { items: GameListSummary[]; hasNext: boolean; page: number }
 export const CURATED_GAME_COLUMNS = GAME_CARD_COLUMNS_WITH_DESC + ',hltb_main,rawg_id,igdb_id,franchise';
+
+// Lead with real posters. Wide screenshots need padding to fit the frame.
+function previewRows(rows: GameRow[]) {
+  const portrait = (row: GameRow) => Boolean(cardPortraits(row.cover_image).image);
+  const usable = rows.filter(row => row.cover_image);
+  return [...usable.filter(portrait), ...usable.filter(row => !portrait(row))];
+}
 
 export interface ManagedOverview {
   generation: string;
@@ -39,7 +47,9 @@ export async function readListSummaries(client: Pick<SupabaseClient<Database>, '
   const { data, error } = await query.order('is_system_managed', { ascending: false }).order('created_at', { ascending: false }).order('id')
     .range((page - 1) * LIST_PAGE_SIZE, page * LIST_PAGE_SIZE).abortSignal(AbortSignal.timeout(5000));
   if (error) throw error;
-  const lists = (data || []).slice(0, LIST_PAGE_SIZE);
+  const lists = (data || []).slice(0, LIST_PAGE_SIZE)
+    .filter(list => privateScope || !list.is_system_managed || list.owner_id || !retiredCollection(list.slug))
+    .sort((a, b) => collectionPosition(a) - collectionPosition(b));
   if (!lists.length) return { items: [], hasNext: false, page };
   const items: { list_id: string; game_id: string; position: number }[] = [];
   for (let offset = 0; ; offset += 1000) {
@@ -86,9 +96,9 @@ export async function readListSummaries(client: Pick<SupabaseClient<Database>, '
     if (!privateScope && list.is_system_managed && !list.owner_id && visible.length === 0) return [];
     if (!privateScope && annualListIds.has(list.id) && visible.length < ANNUAL_LIST_TARGET) return [];
     return [{
-      id: list.id, slug: list.slug, title: editorialListTitle(list, visible.length), description: list.preview_text || list.description,
+      id: list.id, slug: list.slug, title: editorialListTitle(list, visible.length), description: collectionDescription(list) ?? (list.preview_text || list.description),
       coverImage: list.is_system_managed ? visible[0]?.cover_image || '' : list.cover_image || '', gameCount: visible.length,
-      games: visible.filter(row => row.cover_image).slice(0, 4).map(row => ({ id: row.id, slug: row.slug, title: row.title, coverImage: row.cover_image })),
+      games: previewRows(visible).slice(0, 6).map(row => ({ id: row.id, slug: row.slug, title: row.title, coverImage: row.cover_image })),
       curatedBy: list.curated_by, createdAt: list.created_at, tags: list.tags || [], ownerId: list.owner_id || undefined,
       isPublic: list.is_public, isSystemManaged: list.is_system_managed,
     }];
@@ -102,7 +112,7 @@ const readCachedPublicListSummaries = unstable_cache((page: number, ownerId: str
   page === 1 && !ownerId && kind === 'all'
     ? readPublicOverview()
     : readListSummaries(getPublicSupabase(), page, ownerId ?? undefined, false, kind),
-['public-list-summaries-v9'], { revalidate: 300, tags: ['public-lists'] });
+['public-list-summaries-v10'], { revalidate: 300, tags: ['public-lists'] });
 
 // Normalize defaults before building the key: SSR(1) and API(1,undefined,'all')
 // must not create independent entries and duplicate catalogue refreshes.

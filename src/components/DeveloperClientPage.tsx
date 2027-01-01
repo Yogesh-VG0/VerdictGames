@@ -1,5 +1,6 @@
 "use client";
 
+import RowEnd from '@/components/RowEnd';
 import type { DeveloperHub } from "@/lib/api";
 import GameCard from "@/components/GameCard";
 import FadeInSection from "@/components/FadeInSection";
@@ -61,6 +62,7 @@ export default function DeveloperClientPage({ initialHub: hub, logo }: Props) {
               <GameCard game={game} priority={i === 0} className="h-full" />
             </div>
           ))}
+          {page===pages && <RowEnd count={hub.games.length-(page-1)*24} title="Looking for another studio?" href="/developers" label="All developers" />}
         </div>
         {pages>1 && <nav aria-label="Studio games" className="mt-6 flex items-center justify-center gap-5">
           <button className="text-accent disabled:text-secondary" disabled={page===1} onClick={()=>changePage(page-1)}>Previous</button>

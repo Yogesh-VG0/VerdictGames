@@ -30,6 +30,35 @@ const curatedThemeCorrections = {
   'best-strategy-builder-games': ['balatro', 'cult-of-the-lamb', 'the-werecleaner'],
   'best-strategy-games': ['balatro', 'cult-of-the-lamb', 'the-werecleaner'],
 };
+// The editors' core for each collection. A core pick still has to pass every
+// visibility, release, score and review check below. It only settles the theme
+// (stored tags are often thin) and the lifecycle of games whose old Early
+// Access tag outlived their full release. Everything else fills by rule.
+const editorialCore = {
+  'best-action-rpgs': ['elden-ring', 'hades', 'the-witcher-3-wild-hunt', 'dark-souls-iii', 'cyberpunk-2077', 'diablo-ii-resurrected', 'nierautomata-game-of-the-yorha-edition', 'dark-souls-remastered', 'dragons-dogma-dark-arisen', 'monster-hunter-world', 'the-elder-scrolls-v-skyrim-special-edition'],
+  'best-single-player-rpgs': ['baldurs-gate-iii', 'clair-obscur-expedition-33', 'kingdom-come-deliverance-ii', 'metaphor-refantazio', 'persona-3-reload', 'like-a-dragon-infinite-wealth', 'sea-of-stars', 'trails-in-the-sky-1st-chapter'],
+  'best-co-op-games': ['it-takes-two', 'deep-rock-galactic', 'left-4-dead-2', 'portal-2', 'valheim', 'split-fiction', 'lethal-company', 'dont-starve-together', 'helldivers-2', 'overcooked-2'],
+  'best-competitive-multiplayer': ['dota-2', 'rocket-league', 'tom-clancys-rainbow-six-siege', 'apex-legends', 'team-fortress-2', 'counter-strike-2', 'street-fighter-6', 'tekken-8', 'age-of-empires-ii-definitive-edition', 'marvel-rivals'],
+  'best-horror-games': ['phasmophobia', 'outlast', 'dead-space-2', 'alien-isolation', 'resident-evil-2', 'amnesia-the-dark-descent', 'silent-hill-2', 'resident-evil-4', 'resident-evil-7-biohazard', 'resident-evil-village'],
+  'best-strategy-games': ['sid-meiers-civilization-v', 'crusader-kings-iii', 'xcom-2', 'frostpunk', 'rimworld', 'factorio', 'stellaris', 'cities-skylines', 'age-of-empires-ii-definitive-edition', 'into-the-breach', 'total-war-warhammer-iii'],
+  'best-story-driven-adventures': ['disco-elysium', 'life-is-strange', 'detroit-become-human', 'firewatch', 'what-remains-of-edith-finch', 'the-walking-dead-season-1', 'slay-the-princess', 'undertale', 'to-the-moon', 'outer-wilds'],
+  'best-roguelikes-roguelites': ['hades', 'dead-cells', 'slay-the-spire', 'risk-of-rain-2', 'enter-the-gungeon', 'the-binding-of-isaac-rebirth', 'vampire-survivors', 'balatro', 'hades-ii'],
+  'best-platformers': ['celeste', 'hollow-knight', 'ori-and-the-will-of-the-wisps', 'cuphead', 'inside', 'super-mario-odyssey', 'a-hat-in-time', 'rayman-legends', 'super-meat-boy', 'shovel-knight-treasure-trove'],
+  'essential-metroidvanias': ['hollow-knight', 'ori-and-the-blind-forest-definitive-edition', 'ori-and-the-will-of-the-wisps', 'dead-cells', 'blasphemous', 'bloodstained-ritual-of-the-night', 'ender-lilies-quietus-of-the-knights', 'guacamelee-2', 'metroid-dread', 'prince-of-persia-the-lost-crown', 'animal-well'],
+  'cozy-games-to-unwind': ['stardew-valley', 'unpacking', 'a-short-hike', 'dorfromantik', 'powerwash-simulator', 'animal-crossing-new-horizons', 'spiritfarer', 'slime-rancher', 'toem', 'coffee-talk', 'abzu'],
+  'top-open-world-adventures': ['the-legend-of-zelda-breath-of-the-wild', 'red-dead-redemption-2', 'the-witcher-3-wild-hunt', 'elden-ring', 'grand-theft-auto-v', 'cyberpunk-2077', 'ghost-of-tsushima', 'the-elder-scrolls-v-skyrim-special-edition', 'subnautica'],
+  'sci-fi-epics': ['mass-effect-legendary-edition', 'titanfall-2', 'deus-ex-human-revolution-directors-cut', 'cyberpunk-2077', 'no-mans-sky', 'outer-wilds', 'half-life-2', 'half-life-alyx'],
+};
+export const isEditorialCore = (list, slug) => Boolean(editorialCore[list]?.includes(slug));
+// Near-duplicates folded into one stronger collection. Old links redirect.
+export const RETIRED_COLLECTIONS = Object.freeze({
+  'best-strategy-builder-games': 'best-strategy-games',
+  'survival-horror-essentials': 'best-horror-games',
+  'hidden-gems-since-2024': 'hidden-indie-gems',
+  'best-multiplayer-experiences': 'best-co-op-games',
+  'best-deckbuilders-turn-based': 'best-roguelikes-roguelites',
+  'critically-acclaimed-2024': 'critics-and-players-2026',
+});
 const normalize = value => String(value ?? '').trim().toLowerCase().replace(/[-_]+/g, ' ').replace(/\s+/g, ' ');
 export const hasEditorialContract = slug => Object.hasOwn(contracts, slug) || /^most-wanted-\d{4}$/.test(slug);
 // PostgREST sends date strings while the scheduler's Postgres driver returns Date objects.
@@ -41,33 +70,40 @@ const releaseDay = value => typeof value === 'string' ? value.slice(0, 10)
 // appended during normal enrichment whenever the existing IGDB match has them.
 const contracts = {
   'best-single-player-rpgs': [78, 20, 4, (genre, tag, any) =>
-    genre('rpg') && tag('singleplayer', 'single player')
+    genre('rpg') && tag('singleplayer', 'single player') && !genre('simulation') && !any('hack and slash', 'roguelike', 'roguelite')
       && any('crpg', 'jrpg', 'action rpg', 'character customization', 'party based rpg', 'turn based combat')
       && !any('massively multiplayer', 'mmo', 'mmorpg', 'battle royale')],
-  'best-co-op-games': [74, 20, 4, (_genre, tag) => tag(...coOp)],
-  'best-horror-games': [72, 20, 5, (_genre, tag, any) => tag('survival horror', 'psychological horror', 'lovecraftian')
-    || (any('horror') && tag('dark', 'supernatural', 'gore', 'fear') && !any('puzzle platformer', 'cozy', 'relaxing'))],
+  'best-co-op-games': [84, 500, 0, (_genre, tag, any) => tag('online co op', 'local co op', 'co op campaign')
+    && !any('open world', 'sandbox', 'hack and slash', 'souls like', 'rhythm', 'massively multiplayer', 'mmo', 'mmorpg', 'pvp', 'moba', 'battle royale', 'sports', 'racing')],
+  'best-horror-games': [80, 300, 0, (_genre, tag, any) => tag('survival horror', 'psychological horror', 'lovecraftian')
+    && !any('rpg', 'shooter', 'open world', 'base building', 'crafting', 'strategy', 'simulation', 'puzzle platformer', 'platformer',
+      'cozy', 'action rpg', 'relaxing', 'sandbox', 'massively multiplayer', 'visual novel', 'racing', 'sports', 'comedy')],
   'best-strategy-builder-games': [76, 20, 5, (genre, tag, any) =>
     genre('strategy', 'simulation') && tag(...strategy, 'automation', 'factory building', 'tower defense')
       && !any(...minigameStrategy)],
-  'best-story-driven-adventures': [78, 20, 4, (genre, tag, any) =>
-    (genre('adventure', 'rpg') || tag('visual novel', 'interactive fiction'))
-      && any('story rich', 'choices matter', 'narrative', 'visual novel', 'interactive fiction')],
+  'best-story-driven-adventures': [84, 300, 0, (genre, tag, any) =>
+    (genre('adventure') || tag('visual novel', 'interactive fiction'))
+      && any('story rich', 'choices matter', 'narrative', 'visual novel', 'interactive fiction')
+      && !any('action', 'open world', 'shooter', 'strategy', 'platformer', 'simulation', 'roguelike', 'roguelite', 'hack and slash', 'metroidvania', 'souls like',
+        'turn based', 'action rpg', 'survival', 'horror', 'fighting')],
   'best-indie-under-20-hours': [80, 20, 0, (_genre, tag, any, row) =>
     any('indie') && row.hltb_main > 0 && row.hltb_main <= 20 && tag('singleplayer', 'single player')],
-  'best-competitive-multiplayer': [72, 20, 5, (_genre, _tag, any) =>
-    any('pvp', 'competitive', 'esports', 'battle royale', 'moba', 'arena shooter') && any(...multiplayer)],
+  'best-competitive-multiplayer': [70, 1000, 0, (genre, tag, any) =>
+    (tag('competitive', 'esports', 'battle royale', 'moba', 'arena shooter') || tag('pvp', 'online pvp') && genre('shooter', 'fighting', 'sports', 'racing'))
+      && any(...multiplayer) && !any('survival', 'sandbox', 'roguelike', 'deckbuilder', 'open world')],
   'best-deckbuilders-turn-based': [76, 20, 5, (_genre, _tag, any) =>
     any('deckbuilder', 'deckbuilding', 'roguelike deckbuilder', 'card game', 'turn based combat', 'turn based tactics', 'turn based strategy')],
   'hidden-gems-since-2024': [82, 20, 0, (_genre, _tag, _any, row) =>
     row.release_date >= '2024-01-01' && row.review_count < 1000],
-  'sci-fi-epics': [78, 50, 0, (_genre, _tag, any, row) =>
-    any('sci fi', 'science fiction', 'cyberpunk', 'space opera') && any('adventure', 'rpg', 'story rich', 'open world')
+  'sci-fi-epics': [84, 1000, 0, (_genre, _tag, any, row) =>
+    !any('horror', 'puzzle', 'roguelike', 'platformer', 'comedy', 'survival', 'base building') && any('sci fi', 'science fiction', 'cyberpunk', 'space opera') && any('adventure', 'rpg', 'story rich', 'open world')
     && (row.hltb_main >= 10 || any('open world', 'space opera') || any('story rich') && any('shooter', 'cyberpunk', 'space'))],
-  'best-platformers': [78, 50, 0, (_genre, _tag, any) =>
-    any('platformer', '2d platformer', '3d platformer', 'precision platformer', 'puzzle platformer', 'collectathon')],
+  'best-platformers': [84, 300, 0, (genre, tag, any) =>
+    (genre('platformer') || tag('2d platformer', '3d platformer', 'precision platformer', 'puzzle platformer', 'collectathon'))
+      && !any('rpg', 'sandbox', 'survival', 'horror', 'stealth', 'simulation', 'strategy', 'shooter', 'massively multiplayer', 'fighting', 'open world')],
   'best-roguelikes-roguelites': [78, 50, 0, (_genre, _tag, any) =>
-    any('roguelike', 'roguelite', 'rogue like', 'rogue lite', 'roguevania', 'roguelike deckbuilder')],
+    any('roguelike', 'roguelite', 'rogue like', 'rogue lite', 'roguevania', 'roguelike deckbuilder', 'action roguelike')
+      && !any('sports', 'racing', 'simulation')],
   'critics-and-players-2026': [80, 100, 0, (_genre, _tag, _any, row) =>
     row.release_date.startsWith('2026-') && (row.critic_source_count ?? 0) >= 1 && (row.critic_score ?? 0) >= 80],
   'puzzle-adventures': [80, 100, 0, (genre, tag, any) =>
@@ -78,17 +114,19 @@ const contracts = {
   'survival-horror-essentials': [76, 50, 0, (_genre, tag, any) =>
     tag('survival horror') || (any('horror', 'psychological horror') && tag('survival', 'resource management'))],
   'best-strategy-games': [78, 50, 0, (genre, tag, any) => genre('strategy') && tag(...strategy, 'tower defense')
-    && !any(...minigameStrategy)],
-  'top-open-world-adventures': [78, 50, 0, (genre, tag) =>
-    tag('open world') && (genre('adventure', 'action', 'rpg') || tag('exploration', 'action adventure', 'action rpg'))
-      && !genre('sports', 'racing', 'strategy')],
+    && !genre('rpg') && !any(...minigameStrategy)],
+  'top-open-world-adventures': [84, 1000, 0, (genre, tag) =>
+    tag('open world') && genre('adventure', 'action', 'rpg')
+      && !genre('sports', 'racing', 'strategy', 'platformer', 'simulation', 'puzzle', 'massively multiplayer') && !tag('2d', 'base building', 'early access', 'text based')],
   'essential-metroidvanias': [78, 50, 0, (_genre, tag, any) =>
     tag('metroidvania') && any('platformer', '2d platformer', 'action adventure', 'exploration', 'nonlinear', 'non linear')],
   'hidden-indie-gems': [84, 20, 0, (_genre, _tag, any, row) => any('indie') && row.review_count < 500],
   'cozy-games-to-unwind': [76, 50, 0, (_genre, tag, any) =>
-    tag('cozy', 'relaxing', 'wholesome', 'farming sim', 'life sim') && !any('horror', 'survival horror', 'pvp')],
-  'best-action-rpgs': [80, 50, 0, (genre, tag) => genre('rpg')
-    && (tag('action rpg') || (genre('action') && tag('souls like', 'soulslike', 'real time combat')))],
+    tag('cozy', 'relaxing', 'wholesome', 'farming sim', 'life sim') && !any('horror', 'survival horror', 'pvp', 'visual novel', 'sexual content',
+      'shooter', 'action', 'idle', 'clicker', 'strategy', 'drama')],
+  'best-action-rpgs': [84, 1000, 0, (genre, tag, any) => genre('rpg') && genre('action')
+    && (tag('action rpg', 'souls like', 'soulslike', 'real time combat', 'hack and slash'))
+    && !any('turn based', 'turn based combat', 'turn based strategy', 'massively multiplayer', 'mmorpg', 'simulation', 'platformer', 'strategy')],
 };
 
 export const EDITORIAL_GAME_COLUMNS = 'id,slug,title,description,cover_image,genres,tags,release_date,release_status,is_provisional,verdict_label,score,review_count,confidence,critic_score,critic_source_count,hltb_main,rawg_id,steam_app_id';
@@ -139,7 +177,15 @@ const puzzlePicks = new Set([
 ]);
 
 export function compareEditorialGames(slug, a, b, anticipation = new Map()) {
-  const score = row => ((row.score ?? 0) * (row.review_count ?? 0) + 15_000) / ((row.review_count ?? 0) + 200);
+  // Same weighting as the Top Rated chart: a small sample stays near average
+  // until enough people have rated the game, so a 97 from 400 reviews cannot
+  // outrank a 95 from half a million. Hidden gems reward small samples instead.
+  const hidden = slug === 'hidden-indie-gems';
+  const score = row => {
+    const prior = hidden ? 200 : row.steam_app_id ? 20_000 : 2_000;
+    const count = row.review_count ?? 0;
+    return ((row.score ?? 0) * count + 75 * prior) / (count + prior);
+  };
   const players = (b.current_players ?? 0) - (a.current_players ?? 0);
   const reviews = (b.review_count ?? 0) - (a.review_count ?? 0);
   const quality = score(b) - score(a);
@@ -148,9 +194,14 @@ export function compareEditorialGames(slug, a, b, anticipation = new Map()) {
       || releaseDay(a.release_date).localeCompare(releaseDay(b.release_date)) || stable();
   if (slug === 'puzzle-adventures')
     return Number(puzzlePicks.has(b.slug)) - Number(puzzlePicks.has(a.slug)) || quality || stable();
-  if (slug === 'best-competitive-multiplayer') return players || quality || stable();
-  if (slug === 'hidden-gems-since-2024' || slug === 'hidden-indie-gems') return quality || -reviews || stable();
-  return quality || reviews || players || stable();
+  // The editors' core leads. New games that fit the rule fill the other places.
+  const core = Number(isEditorialCore(slug, b.slug)) - Number(isEditorialCore(slug, a.slug));
+  // Live activity decides between competitive games. A missing Steam count
+  // falls back to audience size, so a busy game never drops to the bottom.
+  const activity = row => Math.max(row.current_players ?? 0, (row.review_count ?? 0) / 40);
+  if (slug === 'best-competitive-multiplayer') return core || activity(b) - activity(a) || quality || stable();
+  if (hidden) return quality || -reviews || stable();
+  return core || quality || reviews || players || stable();
 }
 
 /** @param {string} slug @param {Record<string, any>} row @param {string} [today] */
@@ -167,6 +218,7 @@ export function editorialExclusion(slug, row, today = new Date().toISOString().s
   const tag = (...values) => values.some(value => tags.has(value));
   const any = (...values) => genre(...values) || tag(...values);
   const status = normalize(row.release_status);
+  if (released.has(status)) tags.delete('early access');
   const date = releaseDay(row.release_date);
   if (!row.title || !row.cover_image || !isPublicContentAllowed(row)) return 'catalogue visibility or artwork';
   if (any('utilities', 'software', 'game development', 'audio production', 'design & illustration', 'dlc', 'soundtrack')
@@ -179,16 +231,21 @@ export function editorialExclusion(slug, row, today = new Date().toISOString().s
   }
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date ?? '')) return 'missing dated release evidence';
 
+  const core = isEditorialCore(slug, row.slug);
+  // The page hides repackaged editions, so never spend a place on one.
+  if (!core && /\b(?:game of the year|goty|definitive|enhanced|complete|ultimate|deluxe|gold|director['’]?s cut)\b(?:\s+edition)?\s*$/i.test(row.title)) return 'packaging edition';
   const launch = verifiedLaunches.get(row.steam_app_id);
   const verifiedLegacyLaunch = !status && launch && launch.title === normalize(row.title)
     && launch.date <= today && (launch.date === date || launch.catalogueDate === date);
   if (date > today || unreleased.has(status) || status === 'early access'
     || (!released.has(status) && (row.is_provisional || row.verdict_label === 'COMING SOON'
-      || (any('early access') && !verifiedLegacyLaunch)))) return 'full release required';
-  const [score, reviews, years, matches] = rule;
-  if (years && date < String(Number(today.slice(0, 4)) - years) + today.slice(4)) return 'outside the editorial release window';
+      || (any('early access') && !verifiedLegacyLaunch && !core)))) return 'full release required';
+  const [minimum, reviews, years, matches] = rule;
+  const score = core ? Math.min(minimum, 72) : minimum;
+  if (years && !core && date < String(Number(today.slice(0, 4)) - years) + today.slice(4)) return 'outside the editorial release window';
   if ((row.score ?? 0) < score || (row.review_count ?? 0) < reviews
     || ((row.confidence ?? 0) < 0.2 && !((row.critic_source_count ?? 0) > 0 && (row.critic_score ?? 0) >= 80))) return 'insufficient review evidence';
+  if (core) return null;
   return matches(genre, tag, any, { ...row, release_date: date }) ? null : 'insufficient genre, mode or playtime evidence';
 }
 

@@ -1,9 +1,9 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { useRouter } from 'next/navigation';
-import { searchGames } from '@/lib/api';
+import { suggestGames } from '@/lib/api';
 import { openDynamicPage } from '@/lib/catalogue-navigation';
 import type { BrowseCard } from '@/lib/ui/homepage-props';
 import { GameSuggestion, exactTitlesFirst } from './GameSuggestion';
@@ -18,16 +18,16 @@ export default function SearchSuggestions({ inputId, query, results, close }: {
   const listId = inputId + '-suggestions';
   useEffect(() => {
     if (results) return;
-    const timer = setTimeout(() => setReady(true), 300);
+    const timer = setTimeout(() => setReady(true), 200);
     return () => clearTimeout(timer);
   }, [results]);
   const { data } = useQuery({
     queryKey: ['gameSuggestions', term],
-    queryFn: ({ signal }) => searchGames({ query: term, page: 1 }, signal),
-    enabled: ready && !results, staleTime: 30_000, retry: false, refetchOnWindowFocus: false,
+    queryFn: ({ signal }) => suggestGames(term, signal), placeholderData: keepPreviousData,
+    enabled: ready && !results && term.length > 1, staleTime: 300_000, retry: false, refetchOnWindowFocus: false,
   });
   // Browse already fetches on input. Reuse that response, preserving its order.
-  const games = exactTitlesFirst(results ?? data?.items ?? [], term).filter(game => !game.isPreview).slice(0, 6);
+  const games = exactTitlesFirst(results ?? data ?? [], term).filter(game => !game.isPreview).slice(0, 6);
 
   function choose(game: BrowseCard) {
     close();

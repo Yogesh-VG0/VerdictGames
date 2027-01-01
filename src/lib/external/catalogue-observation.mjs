@@ -25,7 +25,11 @@ export function reconcileStoreObservation(existing, rawg, linkedApp, details, ig
   if (!store.release_date) return {};
   const early = /^early[ _-]access$/i.test(existing.release_status ?? '') ||
     (!existing.release_status && existing.tags?.some(t => /^early[ _-]access$/i.test(t)));
-  const graduated = early && existing.release_date && existing.release_date < candidate && rawg.released === candidate;
+  // A historic community tag alone is also stale when the two providers
+  // confirm the existing date. An explicit early-access state still needs
+  // evidence of a later launch.
+  const graduated = early && existing.release_date && rawg.released === candidate &&
+    (existing.release_date < candidate || (!existing.release_status && existing.release_date === candidate));
   const release = reviewed.release_date || graduated
     ? store : {};
   // Neither stale provider tags nor a zero-priced temporary promotion can

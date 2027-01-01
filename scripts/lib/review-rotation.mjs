@@ -104,10 +104,9 @@ export async function reviewCoverage(tx) {
       SELECT game_id, min(steam_app_id) AS lo, max(steam_app_id) AS hi,
         min(fetched_at) AS oldest, max(fetched_at) AS newest,
         bool_and(fetched_at IS NOT NULL AND steam_app_id IS NOT NULL) AS complete
-      FROM (
-        SELECT game_id,steam_app_id,fetched_at FROM public.steam_reviews
-        WHERE game_id BETWEEN ${lower}::uuid AND ${upper}::uuid ORDER BY game_id
-      ) ordered_reviews GROUP BY game_id
+      FROM public.steam_reviews
+      WHERE game_id BETWEEN ${lower}::uuid AND ${upper}::uuid
+      GROUP BY game_id
     ), observations AS (
       SELECT c.oldest AS observed
       FROM cached c JOIN inventory g ON g.id=c.game_id

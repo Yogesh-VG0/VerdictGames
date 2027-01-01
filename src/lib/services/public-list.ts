@@ -4,7 +4,7 @@ import { unstable_cache } from 'next/cache';
 import { getPublicSupabase } from '@/lib/supabase/public';
 import { mapGameRow, mapListRow } from '@/lib/db/mappers';
 import { CURATED_GAME_COLUMNS } from '@/lib/services/lists';
-import { editorialListTitle, isAnnualEditorialList, passesCuratedListSelection } from '@/lib/utils/curatedLists';
+import { collectionDescription, editorialListTitle, isAnnualEditorialList, passesCuratedListSelection } from '@/lib/utils/curatedLists';
 import { readAnnualListEvidence } from '@/lib/services/annual-list-evidence';
 import { dedupePublicCanonicalRows } from '@/lib/utils/publicCanonical';
 import { isPublicSafeGame } from '@/lib/utils/publicSafety';
@@ -70,12 +70,12 @@ async function readListDetail(db: Pick<SupabaseClient<Database>, 'from'>, slug: 
       return timing ? { ...game, releaseTiming: timing } : game;
     });
   return mapListRow(list.is_system_managed
-    ? { ...list, title: editorialListTitle(list, games.length), cover_image: games[0]?.coverImage || '' } as ListRow
+    ? { ...list, title: editorialListTitle(list, games.length), description: collectionDescription(list) ?? list.description, cover_image: games[0]?.coverImage || '' } as ListRow
     : list as ListRow, games);
 }
 
 // Only public, anonymously readable content may enter this shared cache.
-export const loadPublicList = cache(unstable_cache((slug: string) => readListDetail(getPublicSupabase(),slug), ['public-list-v8'], { revalidate: 300, tags:['public-lists'] }));
+export const loadPublicList = cache(unstable_cache((slug: string) => readListDetail(getPublicSupabase(),slug), ['public-list-v9'], { revalidate: 300, tags:['public-lists'] }));
 
 // Caller-authenticated/RLS reads stay outside all shared caches. The explicit
 // owner predicate also prevents a caller from reading another user's list.

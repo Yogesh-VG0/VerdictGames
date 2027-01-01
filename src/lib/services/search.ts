@@ -218,7 +218,7 @@ function createSearchQueryFactory(state: SearchGamesState, filterOnly = false) {
         break;
       case "upcoming":
         query = query
-          .or(`release_date.gt.${today},release_status.in.(upcoming,unreleased,announced,coming_soon,coming-soon,tba,early_access,early-access),explore_early_access.eq.true,slug.in.(${reviewedPendingCatalogueReleases.map(game=>game.slug).join(',')})`)
+          .or(`release_date.gt.${today},release_status.in.(upcoming,unreleased,announced,coming_soon,coming-soon,tba,early_access,early-access),and(explore_early_access.eq.true,or(release_status.is.null,release_status.not.in.(released,full_release,full-release,"full release"))),slug.in.(${reviewedPendingCatalogueReleases.map(game=>game.slug).join(',')})`)
           .not("cover_image", "is", null)
           .neq("cover_image", "")
           .order("release_date", { ascending: true })
@@ -797,7 +797,12 @@ async function readSearchResults(state: SearchGamesState): Promise<PaginatedResp
 async function searchTitlesAndStudios(state: SearchGamesState): Promise<PaginatedResponse<Game>> {
   let ids: string[] = [];
   try {
-    ids = await (await import('./public-discovery')).catalogueTitleIds(state.query, state);
+    const discovery = await import('./public-discovery');
+    ids = await discovery.catalogueTitleIds(state.query, state);
+    // The saved index answers title searches without scanning the games table.
+    // Only a studio name still needs the database.
+    if (ids.length && !await discovery.namesStudio(state.query))
+      return await readRankedBrowsePage(state, { ids, totalIsExact: true });
   } catch (error) {
     unstable_rethrow(error);
     console.warn('[Search] title index unavailable');
@@ -809,6 +814,25 @@ async function searchTitlesAndStudios(state: SearchGamesState): Promise<Paginate
   });
   const found = literal?.items.some(game => game.isPreview) ? 0 : literal?.total ?? 0;
   return ids.length > found ? readRankedBrowsePage(state, { ids, totalIsExact: true }) : literal!;
+}
+
+export const SUGGESTION_LIMIT = 6;
+/** Six cards for the search box. Reads only the games it shows. */
+export async function loadSearchSuggestions(query: string): Promise<Game[]> {
+  const alias = expandGameSearchAlias(query).toLowerCase();
+  const state: SearchGamesState = { ...DEFAULT_SEARCH_GAMES_STATE, query: alias };
+  let ids: string[] = [];
+  if (process.env.VERDICT_SUPABASE_DISCOVERY === '1' && (await import('./homepage-isr')).verifiedVercelHome()) {
+    try {
+      ids = (await (await import('./public-discovery')).catalogueTitleIds(alias, state)).slice(0, SUGGESTION_LIMIT);
+    } catch (error) {
+      unstable_rethrow(error);
+      console.warn('[Search] suggestion index unavailable');
+    }
+  }
+  if (!ids.length) return (await loadSearchResults(state)).items.filter(game => !game.isPreview).slice(0, SUGGESTION_LIMIT);
+  const byId = new Map((await readSharedBrowseCards([...ids].sort())).map(game => [game.id, game]));
+  return ids.flatMap(id => byId.get(id) ?? []).filter(game => !withdrawnCatalogueFallback('/game/' + game.slug));
 }
 
 async function readBrowseSource(state: SearchGamesState): Promise<PaginatedResponse<Game>> {

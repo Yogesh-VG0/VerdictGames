@@ -5,7 +5,9 @@ import { loadReleaseWindow, releaseWindow, type ReleaseRange } from '@/lib/utils
 import { preferredScrollBehavior } from '@/lib/utils/motion';
 import { useState, useMemo, useRef, useEffect, useCallback } from "react";
 import CatalogueCardDestination from "@/components/CatalogueCardDestination";
-import { CalendarPreview, EventRows, countLabel, type CalendarPreviewData } from './CalendarPreview';
+import { CalendarPreview, EventCards, EventRows, countLabel, type CalendarPreviewData } from './CalendarPreview';
+import LayoutToggle from '@/components/ui/LayoutToggle';
+import RowEnd from './RowEnd';
 import type { Showcase } from '@/app/events/Showcases';
 import { OrientedCardImage } from "@/components/CatalogueCardArtwork";
 import PlatformIcon, {
@@ -47,6 +49,42 @@ interface CalendarClientPageProps {
   initialMonthData: CalendarMonthResponse;
   today: string;
   currentMonth: string;
+  now?: number;
+  /** Start with the dated list instead of posters. */
+  initialList?: boolean;
+}
+
+const weekdayFormatter = new Intl.DateTimeFormat('en-US', { weekday: 'short', timeZone: 'UTC' });
+const weekday = (day: string) => weekdayFormatter.format(new Date(day + 'T00:00:00Z'));
+const entryDay = (game: CalendarGame) => game.releaseTiming
+  ? game.releaseTiming.precision === 'day' ? game.releaseTiming.value : 'TBA' : game.releaseDate?.slice(0, 10) || 'TBA';
+
+/** How busy each day is, and a shortcut to it. */
+function DayStrip({ days, counts, events, today, selected, choose }: {
+  days: string[]; counts: Map<string, number>; events: ReadonlyMap<string, unknown[]>; today: string; selected: string | null; choose: (day: string | null) => void;
+}) {
+  const strip = useRef<HTMLDivElement>(null);
+  // Open a phone at the next day with something on it, not at an empty week.
+  const busy = (day: string) => counts.has(day) || events.has(day);
+  const focus = days.find(day => day >= today && busy(day)) ?? days.find(busy) ?? days[0];
+  useEffect(() => {
+    const element = strip.current;
+    const target = element?.querySelector<HTMLElement>(`[data-day="${focus}"]`);
+    if (element && target) element.scrollLeft = target.offsetLeft - element.clientWidth / 2 + target.offsetWidth / 2;
+  }, [focus]);
+  return <div ref={strip} role="group" aria-label="Choose a day" className="vg-day-strip relative scrollbar-hide" style={{ '--days': days.length } as React.CSSProperties}>
+    {days.map(day => {
+      const count = counts.get(day) ?? 0;
+      const shows = events.get(day)?.length ?? 0;
+      return <button key={day} type="button" data-day={day} disabled={!count && !shows} aria-pressed={selected === day}
+        aria-current={day === today ? 'date' : undefined}
+        aria-label={formatCalendarDay(day) + ', ' + ([count && countLabel(count, 'release'), shows && countLabel(shows, 'event')].filter(Boolean).join(', ') || 'nothing listed')}
+        onClick={() => choose(selected === day ? null : day)}>
+        <span>{weekday(day)}</span><strong>{Number(day.slice(-2))}</strong>
+        <small>{count || (shows ? '★' : '')}</small>
+      </button>;
+    })}
+  </div>;
 }
 
 const calendarDayFormatter = new Intl.DateTimeFormat("en-US", {
@@ -188,11 +226,46 @@ function getCalendarExternalLabel(game: CalendarGame): string {
   return rawLabel.toLowerCase() === "check" ? "Check Store" : rawLabel;
 }
 
+/** A release as a poster with its date, in the same frame as every game card. */
+function CalendarCard({ game, today, priority, open }: {
+  game: CalendarGame; today: string; priority: boolean; open: (data: CalendarPreviewData) => void;
+}) {
+  const day = entryDay(game);
+  const status = getCalendarStatus(game, today);
+  const badge = getCalendarContextBadge(game, status.label)?.label ?? (['Upcoming', 'Released'].includes(status.label ?? '') ? null : status.label);
+  const platforms = game.calendarEntryPlatforms ?? game.platforms;
+  const scored = status.group === 'Confirmed' && game.score > 0 && !game.isProvisional && game.verdictLabel !== 'COMING SOON';
+  const href = game.calendarHasDetailPage && game.slug ? '/game/' + game.slug : null;
+  const className = 'group flex h-full w-full flex-col overflow-hidden rounded-2xl border border-border bg-surface text-left hover:border-border-hover focus-visible:outline-2 focus-visible:outline-accent';
+  const content = <>
+    <span className="catalogue-poster-frame relative block w-full overflow-hidden bg-surface-2">
+      <OrientedCardImage priority={priority} layout="portrait" image={game.coverImage ?? null} wideArt={game.headerImage || game.coverImage}
+        title={game.title} alternate={game.headerImage ?? undefined} sizes="(max-width: 639px) 46vw, (max-width: 1023px) 31vw, 220px" />
+      <span className={'absolute left-2 top-2 grid min-w-11 justify-items-center rounded-lg px-2 py-1 leading-none shadow-lg ' + (day === today ? 'bg-accent text-accent-foreground' : 'bg-black/80 text-white')}>
+        {day === 'TBA' ? <span className="py-1 text-xs font-bold">TBA</span> : <time dateTime={day}>
+          <span className="block text-center text-[11px] font-semibold uppercase">{day === today ? 'Today' : weekday(day)}</span>
+          <span className="mt-0.5 block text-center text-lg font-bold tabular-nums">{Number(day.slice(-2))}</span></time>}
+      </span>
+    </span>
+    <span className="flex flex-1 flex-col gap-2 p-3">
+      <span role="heading" aria-level={3} className="line-clamp-2 min-h-[2.5rem] text-sm font-semibold leading-5 [overflow-wrap:anywhere] group-hover:text-accent sm:text-base sm:leading-5">{game.title}</span>
+      <span className="flex min-h-6 flex-wrap items-center gap-2 text-xs text-secondary">
+        {scored && <span className={'rounded-md bg-surface-2 px-1.5 py-0.5 font-bold tabular-nums ' + (game.score >= 80 ? 'text-score-great' : game.score >= 65 ? 'text-score-good' : game.score >= 45 ? 'text-score-mixed' : 'text-score-bad')}>{game.score}</span>}
+        {badge ? <span className="rounded-md bg-accent/10 px-1.5 py-0.5 font-medium text-accent">{badge}</span> : <span className="truncate">{game.genres[0]}</span>}
+      </span>
+      <span className="mt-auto"><PlatformMarks platforms={platforms} limit={4} size={13} /></span>
+    </span>
+  </>;
+  return <li className="min-w-0">{href ? <CatalogueCardDestination href={href} className={className}>{content}</CatalogueCardDestination>
+    : <button type="button" aria-haspopup="dialog" className={className}
+      onClick={() => open({ title: game.title, date: day === 'TBA' ? 'Date to be announced' : formatCalendarMetaDate(day), image: game.coverImage || game.headerImage, platforms, url: game.calendarUrl })}>{content}</button>}</li>;
+}
+
 const allEvents: EventSelection = { notable: false, kind: 'all' };
 const pageSize = 36;
 
 export default function CalendarClientPage({ initialMonth, initialMonthData, today: initialToday,
-  range, releasesOnly, showcases = [], weekly = [], serverFacet = false, initialSelection = allEvents, initialView = 'All', initialPlatform = 'All', initialFuture = false }: CalendarClientPageProps) {
+  now = 0, initialList = false, range, releasesOnly, showcases = [], weekly = [], serverFacet = false, initialSelection = allEvents, initialView = 'All', initialPlatform = 'All', initialFuture = false }: CalendarClientPageProps) {
 
   const [today, setToday] = useState(initialToday);
   const span = range && releaseWindow(range, new Date(today));
@@ -209,6 +282,8 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
   const [view, setView] = useState<CalendarView>(initialView);
   const [future, setFuture] = useState(initialFuture);
   const [selection, setSelection] = useState(initialSelection);
+  const [list, setList] = useState(initialList);
+  const [chosenDay, chooseDay] = useState<string | null>(null);
   const [moreFilters, setMoreFilters] = useState(false);
   const extraCount = Number(view !== "All") + Number(selection.kind !== "all") + Number(future);
   const [visible, setVisible] = useState(pageSize);
@@ -329,15 +404,29 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
     if(span ? date<span.first||date>span.last : date.slice(0,7)!==selectedMonth)continue;
     showDays.set(date,[...(showDays.get(date)??[]),item]);
   }
+  const perDay = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const game of games) counts.set(entryDay(game), (counts.get(entryDay(game)) ?? 0) + 1);
+    counts.delete('TBA');
+    return counts;
+  }, [games]);
+  const stripDays: string[] = [];
+  const firstDay = span ? span.first : selectedMonth + '-01';
+  for (let time = Date.parse(firstDay + 'T00:00:00Z'); stripDays.length < 31; time += 86_400_000) {
+    const day = new Date(time).toISOString().slice(0, 10);
+    if (span ? day > span.last : day.slice(0, 7) !== selectedMonth) break;
+    stripDays.push(day);
+  }
+  // A filter or month change can remove the chosen day. Ignore it then.
+  const day = chosenDay && stripDays.includes(chosenDay) && (perDay.has(chosenDay) || showDays.has(chosenDay)) ? chosenDay : null;
+  const shown = useMemo(() => day ? games.filter(game => entryDay(game) === day) : games.slice(0, visible), [games, visible, day]);
+  const posters = useMemo(() => [...shown].sort((a, b) => entryDay(a).localeCompare(entryDay(b))), [shown]);
+  const shownEvents = [...showDays].filter(([date]) => !day || date === day).flatMap(([, items]) => items);
   const grouped = useMemo(() => {
     const map: Record<string, CalendarGame[]> = {};
-    for (const game of games.slice(0, visible)) {
-      const timing = game.releaseTiming;
-      const day = timing ? timing.precision === 'day' ? timing.value : "TBA" : game.releaseDate?.slice(0, 10) || "TBA";
-      (map[day] ??= []).push(game);
-    }
+    for (const game of shown) (map[entryDay(game)] ??= []).push(game);
     return Object.fromEntries(Object.entries(map).sort(([left], [right]) => left.localeCompare(right)));
-  }, [games, visible]);
+  }, [shown]);
 
   const toggleDay = useCallback((day: string) => {
     setCollapsedDays((previous) => {
@@ -449,7 +538,13 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
     <div className="max-w-[1400px] mx-auto px-4 lg:px-6 pb-7 space-y-3 sm:space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
         {preview && <CalendarPreview data={preview} close={()=>openPreview(null)}/>}
-        <span className="text-sm text-secondary">{countLabel(games.length,"release")}{[...showDays.values()].flat().length>0 && " · "+countLabel([...showDays.values()].flat().length,"event")}</span>
+        <div className="flex flex-wrap items-baseline gap-x-3">
+          <h2 className="text-lg font-semibold tracking-tight">{span ? (range === 'week' ? 'This week' : 'Last 30 days') : monthOptions[monthIndex]?.label}</h2>
+          <span role="status" className="text-sm text-secondary tabular-nums">
+            {isMonthLoading ? "Loading…" : !games.length && alternative.length ? (selection.notable ? Math.min(alternative.length,12) : alternative.length) + " IGDB releases"
+              : countLabel(games.length,"release")+(showDays.size>0 ? " · "+countLabel([...showDays.values()].flat().length,"event") : "")}
+          </span>
+        </div>
         <nav aria-label="Calendar period" className="flex flex-wrap items-center gap-1 text-sm max-[416px]:text-xs max-[416px]:[&>*]:px-1 max-[416px]:gap-0.5">
           {([undefined, 'week', 'last30'] as const).map((period,i)=>(
             <Link prefetch={false} key={i} aria-current={range===period?'page':undefined}
@@ -587,7 +682,7 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
             <span className="sr-only">Filter by release evidence</span>
             <select className="min-h-11 w-full rounded-lg bg-surface-2 px-1 text-foreground sm:px-2"
               value={view} onChange={e=>changeFilters(selectedPlatform, future, calendarView(e.target.value.toLowerCase()))}>
-              <option value="All">All statuses</option>
+              <option value="All">Any status</option>
               {(['Confirmed','Scheduled','Unconfirmed'] as const).map(key =>
                 <option key={key} value={key}>{key === 'Scheduled' ? 'Upcoming' : key}</option>)}
             </select>
@@ -598,22 +693,17 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
             Show upcoming releases only
           </label>}
           </div>
+          <LayoutToggle compact={list} onChange={setList} className="ml-auto" />
         </div>
         </div>
         {range && selection.notable && !notable.length && eligible.length > 0 && <p role="status">No highlights qualify. Showing all releases for this period.</p>}
+        {filtered && <button type="button" onClick={() => changeFilters('All', false, 'All', allEvents)}
+          className="min-h-10 text-sm font-medium text-accent underline underline-offset-4">Clear filters</button>}
         {(range || selection.notable) && <p className="mt-1 text-xs text-secondary">Notable releases include featured, trending and multi-platform launches.</p>}
         {future && <p className="mt-1 text-xs text-secondary">Includes today, {formatCalendarMetaDate(today)} UTC. Dates may change.</p>}
       </div>
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-        <h2 className="text-lg font-semibold tracking-tight">{span ? (range === 'week' ? 'This week' : 'Last 30 days') : monthOptions[monthIndex]?.label}</h2>
-        <span role="status" className="text-xs text-secondary tabular-nums">
-          {isMonthLoading ? "Loading…" : !games.length && alternative.length ? (selection.notable ? Math.min(alternative.length,12) : alternative.length) + " IGDB releases" : games.length && view === "All"
-            ? [groups.Confirmed.length && `${groups.Confirmed.length} confirmed`, groups.Scheduled.length && `${groups.Scheduled.length} upcoming`, groups.Unconfirmed.length && `${groups.Unconfirmed.length} unconfirmed`].filter(Boolean).join(' · ')
-            : `${games.length} release${games.length !== 1 ? "s" : ""}`}
-        </span>
-        {filtered && <button type="button" onClick={() => changeFilters('All', false, 'All', allEvents)}
-          className="ml-auto min-h-10 text-xs font-medium text-accent underline underline-offset-4">Clear filters</button>}
-      </div>
+      {!isMonthLoading && (games.length > 0 || showDays.size > 0) && !alternative.length &&
+        <DayStrip days={stripDays} counts={perDay} events={showDays} today={today} selected={day} choose={chooseDay} />}
       {!isMonthLoading && monthData.unavailable && (games.length > 0 || (showDays.size>0 && !alternative.length)) && (
         <p role="status" className="text-sm text-secondary">Some release sources are incomplete. Showing available dates.{' '}
           <button type="button" className="min-h-10 text-accent underline underline-offset-4" onClick={() => void loadMonth(selectedMonth, range ? { range, day: today } : undefined)}>Retry calendar</button>
@@ -622,12 +712,30 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
       <>
         {isMonthLoading ? (
           <p key="month-loading" role="status" className="py-16 text-center text-secondary">Loading releases…</p>
+        ) : !list && (games.length > 0 || (showDays.size>0 && !alternative.length)) ? (
+          <div key={selectedMonth + '-posters'} className="space-y-6">
+            {shownEvents.length > 0 && <section aria-label="Showcases and events">
+              <h3 className="mb-3 flex items-baseline gap-3 font-semibold">Showcases and events
+                <Link prefetch={false} href="/calendar?view=events" className="text-sm font-medium text-accent">See all</Link></h3>
+              <EventCards items={day ? shownEvents : shownEvents.slice(0, 3)} now={now} heading="h4" />
+            </section>}
+            {posters.length > 0 && <ul className="vg-game-grid" aria-label="Game releases">
+              {posters.map((game, index) => <CalendarCard key={game.id} game={game} today={today} priority={index === 0} open={openPreview} />)}
+              {(day || games.length <= visible) && <li className="contents"><RowEnd count={posters.length}
+                {...(day ? { title: 'Showing ' + formatCalendarDay(day) + ' only.', label: 'Show every day', onClick: () => chooseDay(null) }
+                  : !range && monthIndex >= 0 && monthIndex + 1 < monthOptions.length
+                    ? { title: 'That’s ' + monthOptions[monthIndex].label + '.', label: 'See ' + monthOptions[monthIndex + 1].label, onClick: () => handleMonthChange(monthOptions[monthIndex + 1].key) }
+                    : { title: 'Looking further ahead?', label: 'Open the full calendar', href: '/calendar' })} /></li>}
+            </ul>}
+            {!day && games.length > visible && <button type="button" className="min-h-11 w-full rounded-xl border border-border bg-surface text-sm font-semibold hover:bg-surface-2"
+              onClick={() => setVisible(count => count + pageSize)}>Show more releases ({games.length - visible} remaining)</button>}
+          </div>
         ) : games.length > 0 || (showDays.size>0 && !alternative.length) ? (
           <div
             key={selectedMonth}
             className={`space-y-2 transition-opacity ${isMonthLoading ? "opacity-60" : ""}`}
           >
-            {[...new Set([...Object.keys(grouped),...showDays.keys()])].sort().map((date,dayIndex) => {
+            {[...new Set([...Object.keys(grouped),...showDays.keys()])].filter(date=>!day||date===day).sort().map((date,dayIndex) => {
               const dayGames=grouped[date]??[];
               const events=showDays.get(date)??[];
               const formatted = date === "TBA"
@@ -685,7 +793,7 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
                                       <h4 className={`[overflow-wrap:anywhere] text-base font-semibold leading-snug text-foreground sm:text-base ${primaryHref ? "group-hover:text-accent transition-colors" : ""}`}>
                                         {game.title}
                                       </h4>
-                                      {status.label && <span className={`inline-flex text-xs font-medium px-2 py-0.5 rounded-md sm:ml-auto ${status.className}`}>{status.label}</span>}
+                                      {status.label && !['Upcoming','Released'].includes(status.label) && <span className={`inline-flex text-xs font-medium px-2 py-0.5 rounded-md sm:ml-auto ${status.className}`}>{status.label}</span>}
                                     </div>
                                     {(contextBadge || contextNote) && (
                                       <div className="flex items-center gap-2 flex-wrap">
@@ -762,7 +870,7 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
                 </section>
               );
             })}
-            {games.length > visible && <button type="button" className="min-h-11 w-full rounded-xl border border-border bg-surface text-sm font-semibold hover:bg-surface-2"
+            {!day && games.length > visible && <button type="button" className="min-h-11 w-full rounded-xl border border-border bg-surface text-sm font-semibold hover:bg-surface-2"
               onClick={() => setVisible(count => count + pageSize)}>
               Show more releases ({games.length - visible} remaining)
             </button>}

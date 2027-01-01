@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { compareEditorialGames, EDITORIAL_GAME_COLUMNS, editorialExclusion, selectEditorialIds } from '../../src/lib/utils/editorial-eligibility.mjs';
+import { compareEditorialGames, EDITORIAL_GAME_COLUMNS, editorialExclusion, isEditorialCore, selectEditorialIds } from '../../src/lib/utils/editorial-eligibility.mjs';
 
 const feedKey = 'curation:shared-candidates:v1';
 const firstCursor = '00000000-0000-0000-0000-000000000000';
@@ -105,7 +105,8 @@ export function updateCuratedShortlists(slugs, checkpoint, rows, now) {
     for (const row of rows) {
       if (!editorialExclusion(slug, row, day)) candidates.push({ id: row.id, score: row.score ?? 0,
         // compareEditorialGames needs this before trimming to 24 candidates.
-        ...(slug === 'puzzle-adventures' && { slug: row.slug }),
+        ...((slug === 'puzzle-adventures' || isEditorialCore(slug, row.slug)) && { slug: row.slug }),
+        ...(row.steam_app_id && { steam_app_id: row.steam_app_id }),
         review_count: row.review_count ?? 0, current_players: row.current_players ?? 0, observedAt: now });
     }
     candidates.sort((a, b) => compareEditorialGames(slug, a, b));

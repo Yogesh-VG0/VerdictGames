@@ -149,8 +149,8 @@ export default async function HomePage() {
                 <RailHeading
                   title="Verdict Picks"
                   links={[
-                    ["Top Rated", "/explore?type=all-time&sort=rating"],
-                    ["Highest Rated", "/search?sort=highest-rated"],
+                    ["Top 250", "/explore?type=all-time&sort=rating"],
+                    ["Hidden gems", "/explore?sort=hidden-gems"],
                   ]}
                   icon={<Trophy className="w-5 h-5" />}
                   gradient="var(--rail-picks)"

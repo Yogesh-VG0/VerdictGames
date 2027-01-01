@@ -5,7 +5,7 @@ import Pagination from '@/components/ui/Pagination';
 import { useCollectionLocation } from '@/hooks/useCollectionLocation';
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
-import { getGlobalReviews, getTopRated, getSteamReviews, searchGames, getAllEditorialReviews } from "@/lib/api";
+import { getGlobalReviews, getTopRated, getSteamReviews, suggestGames, getAllEditorialReviews } from "@/lib/api";
 import type { SteamPlayerReview } from "@/lib/api";
 import ReviewCard from "@/components/ReviewCard";
 import FilterChips from "@/components/ui/FilterChips";
@@ -63,7 +63,15 @@ export default function ReviewsPage() {
   const { user } = useAuth();
   const { params, page, navigate } = useCollectionLocation();
   const tab = params.get('source');
-  const source = tab === 'community' || tab === 'steam' ? tab : 'editorial';
+  // Open on a source that has something to read. Editorial comes first once
+  // reviews exist. An explicit choice in the address always wins.
+  const editorialQuery = useQuery({
+    queryKey: ["allEditorialReviews", tab && tab !== 'editorial' ? 1 : page],
+    queryFn: () => getAllEditorialReviews(tab && tab !== 'editorial' ? 1 : page),
+    staleTime: 60 * 60 * 1000,
+  });
+  const noEditorial = editorialQuery.isSuccess && editorialQuery.data.total === 0;
+  const source = tab === 'community' || tab === 'steam' ? tab : noEditorial && !tab ? 'steam' : 'editorial';
   const sort = params.get('sort') === 'helpful' ? 'helpful' : 'newest';
   const platform: Platform | 'All' = PLATFORM_FILTER_OPTIONS.find(o=>o.value === params.get('platform'))?.value ?? 'All';
   const turnPage = (page: number) => navigate({ page },true);
@@ -85,14 +93,14 @@ export default function ReviewsPage() {
     && debouncedSteamQuery === steamGameQuery.trim();
   const suggestionsQuery = useQuery({
     queryKey: ["gameSuggestions", suggest ? debouncedSteamQuery : null],
-    queryFn: ({ signal }) => searchGames({ query: debouncedSteamQuery, page: 1 }, signal),
+    queryFn: ({ signal }) => suggestGames(debouncedSteamQuery, signal),
     retry: false,
     enabled: suggest,
     staleTime: 30_000,
   });
 
   const suggestions = suggest
-    ? exactTitlesFirst(suggestionsQuery.data?.items ?? [], debouncedSteamQuery) : [];
+    ? exactTitlesFirst(suggestionsQuery.data ?? [], debouncedSteamQuery) : [];
 
   function selectSteamGame(game: Game) {
     setSteamGameQuery(game.title);
@@ -115,7 +123,7 @@ export default function ReviewsPage() {
   const { data: topGames } = useQuery({
     queryKey: ["topRatedPicks"],
     queryFn: () => getTopRated(6),
-    enabled: source === "community" && data?.items.length === 0,
+    enabled: source === "steam" && !steamGameSlug || source === "community" && data?.items.length === 0,
     staleTime: 60_000,
   });
 
@@ -126,13 +134,6 @@ export default function ReviewsPage() {
     staleTime: 30 * 60 * 1000,
   });
 
-  const editorialQuery = useQuery({
-    queryKey: ["allEditorialReviews", page],
-    queryFn: () => getAllEditorialReviews(page),
-    enabled: source === "editorial",
-    staleTime: 60 * 60 * 1000,
-  });
-
   return (
     <div className="max-w-[1400px] mx-auto px-4 py-6 space-y-6 overflow-x-hidden">
       <div className="space-y-1">
@@ -141,18 +142,18 @@ export default function ReviewsPage() {
           <GradientText text="Reviews" gradient="linear-gradient(90deg, #f43f5e 0%, #e879f9 25%, #c084fc 50%, #e879f9 75%, #f43f5e 100%)" />
         </h1>
         <p className="text-sm text-secondary">
-          Editorial verdicts, player thoughts, and Steam reviews.
+          Read what players say on Steam, or share your own take.
         </p>
       </div>
 
       {/* Source tabs */}
-      <div role="group" aria-label="Review sources" className="grid grid-cols-3 gap-1 sm:flex sm:gap-2">
+      <div role="group" aria-label="Review sources" className="grid auto-cols-fr grid-flow-col gap-1 sm:flex sm:gap-2">
         {([
           ["editorial", "Verdict", "Verdict Reviews"],
           ["community", "Player", "Player Thoughts"],
           ["steam", "Steam", "Steam Player Reviews"],
-        ] as const).map(([key, short, label]) => (
-          <button key={key} type="button" onClick={() => { if (key!==source) navigate({ source:key === 'editorial' ? null : key, page:1, sort:null, platform:null }); }} aria-label={label} aria-pressed={source === key}
+        ] as const).filter(([key]) => key !== 'editorial' || !noEditorial).map(([key, short, label]) => (
+          <button key={key} type="button" onClick={() => { if (key!==source) navigate({ source:key, page:1, sort:null, platform:null }); }} aria-label={label} aria-pressed={source === key}
             className={cn(
               "min-h-11 rounded-xl border px-1 text-sm font-medium transition-colors sm:px-4",
               source === key ? "bg-action text-action-foreground border-action"
@@ -342,6 +343,23 @@ export default function ReviewsPage() {
             </p>
           )}
 
+          {!steamGameSlug && !!topGames?.length && (
+            <section aria-label="Popular choices" className="pt-2">
+              <h2 className="mb-3 text-sm font-semibold">Or start with one of these</h2>
+              <div className="grid grid-cols-3 gap-3 sm:grid-cols-6">
+                {topGames.slice(0, 6).map(game => (
+                  <button key={game.id} type="button" onClick={() => selectSteamGame(game)}
+                    className="group min-w-0 rounded-xl text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
+                    <span className="relative block catalogue-poster-frame overflow-hidden rounded-xl bg-surface-2">
+                      <OrientedCardImage layout="portrait" image={game.coverImage ?? null} title={game.title} sizes="(max-width: 639px) 30vw, 200px" />
+                    </span>
+                    <span className="mt-2 line-clamp-2 text-sm font-medium group-hover:text-accent">{game.title}</span>
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
+
           {steamGameSlug && (
             <div className="space-y-3">
               {steamReviewsQuery.isLoading && (
@@ -472,7 +490,7 @@ export default function ReviewsPage() {
             </div>
           )}
 
-          {!steamGameSlug && (
+          {!steamGameSlug && !topGames?.length && (
             <div className="text-center py-10 rounded-xl border border-dashed border-border text-secondary text-sm">
               Search for a game above to see its Steam player reviews.
             </div>

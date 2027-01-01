@@ -24,4 +24,15 @@ describe('forgiving title search', () => {
   it('returns nothing for noise', () => {
     for (const query of ['zzzzqq', '%', 'a', 'the of', '']) expect(find(query)).toEqual([]);
   });
+  it('reads initials and numbers without a nickname list', () => {
+    const titles = ['god-of-war', 'horizon-zero-dawn', 'persona-5-royal', 'call-of-duty-modern-warfare-2', 'final-fantasy-xiv',
+      'final-fantasy-vii', 'tom-clancys-rainbow-six-siege', 'elden-ring', 'hollow-knight', 'ib', 'the-last-of-us-part-i', 'assassins-creed-valhalla', 'schedule-i']
+      .map((slug, i) => ({ id: String(i), slug }));
+    const first = (query: string) => matchTitles(titles, query)[0]?.slug;
+    for (const [query, slug] of [['gow', 'god-of-war'], ['hzd', 'horizon-zero-dawn'], ['p5r', 'persona-5-royal'], ['mw2', 'call-of-duty-modern-warfare-2'],
+      ['ffxiv', 'final-fantasy-xiv'], ['ff14', 'final-fantasy-xiv'], ['r6', 'tom-clancys-rainbow-six-siege'], ['elden rng', 'elden-ring'],
+      ['hollow nite', 'hollow-knight'], ['ib', 'ib'], ['ac valhalla', 'assassins-creed-valhalla'], ['schedule 1', 'schedule-i'], ['schedule i', 'schedule-i']]) expect(first(query), query).toBe(slug);
+    expect(first('zz')).toBeUndefined();
+    expect(first('xq9')).toBeUndefined();
+  });
 });

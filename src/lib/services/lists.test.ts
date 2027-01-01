@@ -24,10 +24,10 @@ function client(errorTable = '', empty = false, managed = true) {
 }
 describe('collection summary contracts',()=>{
   afterEach(()=>vi.restoreAllMocks());
-  it('keeps a full visible game count while transferring only four thumbnail records',async()=>{
+  it('keeps a full visible game count while transferring only six thumbnail records',async()=>{
     const {db,calls}=client();const result=await readListSummaries(db,1);
     expect(result.items[0].gameCount).toBe(8);
-    expect(result.items[0].games).toHaveLength(4);
+    expect(result.items[0].games).toHaveLength(6);
     expect(result.items[0].games[0]).toEqual({id:'0',title:'Game 0',slug:'game-0',coverImage:'poster-0.jpg'});
     expect(calls).toEqual(['lists','list_items','games']);
     expect(JSON.stringify(result)).not.toContain('full long description');

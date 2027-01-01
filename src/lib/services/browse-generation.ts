@@ -45,7 +45,7 @@ export function generateBrowseOrder(games: BrowseInput[], observedAt: number) {
         break;
       case 'upcoming':
         items = eligible.filter(row => row.release_date && row.release_date > today || pending.has(row.release_status ?? '') ||
-          row.explore_early_access || knownUpcoming.has(row.slug))
+          (row.explore_early_access && !released.has(row.release_status ?? '')) || knownUpcoming.has(row.slug))
           .sort((a, b) => recentRelease(b, a) || byId(a, b));
         break;
       case 'top-rated':

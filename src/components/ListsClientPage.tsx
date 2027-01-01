@@ -11,6 +11,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { OrientedCardImage } from "@/components/CatalogueCardArtwork";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { ListPlus, Loader2, BookOpen } from "lucide-react";
+import { leadSpan } from '@/components/RowEnd';
 import GradientText from "@/components/ui/GradientText";
 
 
@@ -52,10 +53,11 @@ export default function ListsPage({ initialData }: { initialData?: ListSummaries
     <div className="max-w-[1400px] mx-auto px-4 py-6 space-y-6 overflow-x-hidden">
       <div className="space-y-1"
       >
-        <h1 className="text-2xl font-bold text-foreground flex items-center gap-3">
+        <h1 className="text-2xl sm:text-3xl font-bold text-foreground flex items-center gap-3">
           <BookOpen className="w-6 h-6 text-emerald-500" />
           <GradientText text="Game Lists" gradient="linear-gradient(90deg, #10b981 0%, #34d399 25%, #6ee7b7 50%, #34d399 75%, #10b981 100%)" />
         </h1>
+        <p className="text-sm text-secondary">Short collections for a mood, a genre or a game night.</p>
       </div>
 
       {/* Tabs */}
@@ -99,23 +101,24 @@ export default function ListsPage({ initialData }: { initialData?: ListSummaries
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4"
         >
           {displayLists.map((list, index) => (
-            <div key={list.id}>
+            <div key={list.id} className={index === 0 ? leadSpan(displayLists.length).cell : undefined}>
               <Link
                 href={list.isPublic===false?`/library/lists/${list.slug}`:`/lists/${list.slug}`}
                 prefetch={false}
-                className="group h-full rounded-2xl border border-border bg-surface overflow-hidden hover:border-border-hover hover:shadow-lg hover:shadow-accent/5 transition-all duration-300 block"
+                className={"group h-full rounded-2xl border border-border bg-surface overflow-hidden hover:border-border-hover hover:shadow-lg hover:shadow-accent/5 transition-all duration-300 block" + (index === 0 ? " " + leadSpan(displayLists.length).card : "")}
               >
-                <div className="relative aspect-[3/1] overflow-hidden">
+                <div className={"relative aspect-[3/1] overflow-hidden" + (index === 0 && leadSpan(displayLists.length).card ? " sm:min-w-0 sm:flex-1" : "")}>
                   <div className="flex size-full justify-center gap-0.5 bg-surface-2">
-                    {(list.games.length ? list.games.slice(0, 4) : [list]).map(game => (
-                      <div key={game.id} className="catalogue-poster-frame relative h-full min-w-0 overflow-hidden">
+                    {(list.games.length ? list.games.slice(0, index === 0 && leadSpan(displayLists.length).card ? 6 : 4) : [list]).map((game, place) => (
+                      <div key={game.id} className={"catalogue-poster-frame relative h-full min-w-0 overflow-hidden" +
+                        (place > 3 ? leadSpan(displayLists.length).card.includes('lg:block') ? " max-sm:hidden lg:hidden" : leadSpan(displayLists.length).card.startsWith('lg') ? " max-lg:hidden" : " max-sm:hidden" : "")}>
                         <OrientedCardImage image={game.coverImage ?? null} title={game.title}
                           layout="portrait" priority={index === 0} sizes="(max-width: 640px) 25vw, (max-width: 1024px) 12vw, 9vw" />
                       </div>
                     ))}
                   </div>
                 </div>
-                <div className="p-4 space-y-2 sm:p-5">
+                <div className={"p-4 space-y-2 sm:p-5" + (index === 0 && leadSpan(displayLists.length).card ? " sm:min-w-0 sm:flex-1 sm:self-center" : "")}>
                   <div className="flex items-center justify-between gap-2 text-xs font-medium">
                     <span className="text-accent">{list.isPublic === false ? 'Private' : list.isSystemManaged ? 'Editorial' : 'Community'}</span>
                     <span className="tabular-nums text-secondary">{list.gameCount} {list.gameCount === 1 ? "game" : "games"}</span>
@@ -123,10 +126,6 @@ export default function ListsPage({ initialData }: { initialData?: ListSummaries
                   <h2 className="text-lg font-bold leading-snug [overflow-wrap:anywhere] text-foreground group-hover:text-accent transition-colors">
                     {list.title}
                   </h2>
-                  {list.isSystemManaged && list.tags?.some(tag => tag.toLowerCase() !== "editorial") && (
-                    <p className="truncate text-xs font-medium text-secondary">{list.tags.filter(tag => tag.toLowerCase() !== "editorial").slice(0,3)
-                      .map(tag => tag.replaceAll("-", " ")).join(' · ')}</p>
-                  )}
                   {list.description?.trim() && (
                     <p className="text-sm leading-relaxed text-secondary line-clamp-2">{list.description}</p>
                   )}

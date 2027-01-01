@@ -11,7 +11,7 @@ export default function ThemeToggle() {
   // The browser bar follows the theme chosen here, not only the device setting.
   useEffect(() => {
     document.querySelectorAll('meta[name="theme-color"]').forEach(meta =>
-      meta.setAttribute("content", theme === "dark" ? "#08080b" : "#f8fafc"));
+      meta.setAttribute("content", theme === "dark" ? "#08080b" : "#e9ecf6"));
   }, [theme]);
 
   return (

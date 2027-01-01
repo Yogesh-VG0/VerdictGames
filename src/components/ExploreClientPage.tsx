@@ -1,5 +1,6 @@
 "use client";
 
+import RowEnd from '@/components/RowEnd';
 import { observeUtcDay, utcDay } from '@/lib/utils/utc-day';
 import { rawgRatingEvidence } from "@/lib/utils/preview-evidence";
 
@@ -265,7 +266,7 @@ export default function ExplorePage({ initialDay, initialData, initialKey = '', 
             {years && <YearSelector years={years} year={pending.year} currentYear={currentYear} onChange={year => choose({ year })} />}
           </Suspense>
         </div>}
-        <div className="grid gap-2"><label htmlFor="explore-platform" className="text-xs text-secondary">Platform</label><SortDropdown id="explore-platform" selected={pending.platform} onChange={value => choose({ platform: value })} options={['', ...EXPLORE_PLATFORMS].map(value => ({ label: value || 'All platforms', value }))} /></div>
+        <div className="grid gap-2"><label htmlFor="explore-platform" className="text-xs text-secondary">Platform</label><SortDropdown id="explore-platform" selected={pending.platform} onChange={value => choose({ platform: value })} options={['', ...EXPLORE_PLATFORMS].filter(value => !value || value === pending.platform || !data?.platforms?.length || data.platforms.includes(value)).map(value => ({ label: value || 'All platforms', value }))} /></div>
         {filterCount > 0 && <button type="button" className="hidden h-11 lg:block px-3 text-sm text-accent underline" onClick={() => choose(defaults)}>Clear all</button>}
       </div>
       </DiscoverySidebar>
@@ -295,7 +296,8 @@ export default function ExplorePage({ initialDay, initialData, initialKey = '', 
         ) : data?.items.length === 0 ? (
           <div className="col-span-full py-16 text-center">
             <Gamepad2 className="w-12 h-12 text-tertiary mx-auto mb-3" />
-            <p className="text-secondary">{page > 1 && data.count > 0 ? "You have reached the end of these results." : data.degraded ? "Results are unavailable for these filters right now." : "No games match these filters."}</p>
+            <p className="text-secondary">{page > 1 && data.count > 0 ? "You have reached the end of these results." : platform ? `Nothing here for ${platform} yet.` : data.degraded ? "Results are unavailable for these filters right now." : "No games match these filters."}</p>
+            {platform && <button type="button" onClick={() => updateFilters({ platform: '' })} className="mt-3 min-h-11 rounded-xl bg-accent px-4 text-sm font-semibold text-accent-foreground">Show every platform</button>}
           </div>
         ) : (
           data?.items.map((game, i) => (
@@ -312,6 +314,10 @@ export default function ExplorePage({ initialDay, initialData, initialKey = '', 
             />
           ))
         )}
+        {data && !isPending && !compact && data.items.length > 0 && offset + data.items.length >= data.count && <RowEnd count={data.items.length}
+          {...(activeTab === 'best-of-year' ? { title: 'Planning ahead?', href: '/calendar', label: 'Open the release calendar' }
+            : activeTab === 'recent' ? { title: 'Waiting for something new?', href: '/explore?type=best-of-year', label: 'See what’s coming soon' }
+            : { title: 'You’ve reached the end.', href: '/search', label: 'Browse all games' })} />}
       </div>
 
       {/* Pagination — Keep the page cap aligned with the API */}

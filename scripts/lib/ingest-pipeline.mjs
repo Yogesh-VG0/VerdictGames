@@ -1,6 +1,6 @@
 import { normalizePlatform } from '../../src/lib/utils/platform.ts';
 import { importMetadata } from '../../src/lib/external/import-metadata.mjs';
-import { canonicalProviderTitle } from '../../src/lib/utils/provider-title.mjs';
+import { canonicalProviderTitle, normalizeMixedTitle } from '../../src/lib/utils/provider-title.mjs';
 import { admissionFailure, confirmedIgdb, preserveRefreshEvidence } from '../../src/lib/external/catalogue-observation.mjs';
 import { steamListingIds, steamOffer } from "../../src/lib/external/steam-listing.mjs";
 /**
@@ -470,7 +470,7 @@ export async function ingestGameDirect(sql, query, options = {}) {
   const best = search.results.reduce((b, c) => sc(c) > sc(b) ? c : b, search.results[0]);
   if (!rawgDetail && sc(best) < 30) return { success: false, deferCode: 'rawg-uncertain', gameId: null, slug: null, title: best?.name ?? null, rawgId: best?.id ?? null, message: `No confident match for "${query}".`, alreadyExisted: false };
 
-  const slug = slugify(best.name);
+  const slug = slugify(normalizeMixedTitle(best.name));
   if (BLOCKED.has(slug) || isReviewedSoftware({ name: best.name, id: best.id, slug })) return { success: false, deferCode: 'excluded-title', gameId: null, slug: null, title: best.name, rawgId: best.id, message: `"${slug}" is blocklisted.`, alreadyExisted: false };
 
   // ── 3. Check existence ──

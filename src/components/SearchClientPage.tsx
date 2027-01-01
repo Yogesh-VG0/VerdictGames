@@ -17,6 +17,7 @@ import { m as motion, AnimatePresence } from "framer-motion";
 import { Calendar, Clock, ExternalLink, Flame, Gamepad2, Gift, RotateCcw, Search as SearchIcon, Shuffle, Sparkles, Tag, Trophy } from "lucide-react";
 
 import GameGrid from "@/components/GameGrid";
+import RowEnd from '@/components/RowEnd';
 import GameCard, { GameListHeading } from "@/components/GameCard";
 import GXDealCard from "@/components/GXDealCard";
 import SectionHeader from "@/components/SectionHeader";
@@ -27,7 +28,7 @@ import { PLATFORM_FILTER_OPTIONS } from "@/components/ui/PlatformIcon";
 import { searchGames, getGXDeals, getGXFreeToPlay, getGXTopGames } from "@/lib/api";
 import type { ChartFilters } from "@/lib/types";
 import { chartFilters, chartFields } from "@/lib/utils/chart-filters.mjs";
-import { CHART_SORTS, chartFor, ACTIVITY_MODES, TOP_RATED_DESCRIPTION, BROWSE_QUERY_EVENT, buildSearchApiPath, buildSearchPagePath, DISCOVERY_MODES, discoveryScopeError,
+import { chartFor, ACTIVITY_MODES, TOP_RATED_DESCRIPTION, BROWSE_QUERY_EVENT, buildSearchApiPath, buildSearchPagePath, DISCOVERY_MODES, discoveryScopeError,
   hasDiscoveryScope, MINIMUM_REVIEW_COUNTS, normalizeSearchGamesState, parseSearchPageState, SEARCH_GENRE_OPTIONS,
   SITE_SEARCH_EVENT, searchGamesStateToFilters, type ActivityMode, type SearchBrowseTab, type SearchPageState } from "@/lib/search";
 import type { BrowseCard } from "@/lib/ui/homepage-props";
@@ -44,6 +45,23 @@ const GX_QUERY_STALE_TIME = 5 * 60 * 1000;
 const MONETIZATION_OPTIONS = ["All", "Free", "Paid"] as const;
 const RESET_FILTERS_LABEL = "Reset filters";
 const RESET_FILTERS_BUTTON_CLASS = "inline-flex items-center gap-1.5 px-4 py-2 text-sm text-accent border border-accent rounded-full hover:bg-accent/10 transition-colors";
+
+// Six clear choices. Older addresses keep working: an order that is no longer
+// offered still shows its own name while it is in use.
+function browseSorts(sort: SortOption, searching: boolean): { label: string; value: SortOption }[] {
+  const charts = process.env.NEXT_PUBLIC_VERDICT_CHARTS === '1';
+  const offered: { label: string; value: SortOption }[] = [
+    { label: searching ? 'Relevance' : 'Most popular', value: 'relevance' },
+    ...(charts ? [{ label: 'Top rated', value: 'highest-rated' as const }] : []),
+    { label: 'Most played now', value: 'trending' },
+    { label: 'Newest releases', value: 'newest' },
+    { label: 'Coming soon', value: 'upcoming' },
+    ...(charts ? [{ label: 'Hidden gems', value: 'hidden-gems' as const }] : []),
+  ];
+  const earlier: Partial<Record<SortOption, string>> = { 'recently-added': 'Recently added', 'top-rated': 'Verdict Picks',
+    'most-reviewed': 'Most reviewed', 'catalogue-rank': 'Top rated', 'highest-rated': 'Top rated', 'hidden-gems': 'Hidden gems' };
+  return offered.some(option => option.value === sort) ? offered : [...offered, { label: earlier[sort] ?? sort, value: sort }];
+}
 
 function getSearchPageHeader(browseTab: SearchBrowseTab, freeSubTab: FreeSubTab, sort: SortOption, activity: ActivityMode) {
   if (browseTab === "deals") {
@@ -589,16 +607,7 @@ function SearchClientPageContent({
               id={id}
               className={className}
               name="sort"
-              options={[
-                { label: query.trim() ? "Relevance" : "Most popular", value: "relevance" as SortOption },
-                { label: "Newest Released", value: "newest" as SortOption },
-                { label: "Upcoming", value: "upcoming" as SortOption },
-                { label: "Recently Added", value: "recently-added" as SortOption },
-                { label: "Verdict Picks", value: "top-rated" as SortOption },
-                { label: "Player activity", value: "trending" as SortOption },
-                ...(process.env.NEXT_PUBLIC_VERDICT_CHARTS === '1' ? CHART_SORTS : CHART_SORTS.filter(chart => chart.value === sort)),
-                ...(minReviews || mode ? [{ label: 'Catalogue Rank', value: 'catalogue-rank' as const }] : []),
-              ]}
+              options={browseSorts(sort, Boolean(query.trim()))}
               selected={sort}
               onChange={(value) => {
                 if (!chartFor(value) && value !== 'catalogue-rank') {
@@ -962,7 +971,10 @@ function SearchClientPageContent({
                       </ol>
                     </div>
                   </>
-                ) : <GameGrid games={games} columns={5} className="vg-game-grid motion-safe:transition-opacity duration-200" />}
+                ) : <GameGrid games={games} columns={5} className="vg-game-grid motion-safe:transition-opacity duration-200"
+                  end={!data?.hasMore && !isResultsRefreshing && <RowEnd count={games.length}
+                    title={query.trim() ? 'Not the game you had in mind?' : activeGameFilters ? 'That’s everything in this selection.' : 'You’ve reached the end.'}
+                    href="/search" label="Browse all games" />} />}
               </div>
 
               {discoveryPagination}
@@ -1066,7 +1078,8 @@ function SearchClientPageContent({
               ))}
             </div>
           ) : filteredDeals.length > 0 ? (
-            <FeedGrid key={JSON.stringify([gxStore,dealsGenre,dealsSortMode])} total={filteredDeals.length}>{offset => <>
+            <FeedGrid key={JSON.stringify([gxStore,dealsGenre,dealsSortMode])} total={filteredDeals.length}
+              end={{title:'Looking for something free?',href:'/search?tab=free',label:'See free games'}}>{offset => <>
               {filteredDeals.slice(offset,offset+24).map((deal, index) => (
                 <motion.div
                   key={deal.id}
@@ -1124,7 +1137,8 @@ function SearchClientPageContent({
                   ))}
                 </div>
               ) : filteredFreeGames.length > 0 ? (
-                <FeedGrid key={JSON.stringify([freeGenre])} total={filteredFreeGames.length}>{offset => <>
+                <FeedGrid key={JSON.stringify([freeGenre])} total={filteredFreeGames.length}
+                  end={{title:'There are more in the catalogue.',href:'/search?monetization=Free',label:'See every free game'}}>{offset => <>
                   {filteredFreeGames.slice(offset,offset+24).map((game, index) => {
                     const gameHref = game.gameSlug ? `/game/${game.gameSlug}` : null;
                     const artwork = (
@@ -1230,7 +1244,8 @@ function SearchClientPageContent({
                   ))}
                 </div>
               ) : filteredSubscriptionGames.length > 0 ? (
-                <FeedGrid key={JSON.stringify([subscriptionGenre,gxService])} total={filteredSubscriptionGames.length}>{offset => <>
+                <FeedGrid key={JSON.stringify([subscriptionGenre,gxService])} total={filteredSubscriptionGames.length}
+                  end={{title:'Prefer to own it?',href:'/search?tab=deals',label:'See current deals'}}>{offset => <>
                   {filteredSubscriptionGames.slice(offset,offset+24).map((game, index) => {
                     const gameHref = game.gameSlug ? `/game/${game.gameSlug}` : null;
                     const artwork = (
@@ -1346,13 +1361,14 @@ function SearchClientPageContent({
 // Two badges and a button label must fit a phone-width card.
 const shortService = (name: string) => name.replace(/^PlayStation Plus$/, 'PS Plus');
 
-function FeedGrid({total,children}:{total:number;children:(offset:number)=>React.ReactNode}) {
+function FeedGrid({total,children,end}:{total:number;children:(offset:number)=>React.ReactNode;end:{title:string;href:string;label:string}}) {
   const [requested,setPage]=useState(1);
   const pages=Math.ceil(total/24);
   const page=Math.min(requested,pages);
   const ref=useRef<HTMLDivElement>(null);
   return <>
-    <div ref={ref} className="vg-game-grid scroll-mt-24">{children((page-1)*24)}</div>
+    <div ref={ref} className="vg-game-grid scroll-mt-24">{children((page-1)*24)}
+      {page===pages && <RowEnd count={total-(page-1)*24} {...end} />}</div>
     <Pagination currentPage={page} totalPages={pages} onPageChange={n=>{
       setPage(n);
       ref.current?.scrollIntoView({block:'start',behavior:preferredScrollBehavior()});

@@ -160,6 +160,9 @@ export async function loadExplore(type: RawgListType, page = 1, pageSize = 24, y
   }
 }
 
+const offeredPlatforms = (lists: readonly string[][]) =>
+  [...new Set(lists.flat().map(name => name === 'Xbox Series S/X' ? 'Xbox Series X|S' : name))].sort();
+
 async function queryExplore(type: RawgListType, page = 1, pageSize = 24, year = new Date().getUTCFullYear() - 1, genre = 'action', sort: ExploreSort = defaultExploreSort(type), platform = '', onTiming?: (phase: ExplorePhase, milliseconds: number) => void, options?: { snapshotOnly?: boolean; publishedOnly?: boolean; releaseMonth?: string; calendar?: boolean; dateBrowse?: boolean },deadline=Infinity): Promise<RawgListResponse> {
   const communityDefault = (type === 'all-time' || type === 'popular-in-year') && sort === 'default';
   if (!options?.snapshotOnly && !options?.calendar &&
@@ -271,8 +274,7 @@ async function queryExplore(type: RawgListType, page = 1, pageSize = 24, year = 
       };
       const safeUpcoming = eligibleUpcoming.filter(item => isPrimaryDiscoveryGame({title:item.name,description:''})
         && visibleCatalogueGame({slug:byId.get(item.id)?.slug || item.slug})
-        && /^[a-z0-9-]{1,100}$/i.test(byId.get(item.id)?.slug || item.slug)
-        && (!platform || upcomingPlatforms(item).some(name => name === platform || platform === 'Xbox Series X|S' && name === 'Xbox Series S/X')));
+        && /^[a-z0-9-]{1,100}$/i.test(byId.get(item.id)?.slug || item.slug));
       const identity = (item: typeof safeUpcoming[number]) => ({ title: item.name, igdbId: byId.get(item.id)?.igdb_id });
       const evidence = !options?.calendar ? () => undefined : await readReleaseTimings(safeUpcoming.map(identity), options?.calendar, () => { if (options?.calendar) matchesUnavailable = true; });
       const releaseTimings = new Map(safeUpcoming.map(item => {
@@ -317,7 +319,7 @@ async function queryExplore(type: RawgListType, page = 1, pageSize = 24, year = 
         // Pick the same representative for a shared identity in every sort.
         .sort((a, b) => demand(b) - demand(a) || a.slug.localeCompare(b.slug) || a.id - b.id);
       const identities = new Set<string>();
-      const representatives = ordered.filter(item => {
+      const listed = ordered.filter(item => {
         const local = byId.get(item.id);
         const keys = [`slug:${local?.slug || item.slug}`, `title:${normalizeTitle(local?.title || item.name)}`];
         const reviewed = reviewedUpcomingArtwork(item.id,item.name);
@@ -327,6 +329,9 @@ async function queryExplore(type: RawgListType, page = 1, pageSize = 24, year = 
         for (const key of keys) identities.add(key);
         return true;
       });
+      // Filter last, so the menu can offer exactly the platforms this list has.
+      const representatives = listed.filter(item => !platform || upcomingPlatforms(item).some(name =>
+        name === platform || platform === 'Xbox Series X|S' && name === 'Xbox Series S/X'));
       // Keep one edition per identity before ordering. Missing counts do not
       // represent zero demand and cannot earn a position on this chart.
       const distinct = sort === 'want-to-play'
@@ -388,7 +393,7 @@ async function queryExplore(type: RawgListType, page = 1, pageSize = 24, year = 
         wantToPlay: representatives.some(item => wants(item) > 0),
         distinct: representatives.some(item => wants(item) !== count(item.added)),
       };
-      return {interestMetrics,items:mapped,count:distinct.length,page,pageSize,hasNext:page*pageSize<distinct.length,source:'rawg',
+      return {interestMetrics,platforms:offeredPlatforms(listed.map(upcomingPlatforms)),items:mapped,count:distinct.length,page,pageSize,hasNext:page*pageSize<distinct.length,source:'rawg',
         fetchedAt:response.fetchedAt,degraded:matchesUnavailable || !response.complete || Date.now()-Date.parse(response.fetchedAt)>43200_000,
         ...(matchesUnavailable ? {notice:'Some catalogue details are temporarily unavailable. Showing upcoming provider records.'} : {}),
         definition:sort === 'want-to-play'
@@ -472,11 +477,12 @@ async function queryExplore(type: RawgListType, page = 1, pageSize = 24, year = 
   items = sortExploreItems(items, 'default', type);
   if (type === 'genre' && sort === 'rating') items = items.filter(item => item.ratingsCount >= 100);
   if (type === 'all-time') items = items.slice(0, 250).map((item, index) => ({ ...item, rank: index + 1 }));
+  const platforms = offeredPlatforms(items.map(item => item.platforms));
   if (platform) items = items.filter(item => item.platforms.some(name => name === platform || platform === 'Xbox Series X|S' && name === 'Xbox Series S/X'));
   if (type !== 'all-time' && sort !== 'confirmed' && sort !== 'with-early-access') items = sortExploreItems(items, sort, type);
   const offset = (page - 1) * pageSize;
   const visible = items.slice(offset, offset + pageSize);
-  return { count: items.length, page, pageSize, hasNext: offset + pageSize < items.length, items: visible, source, fetchedAt,
+  return { platforms, count: items.length, page, pageSize, hasNext: offset + pageSize < items.length, items: visible, source, fetchedAt,
     degraded: type === 'best-of-year',
     ...(type === 'best-of-year' && ['default','popular','confirmed','with-early-access'].includes(sort)
       ? { fallbackOrder: 'reviews', definition: 'Saved upcoming games ordered by review count. Review volume does not measure wishlists.' }

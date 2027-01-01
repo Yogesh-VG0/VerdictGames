@@ -50,7 +50,7 @@ await Promise.all(
           const input = main.getByRole('combobox').nth(i);
           await input.fill(title);
           const first = main.getByRole('option').first();
-          await first.getByText(title, { exact: true }).waitFor();
+          await first.getByText(title, { exact: true }).and(p.locator(':not([aria-hidden=true])')).waitFor();
           await input.press('ArrowDown');
           assert.equal(await input.getAttribute('aria-activedescendant'), await first.getAttribute('id'));
           await input.press('Enter');
@@ -118,10 +118,12 @@ await Promise.all(
           await sort.selectOption(v);
           assert.equal(await sort.inputValue(), v);
         });
-      for (const name of ['Steam Player Reviews', 'Verdict Reviews'])
+      for (const name of ['Steam Player Reviews', 'Player Thoughts'])
         await check(name, () => press(button(name)));
       await go('/calendar');
       await check('Calendar day keyboard disclosure', async () => {
+        // Posters are the default. Day headings belong to the list.
+        await main.getByRole('group', { name: 'Results layout' }).getByRole('button', { name: 'List', exact: true }).click();
         const day = main.locator('button[aria-controls^="calendar-day-"]').first();
         await day.focus();
         const id = await day.getAttribute('aria-controls');
@@ -162,7 +164,7 @@ await Promise.all(
           await p.setViewportSize(viewport);
         }
       });
-      const current = new Date().toISOString().slice(0,7);
+      // Explicit month navigation pins even the current month for Back and shared links.
       const months = await main.locator('button[data-active]').all();
       assert.equal(months.length,12);
       for (const option of months) {
@@ -173,7 +175,7 @@ await Promise.all(
           const d = new Date(month + ' 1, ' + year + ' UTC');
           assert.equal(name,month.slice(0,3)+" '"+year.slice(-2));
           const target = d.toISOString().slice(0,7);
-          assert.equal(new URL(p.url()).searchParams.get('month'), target === current ? null : target);
+          assert.equal(new URL(p.url()).searchParams.get('month'), target);
         });
       }
       for (const option of await main

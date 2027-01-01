@@ -171,7 +171,7 @@ const SEARCH_NICKNAMES: Record<string, string> = {
   rdr2: 'Red Dead Redemption 2', rdr: 'Red Dead Redemption', botw: 'Breath of the Wild', totk: 'Tears of the Kingdom',
   tlou: 'The Last of Us', tlou2: 'The Last of Us Part II', cod: 'Call of Duty', lol: 'League of Legends', poe: 'Path of Exile',
   poe2: 'Path of Exile 2', dbd: 'Dead by Daylight', bg3: "Baldur's Gate 3", tf2: 'Team Fortress 2', l4d2: 'Left 4 Dead 2',
-  hl2: 'Half-Life 2', cp2077: 'Cyberpunk 2077', nfs: 'Need for Speed', kcd2: 'Kingdom Come Deliverance II', e33: 'Clair Obscur',
+  hl2: 'Half-Life 2', cp2077: 'Cyberpunk 2077', nfs: 'Need for Speed', kcd2: 'Kingdom Come Deliverance II', e33: 'Clair Obscur', ow: 'Overwatch', ow2: 'Overwatch 2', hots: 'Heroes of the Storm',
 };
 
 export function expandGameSearchAlias(query: string): string {

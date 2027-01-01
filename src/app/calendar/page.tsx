@@ -1,4 +1,4 @@
-import { EventRows } from '@/components/CalendarPreview';
+import { EventCards } from '@/components/CalendarPreview';
 import { calendarEvents } from '@/lib/services/calendar-events';
 import Link from "next/link";
 import { calendarFacet } from "@/lib/utils/calendar-metadata";
@@ -69,9 +69,18 @@ export default async function CalendarPage({ searchParams }: CalendarPageProps) 
     const upcoming=items.filter(item=>(item.end??item.start)>=now.getTime());
     const past=items.filter(item=>(item.end??item.start)<now.getTime()).reverse();
     return <>{tabs}<div className="mx-auto max-w-[1400px] px-4 pb-8 lg:px-6">
-      {!items.length && <p>No events in the saved schedule.</p>}
-      {([[upcoming,'Upcoming'],[past,'Past']] as const).map(([rows,name])=>rows.length>0 &&
-        <section key={name} className="mb-8"><h2 className="py-3 font-bold">{name} events · {rows.length}</h2><EventRows items={rows}/></section>)}
+      {upcoming.length ? <section className="mb-8">
+        <h2 className="py-4 text-lg font-semibold">Coming up <span className="text-sm font-normal text-secondary">{upcoming.length}</span></h2>
+        <EventCards items={upcoming} now={now.getTime()}/>
+      </section> : <div className="my-6 rounded-2xl border border-border bg-surface p-8 text-center">
+        <p className="font-semibold">No showcases are scheduled right now</p>
+        <p className="mt-1 text-sm text-secondary">New dates appear here as organisers announce them.</p>
+        <Link prefetch={false} href="/calendar?view=releases" className="mt-3 inline-flex min-h-11 items-center font-semibold text-accent">See game releases</Link>
+      </div>}
+      {past.length>0 && <details className="mb-8" open={!upcoming.length}>
+        <summary className="w-fit cursor-pointer py-3 text-lg font-semibold focus-visible:outline-2 focus-visible:outline-accent">Past events <span className="text-sm font-normal text-secondary">{past.length}</span></summary>
+        <div className="pt-2"><EventCards items={past} now={now.getTime()}/></div>
+      </details>}
     </div></>;
   }
   const initialMonthData = range ? await loadReleaseWindow(range,now,month=>loadCalendarMonth(month,200)) : await loadCalendarMonth(state.month).catch(() => ({
@@ -96,5 +105,5 @@ export default async function CalendarPage({ searchParams }: CalendarPageProps) 
   }
   const { platform, future } = calendarFilters(params);
   return <>{tabs}<CalendarClientPage releasesOnly={releasesOnly} showcases={await events} weekly={weekly} serverFacet={calendarFacet(resolvedSearchParams) || state.hadInvalidMonth} range={range} initialMonth={range ? currentMonth : state.month} initialPlatform={platform} initialFuture={range==='last30' ? false : future}
-    initialSelection={eventSelection(params)} initialView={calendarView(resolvedSearchParams?.status)} initialMonthData={initialMonthData} today={today} currentMonth={currentMonth} /></>;
+    initialSelection={eventSelection(params)} initialView={calendarView(resolvedSearchParams?.status)} initialMonthData={initialMonthData} today={today} currentMonth={currentMonth} now={now.getTime()} /></>;
 }
