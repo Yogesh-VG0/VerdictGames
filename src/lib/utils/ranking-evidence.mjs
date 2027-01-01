@@ -1,10 +1,13 @@
+import totals from './reviewed-ranking-counts.mjs';
 import pending from './ranking-holds.mjs';
 // The displayed Verdict score is immutable. Only the position is estimated.
 const count = v => Number.isSafeInteger(v) && v>0 ? v : 0;
 export function ratingEvidence(g) {
   if (g.steam_app_id) return count(g.steam_total_count);
-  const users = Math.max(count(g.igdb_rating_count),count(g.rawg_ratings_count),count(g.review_count));
-  const critics = Math.max(count(g.critic_source_count),count(g.igdb_critic_count));
+  const saved=totals.get(g.slug);
+  const match=saved && saved[0]===g.igdb_id && !g.steam_app_id;
+  const users = Math.max(count(g.igdb_rating_count ?? (match ? saved[1] : null)),count(g.rawg_ratings_count),count(g.review_count));
+  const critics = Math.max(count(g.critic_source_count),count(g.igdb_critic_count ?? (match ? saved[2] : null)));
   return users + 25 * Math.min(critics,100);
 }
 export function evidenceRank(g) {
