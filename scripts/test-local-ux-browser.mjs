@@ -141,7 +141,10 @@ try {
       await page.goto(base + '/', { waitUntil: 'domcontentloaded' });
       const logos = await page.locator('a[aria-label="Verdict.games home"] img').evaluateAll(images =>
         images.map(image => new URL(image.src).pathname));
-      assert.ok(logos.length && logos.every(path => path === '/icon-192.png'));
+      assert.ok(logos.length && logos.every(path => path === '/logo-88.webp'));
+      const logo=readFileSync(new URL('../public/logo-88.webp', import.meta.url));
+      assert.equal(logo.toString('ascii',8,12),'WEBP');
+      assert.ok(logo.length>0 && logo.length<=4096);
       await page.waitForFunction(() => {
         const image = document.querySelector('[aria-roledescription="carousel"] img');
         // Test the painted first frame before hydration, independent of
