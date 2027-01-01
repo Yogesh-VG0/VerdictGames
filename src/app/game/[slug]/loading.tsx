@@ -3,12 +3,14 @@ import { Skeleton } from "@/components/ui/Skeleton";
 export default function GameLoading() {
   return (
     <div className="space-y-0">
-      {/* Hero — matches h-[17.5rem] md:h-[60vh] md:min-h-[320px] md:max-h-[600px] */}
+      {/* Hero: same height, width and poster as the finished page, so nothing jumps */}
       <section className="relative">
-        <Skeleton className="w-full h-[17.5rem] md:h-[60vh] md:min-h-[320px] md:max-h-[600px] rounded-none" />
+        <Skeleton className="w-full h-[17.5rem] md:h-[clamp(20rem,48vh,32rem)] rounded-none" />
         {/* Overlay content at bottom */}
         <div className="absolute bottom-0 left-0 right-0">
-          <div className="max-w-6xl mx-auto px-4 pb-8 md:pb-12 space-y-3">
+          <div className="mx-auto flex max-w-[1400px] items-end gap-6 px-4 pb-4 md:pb-8">
+            <Skeleton className="game-poster catalogue-poster-frame hidden w-36 shrink-0 rounded-xl border border-white/15 md:block lg:w-44" />
+            <div className="min-w-0 space-y-3">
             <div className="flex gap-2">
               <Skeleton className="h-7 w-20 rounded-lg" />
               <Skeleton className="h-7 w-20 rounded-lg" />
@@ -20,6 +22,7 @@ export default function GameLoading() {
               <Skeleton className="h-6 w-20 rounded-full" />
               <Skeleton className="h-6 w-24 rounded-full" />
               <Skeleton className="h-6 w-16 rounded-full" />
+            </div>
             </div>
           </div>
         </div>

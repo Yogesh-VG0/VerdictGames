@@ -14,7 +14,7 @@ import Pagination, { PageLink } from "./ui/Pagination";
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import { m as motion, AnimatePresence } from "framer-motion";
-import { Calendar, Clock, ExternalLink, Flame, Gamepad2, Gift, RotateCcw, Search as SearchIcon, Sparkles, Tag, Trophy } from "lucide-react";
+import { Calendar, Clock, ExternalLink, Flame, Gamepad2, Gift, RotateCcw, Search as SearchIcon, Shuffle, Sparkles, Tag, Trophy } from "lucide-react";
 
 import GameGrid from "@/components/GameGrid";
 import GameCard, { GameListHeading } from "@/components/GameCard";
@@ -307,6 +307,24 @@ function SearchClientPageContent({
   const totalCount = data?.total ?? 0;
 
   const totalPages = Math.ceil(totalCount / (data?.pageSize ?? 24));
+  const [surprising, setSurprising] = useState(false);
+  // One ordinary results request. Stay near the top of the list so the pick
+  // is a game with real evidence, and fall back to the games already here.
+  async function surpriseMe() {
+    setSurprising(true);
+    let pool = games;
+    if (!discovery && totalPages > 1) {
+      const pick = 1 + Math.floor(Math.random() * Math.min(totalPages, 20));
+      try {
+        if (pick !== page) pool = (await searchGames({ ...filters, page: pick }, AbortSignal.timeout(4000))).items;
+      } catch { /* use the current page */ }
+    }
+    const choices = (pool.length ? pool : games).filter(game => !game.isPreview && game.slug);
+    const game = choices[Math.floor(Math.random() * choices.length)];
+    // Game pages are served as documents, as on every game card.
+    if (game) window.location.assign(new URL('/game/' + encodeURIComponent(game.slug), window.location.origin));
+    else setSurprising(false);
+  }
 
   const { data: dealsData, isLoading: dealsLoading, isError: dealsError, refetch: retryDeals } = useQuery({
     queryKey: ["gx-deals-browse"],
@@ -572,7 +590,7 @@ function SearchClientPageContent({
               className={className}
               name="sort"
               options={[
-                { label: query.trim() ? "Relevance" : "Default", value: "relevance" as SortOption },
+                { label: query.trim() ? "Relevance" : "Most popular", value: "relevance" as SortOption },
                 { label: "Newest Released", value: "newest" as SortOption },
                 { label: "Upcoming", value: "upcoming" as SortOption },
                 { label: "Recently Added", value: "recently-added" as SortOption },
@@ -912,7 +930,11 @@ function SearchClientPageContent({
                 {isResultsRefreshing && (
                   <div className="w-3.5 h-3.5 border-2 border-accent border-t-transparent rounded-full animate-spin" />
                 )}
-                <LayoutToggle compact={compact} onChange={chooseLayout} className="ml-auto hidden lg:flex" />
+                {!explore && <button type="button" onClick={() => void surpriseMe()} disabled={surprising}
+                  className="ml-auto inline-flex min-h-11 items-center gap-2 rounded-xl border border-control-border px-3 text-sm font-medium text-secondary hover:bg-surface-2 hover:text-foreground focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-60">
+                  <Shuffle size={16} aria-hidden="true" />{surprising ? 'Picking…' : 'Surprise me'}
+                </button>}
+                <LayoutToggle compact={compact} onChange={chooseLayout} className={cn("hidden lg:flex", explore && "ml-auto")} />
               </div>
               <div className="relative min-h-[260px]">
                 {compact ? (

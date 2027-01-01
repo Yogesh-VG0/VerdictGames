@@ -290,7 +290,7 @@ try {
             await filterSheet.getByRole('button', { name: 'Apply filters' }).click();
             await page.waitForURL(url => url.searchParams.get('platform') === 'PC');
             await page.setViewportSize({ width: 320, height });
-            await assertPhoneSelectionFits(page.locator('#search-sort-bar'), 'Default');
+            await assertPhoneSelectionFits(page.locator('#search-sort-bar'), 'Most popular');
             // The URL changes before the PC result grid replaces its skeleton.
             const facts = page.locator('main [aria-busy="false"] .catalogue-card-facts');
             await facts.first().waitFor({ state: 'visible' });
@@ -475,11 +475,21 @@ try {
           }
           assert.equal(await collections.locator('[aria-current="page"]:visible').count(),width<1024?2:1);
           if(width>=1024){
-            const toggle=collections.getByRole('button',{name:'Toggle sidebar'});
-            await toggle.click();
-            assert.ok(await collections.evaluate(el=>el.clientWidth<100));
-            await toggle.click();
-            assert.ok(await collections.evaluate(el=>el.clientWidth>200));
+            const widthIs=test=>page.waitForFunction(({test})=>{const w=document.querySelector('.site-rail').clientWidth;return test==='open'?w>200:w<100},{test});
+            await page.keyboard.press('Escape');
+            await page.mouse.move(width/2,height/2);
+            await widthIs('compact');
+            await page.mouse.move(38,height/2);
+            await widthIs('open');
+            assert.equal(await page.evaluate(()=>parseFloat(getComputedStyle(document.body).paddingLeft)),76,'Opening the rail never moves the page');
+            const pin=collections.getByRole('button',{name:'Keep sidebar open'});
+            await pin.click();
+            await page.mouse.move(width/2,height/2);
+            await page.waitForFunction(()=>parseFloat(getComputedStyle(document.body).paddingLeft)>200);
+            await widthIs('open');
+            await pin.click();
+            await page.mouse.move(width/2,height/2);
+            await widthIs('compact');
           }
         }
         if (name === 'calendar') {

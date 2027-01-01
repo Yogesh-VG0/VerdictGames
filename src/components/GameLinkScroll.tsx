@@ -6,6 +6,18 @@ const routeKey = () => location.pathname + location.search;
 
 export function rememberGameLinkScroll(event: MouseEvent<HTMLAnchorElement>) {
   if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  // Only one element may carry the name, including after a cached Back.
+  document.querySelectorAll<HTMLElement>('[data-poster-source]').forEach(node => {
+    node.style.viewTransitionName = '';
+    delete node.dataset.posterSource;
+  });
+  const poster = (event.currentTarget.closest('article') ?? event.currentTarget)
+    .querySelector<HTMLElement>('.catalogue-poster-frame');
+  if (poster && !document.querySelector('.game-poster') &&
+      window.matchMedia('(prefers-reduced-motion: no-preference)').matches) {
+    poster.dataset.posterSource = '';
+    poster.style.viewTransitionName = 'vg-poster';
+  }
   try {
     history.replaceState({ ...history.state, verdictGameLinkScroll: { route: routeKey(), top: window.scrollY, href: event.currentTarget.getAttribute("href") } }, '');
   } catch {

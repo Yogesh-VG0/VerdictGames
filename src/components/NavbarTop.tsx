@@ -56,6 +56,20 @@ export default function NavbarTop() {
     queueMicrotask(sync);
     return () => window.removeEventListener(BROWSE_QUERY_EVENT, sync);
   }, [pathname]);
+  useEffect(() => {
+    const focusSearch = (event: KeyboardEvent) => {
+      if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey || event.defaultPrevented) return;
+      const target = event.target as HTMLElement | null;
+      if (target?.closest('input, textarea, select, [contenteditable=""], [contenteditable=true], [role=dialog], dialog')) return;
+      const input = inputRef.current;
+      if (!input?.getClientRects().length) return;
+      event.preventDefault();
+      input.focus();
+      input.select();
+    };
+    document.addEventListener('keydown', focusSearch);
+    return () => document.removeEventListener('keydown', focusSearch);
+  }, []);
   const lastSignOutTriggerRef = useRef<HTMLElement | null>(null);
   const mobileSearchWasOpen = useRef(false);
   const sidebarWasOpen = useRef(false);
@@ -371,7 +385,7 @@ export default function NavbarTop() {
                         setMobileSearchOpen(false);
                       }
                     }}
-                    placeholder="Search games..."
+                    placeholder="Search games…"
                     aria-label="Search games"
                     className="w-full h-10 px-4 text-sm rounded-xl bg-surface-2 border border-border text-foreground placeholder:text-tertiary focus:outline-none focus:border-accent/50 focus:ring-1 focus:ring-accent/20 transition-all"
                   />
@@ -540,10 +554,12 @@ export default function NavbarTop() {
               value={query}
               onChange={event => { setQuery(event.target.value); setSuggesting(event.target.id); }}
               onBlur={() => setSuggesting('')}
-              placeholder="Search games..."
+              placeholder="Search games…"
+              aria-keyshortcuts="/"
               aria-label="Search games"
-              className="w-full h-11 pl-9 pr-3 text-sm rounded-xl bg-surface-2 border border-border text-foreground placeholder:text-tertiary focus:outline-none focus:border-accent/40 focus:bg-elevated transition-all"
+              className="w-full h-11 pl-9 pr-3 text-sm rounded-xl bg-surface-2 peer border border-border text-foreground placeholder:text-tertiary focus:outline-none focus:border-accent/40 focus:bg-elevated transition-colors"
             />
+            {!query && <kbd aria-hidden="true" title="Press / to search" className="pointer-events-none absolute right-3 top-1/2 grid size-6 -translate-y-1/2 place-items-center rounded-md border border-border font-sans text-xs text-secondary peer-focus:hidden">/</kbd>}
             {suggesting === "desktop-site-search" && query.trim().length >= 2 && (
               <SearchSuggestions key={query} inputId="desktop-site-search" query={query} close={() => { setSuggesting(''); setMobileSearchOpen(false); }} />
             )}

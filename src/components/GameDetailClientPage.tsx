@@ -506,7 +506,7 @@ export default function GameDetailClientPage({
         <section className="relative">
           <Skeleton className="w-full h-[17.5rem] md:h-[clamp(20rem,48vh,32rem)] rounded-none" />
           <div className="absolute bottom-0 left-0 right-0">
-            <div className="max-w-6xl mx-auto px-4 pb-4 md:pb-12 space-y-3">
+            <div className="max-w-[1400px] mx-auto px-4 pb-4 md:pb-8 space-y-3">
               <div className="flex gap-2">
                 <Skeleton className="h-7 w-20 rounded-lg" />
                 <Skeleton className="h-7 w-20 rounded-lg" />
@@ -647,9 +647,12 @@ export default function GameDetailClientPage({
 
         {/* Hero content overlaid at bottom */}
         <div className="relative bg-gradient-to-t from-slate-950/85 via-slate-950/50 to-transparent pt-8">
-          <div className="mx-auto max-w-[1400px] px-4 pb-4 md:pb-8 [overflow-wrap:anywhere]">
+          <div className="mx-auto flex max-w-[1400px] items-end gap-6 px-4 pb-4 md:pb-8 [overflow-wrap:anywhere]">
+            {game.coverImage && game.coverImage !== hero && <div className="game-poster catalogue-poster-frame relative hidden w-36 shrink-0 overflow-hidden rounded-xl border border-white/15 bg-slate-900 shadow-2xl md:block lg:w-44">
+              <SafeImage src={game.coverImage} alt="" fill sizes="240px" className="object-cover" />
+            </div>}
             <div
-              className="space-y-2 md:space-y-3"
+              className="min-w-0 space-y-2 md:space-y-3"
             >
               {/* Platform + Year */}
               <div className="flex flex-wrap gap-2 items-center">
