@@ -2,7 +2,12 @@
 
 import { Suspense, useEffect, useRef, useState } from 'react';
 import { openDynamicPage } from '@/lib/catalogue-navigation';
-import Link from 'next/link';
+import Link, { useLinkStatus } from 'next/link';
+
+function DestinationLabel({label}:{label:string}) {
+  const {pending}=useLinkStatus();
+  return <span aria-live="polite" className="text-center">{pending?'Opening…':label}</span>;
+}
 import { usePathname, useRouter } from 'next/navigation';
 import { Home, Compass, LayoutGrid, CalendarDays, User } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
@@ -17,7 +22,7 @@ const destinations = [
   { href: '/search', label: 'Browse', icon: LayoutGrid },
   { href: '/calendar', label: 'Calendar', icon: CalendarDays },
 ];
-const itemClass = 'relative flex min-h-12 flex-1 flex-col items-center justify-center gap-1 rounded-xl text-xs font-medium transition-colors';
+const itemClass = 'relative flex min-h-12 min-w-0 flex-1 touch-manipulation active:bg-accent/15 flex-col items-center justify-center gap-1 rounded-xl text-xs font-medium transition-colors';
 
 function BottomNavContent() {
   const pathname = usePathname();
@@ -47,7 +52,7 @@ function BottomNavContent() {
           const active = pathname === href.split('?')[0];
           return <Link key={href} href={href} prefetch={false} aria-current={active ? 'page' : undefined}
             className={cn(itemClass, active ? 'text-accent bg-accent/10' : 'text-secondary')}>
-            <Icon aria-hidden="true" className="h-5 w-5" /><span>{label}</span>
+            <Icon aria-hidden="true" className="h-5 w-5" /><DestinationLabel label={label}/>
           </Link>;
         })}
         {accountHref ? <Link href={accountHref} prefetch={false}

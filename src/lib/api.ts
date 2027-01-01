@@ -49,13 +49,27 @@ function boundedClientSignal(signal?: AbortSignal): AbortSignal {
   return signal ? AbortSignal.any([signal, timeout]) : timeout;
 }
 
+// Replay a transient public read once within the original deadline. Never
+// replay access denials, throttling, invalid payloads or a cancelled request.
+export async function readPanelResponse(url: string, options: RequestInit) {
+  const first = await fetch(url, options);
+  if (![502,503,504].includes(first.status) || first.headers.has('retry-after') ||
+      first.headers.has('x-vercel-mitigated') || options.signal?.aborted) return first;
+  await first.body?.cancel();
+  await new Promise(resolve => setTimeout(resolve, 550));
+  options.signal?.throwIfAborted();
+  return fetch(url, options);
+}
+
 /** Typed fetch wrapper that returns parsed data or null on failure. */
 async function apiFetch<T>(
   path: string,
   options?: RequestInit
 ): Promise<T | null> {
   try {
-    const res = await fetch(`${getBaseUrl()}${path}`, {
+    const send = /^\/api\/games\/[a-z0-9-]+\/(news|achievements|system-requirements)(?:\?|$)/i.test(path)
+      && !options?.method ? readPanelResponse : fetch;
+    const res = await send(`${getBaseUrl()}${path}`, {
       credentials: "include",
       ...options,
       headers: {
@@ -815,7 +829,7 @@ export async function getGXNewsFeed(): Promise<GXNewsItem[]> {
 }
 
 export async function getGXNewsSnapshot(feed: "feed" | "popular", signal?: AbortSignal) {
-  const response = await fetch(`${getBaseUrl()}/api/gx/news/${feed}`, {
+  const response = await readPanelResponse(`${getBaseUrl()}/api/gx/news/${feed}`, {
     ...publicReadOptions(), signal: boundedClientSignal(signal),
   });
   if (!response.ok) throw new Error("Gaming news is temporarily unavailable");

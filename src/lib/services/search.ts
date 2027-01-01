@@ -861,12 +861,17 @@ export async function readPublicActivitySelection(state: SearchGamesState, legac
   const mode = ACTIVITY_MODES.find(entry => entry.key === (state.activity ?? 'rising'))!;
   const now = Date.now();
   const { picks } = selectPublicPopularity(rows, rows.length, now, { activity: legacyGrowth ? undefined : mode.label });
-  const showMostPlayed = !legacyGrowth && mode.key === 'rising' && !picks.length;
+  const rising = !legacyGrowth && mode.key === 'rising';
   const staleObservations = (state.activity === 'past' || (state.activity ?? 'rising') === 'rising') &&
     rows.some(row => Boolean(row.players_updated_at)) &&
     !rows.some(row => Date.parse(row.players_updated_at ?? '') >= now - 7 * 86_400_000);
   let candidates = legacyGrowth ? picks.filter(({ reason }) => reason === 'Trending Up' || reason === 'Past Momentum') : picks;
-  if (showMostPlayed) candidates = selectPublicPopularity(rows, rows.length, now, { activity: 'Popular Now' }).picks;
+  // Use the same saved observations. Never mix stale growth into the fresh ranking.
+  if (rising) {
+    const ids = new Set(picks.map(({row}) => row.id));
+    const played = selectPublicPopularity(rows, rows.length, now, {activity:'Popular Now'}).picks;
+    candidates = picks.concat(played.filter(({row}) => !ids.has(row.id)));
+  }
   if (candidates.length && (state.query || state.platform !== 'All' || state.genre || state.year || state.monetization !== 'All')) {
     const signal = AbortSignal.timeout(4500);
     const filter = createSearchQueryFactory(state, true);
@@ -875,6 +880,9 @@ export async function readPublicActivitySelection(state: SearchGamesState, legac
     candidates = candidates.filter(({ row }) => admitted.has(row.id));
   }
   const offset = (state.page - 1) * SEARCH_PAGE_SIZE;
+  const increases = rising ? candidates.filter(p => p.reason === 'Trending Up').length : 0;
+  const showMostPlayed = rising && increases === 0;
+  if (rising && increases) candidates = candidates.slice(0, Math.max(increases, SEARCH_PAGE_SIZE));
   const page = candidates.slice(offset, offset + SEARCH_PAGE_SIZE);
   const permitted = page.length ? await readBrowseCards(page.map(({ row }) => row.id)) : [];
   const cards = new Map(permitted.map(game => [game.id, game]));
@@ -890,6 +898,8 @@ export async function readPublicActivitySelection(state: SearchGamesState, legac
       } : {}),
       trendingReason: reason,
     })),
-    ...(showMostPlayed && candidates.length ? { notice: 'No verified increases qualify for Trending Up. Showing Most Played from the past 24 hours.' } : staleObservations ? { notice: 'Saved Steam observations are older than seven days. Current growth cannot be assessed from this selection.' } : {}),
+    ...(rising && increases && candidates.length > increases ? {
+      notice: `${increases} verified increases first, followed by ${candidates.length-increases} other most-played games from the last 24 hours.`
+    } : showMostPlayed && candidates.length ? { notice: 'No verified increases qualify for Trending Up. Showing Most Played from the past 24 hours.' } : staleObservations ? { notice: 'Saved Steam observations are older than seven days. Current growth cannot be assessed from this selection.' } : {}),
   };
 }

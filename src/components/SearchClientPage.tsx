@@ -871,7 +871,7 @@ function SearchClientPageContent({
 
         </div>
         {discovery && !chartFor(sort) && <p className="text-sm text-secondary">
-          Catalogue Rank orders games by Verdict score. Minimum reviews counts the sample used for scoring. Mode filters include editions with verified support. Coverage varies by game and platform.
+          Catalogue Rank balances score and evidence. Most Reviewed ranks by review count alone. Minimum reviews counts the sample used for scoring. Mode filters include editions with verified support. Coverage varies by game and platform.
         </p>}
         {(activeGameFilters || discoveryError) && <button type="button" className={cn(RESET_FILTERS_BUTTON_CLASS, 'max-lg:hidden')}
           onClick={clearGameFilters}>{explore ? 'Clear all' : 'Clear search and filters'}</button>}

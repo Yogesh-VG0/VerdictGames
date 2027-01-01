@@ -39,3 +39,18 @@ it('only increases shared news freshness within the original hour', () => {
   expect(publicFeedCacheControl(observed, now + 3595000, 'news')).toBe('public, s-maxage=5');
   expect(publicFeedCacheControl(observed, now + 3600000, 'news')).toBe('no-store');
 });
+
+it.each([403,404,429,503])('does not retry denied, missing or throttled feeds (%i)', async status => {
+  const send=vi.fn(async()=>new Response(null,{status,headers:{'retry-after':'90'}}));
+  vi.stubGlobal('fetch',send);
+  await expect(getGXNewsSnapshot('feed')).rejects.toThrow();
+  expect(send).toHaveBeenCalledTimes(1);
+});
+it('recovers one transient gateway fault inside the same read', async()=>{
+  const send=vi.fn().mockResolvedValueOnce(new Response(null,{status:502}))
+    .mockResolvedValueOnce(Response.json({success:true,data:[]}));
+  vi.stubGlobal('fetch',send);
+  await getGXNewsSnapshot('popular');
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(send.mock.calls[1][1].signal).toBe(send.mock.calls[0][1].signal);
+});

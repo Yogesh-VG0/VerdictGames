@@ -1,3 +1,4 @@
+import GradientText from "@/components/ui/GradientText";
 import { EventCards } from '@/components/CalendarPreview';
 import { calendarEvents } from '@/lib/services/calendar-events';
 import Link from "next/link";
@@ -56,8 +57,8 @@ export default async function CalendarPage({ searchParams }: CalendarPageProps) 
   const eventsOnly=resolvedSearchParams?.view==='events';
   const releasesOnly=resolvedSearchParams?.view==='releases';
   const tabs=<header className="mx-auto max-w-[1400px] px-4 pt-6 lg:px-6">
-    <h1 className="text-3xl font-bold tracking-tight">Calendar</h1>
-    <p className="mt-1 text-sm text-secondary">Game launches and showcases, together by date.</p>
+    <h1 className="text-3xl font-bold tracking-tight"><GradientText text="Calendar" gradient="var(--rail-anticipated)"/></h1>
+    <p className="mt-1 text-sm text-secondary">{eventsOnly ? 'Upcoming and past showcases in your local time.' : releasesOnly ? 'Release dates by game and platform.' : 'Game launches and showcases, together by date.'}</p>
     <nav aria-label="Calendar views" className="vg-tabs">
       {['All','Game releases','Events'].map((label,i)=><Link key={label} prefetch={false} href={['/calendar','/calendar?view=releases','/calendar?view=events'][i]}
         aria-current={(eventsOnly?2:releasesOnly?1:0)===i?'page':undefined}>{label}</Link>)}

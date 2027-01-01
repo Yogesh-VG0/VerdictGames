@@ -372,7 +372,7 @@ export default function HeroCarousel({ games, interval = 7000 }: { games: Spotli
               <span aria-hidden="true" className={cn("h-1 w-full rounded-full bg-border sm:w-2 lg:bg-white/60",
                 position === index && "sm:bg-accent lg:bg-[#d9c4fa]")} />
               <span
-                className={cn("pointer-events-none absolute inset-0.5 hidden overflow-hidden rounded-sm sm:block",
+                className={cn("pointer-events-none absolute inset-y-0.5 inset-x-[3px] hidden overflow-hidden rounded-md sm:block",
                   position !== index && "opacity-70")}>
                 <HeroThumbnail src={entry.coverImage || entry.headerImage || ''} />
               </span>

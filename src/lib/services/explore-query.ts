@@ -82,12 +82,15 @@ function readSharedPage(...args: Parameters<typeof query>): Promise<CataloguePag
 // Next includes the callback source in its key. The page and route builds
 // can minify it differently, so bind to use their shared native representation.
 const cached = compactPublicCache(readSharedPage.bind(null),['public-explore-sql-v4'],{revalidate:300,tags:['public-explore']});
+// The broadest genre results change slowly. Retain a successful public page
+// longer instead of rebuilding the same ranking every five minutes.
+const wideGenre = compactPublicCache(readSharedPage.bind(null),['public-explore-wide-v1'],{revalidate:1800,tags:['public-explore']});
 export async function readCataloguePage(type:RawgListType, year:number, genre:string, platform:string, sort:ExploreSort, page:number, pageSize:number, day:string):Promise<CataloguePage|null> {
   if (Date.now()<missingUntil) return null;
   try {
     const currentYear=Number(day.slice(0,4));
     const commonYear=type!=='popular-in-year' || year>=currentYear-2 && year<=currentYear;
-    const read=commonYear && page<=3 && pageSize===24 && platform==='' && (sort==='default' || type==='popular-in-year' && sort==='rating') ? cached : readSharedPage;
+    const read=commonYear && page<=3 && pageSize===24 && platform==='' && (sort==='default' || type==='popular-in-year' && sort==='rating') ? (type==='genre' && genre==='Action' ? wideGenre : cached) : readSharedPage;
     return await read(type,type==='popular-in-year'?year:0,type==='genre'?genre:'',platform,sort,page,pageSize,day);
   } catch (error) {
     if (!(error instanceof MissingCatalogueQuery)) throw error;

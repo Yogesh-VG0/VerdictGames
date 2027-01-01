@@ -95,7 +95,7 @@ export function member(g) {
     cover:/^[a-z0-9]{2,24}$/i.test(g.cover?.image_id??'')?g.cover.image_id:null};
 }
 export function companyLogo(g,name) {
-  const companies=(g.involved_companies??[]).filter(c=>c.developer&&c.company?.name?.trim().toLowerCase()===name?.trim().toLowerCase());
+  const companies=(g.involved_companies??[]).filter(c=>c.developer&&c.company?.name && name && studioDisplayName(c.company.name.trim()).toLowerCase()===studioDisplayName(name.trim()).toLowerCase());
   const logo=companies.length===1&&companies[0].company?.logo?.image_id;
   return typeof logo==='string'&&/^[a-z0-9]{2,24}$/i.test(logo)?logo:null;
 }
