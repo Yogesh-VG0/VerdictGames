@@ -387,7 +387,9 @@ async function fetchSearchResults(state: SearchGamesState,poolOnly=false): Promi
     (requestedLimit > 200 && !compactRecentPool && !compactRelevancePool && !isUpcoming);
   const createQuery = createSearchQueryFactory(state);
   const controller = new AbortController();
-  const signal = AbortSignal.any([AbortSignal.timeout(10_000), controller.signal]);
+  // Abort the pool's own database work before the caller falls back.
+  // Other catalogue sorts keep their original budget.
+  const signal = AbortSignal.any([AbortSignal.timeout(isUpcoming ? 4000 : 10_000), controller.signal]);
   const columns = compactRecentPool ? RECENT_POOL_COLUMNS : compactRelevancePool ? RELEVANCE_POOL_COLUMNS
     : isUpcoming ? UPCOMING_POOL_COLUMNS
     : (poolOnly ? BROWSE_POOL_COLUMNS : GAME_CARD_COLUMNS_WITH_DESC) + (isNewest ? NEWEST_EVIDENCE_COLUMNS : '');
