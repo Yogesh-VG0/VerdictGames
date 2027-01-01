@@ -11,6 +11,8 @@ describe('bounded public SQL catalogue reads',()=>{
     await readCataloguePage('all-time',2025,'Action','','default',1,24,'2026-11-15');
     expect(state.rpc).toHaveBeenCalledWith('explore_catalogue_page',expect.objectContaining({p_year:0,p_genre:'',p_page:1,p_page_size:24}));
     expect(state.cachedReads).toBe(1);
+    await readCataloguePage('all-time',2025,'Action','','default',1,20,'2026-11-15');
+    expect(state.cachedReads).toBe(1);
     response({...valid,rows:[]});
     await readCataloguePage('all-time',2024,'RPG','PC','default',7,40,'2026-11-15');
     expect(state.cachedReads).toBe(1);

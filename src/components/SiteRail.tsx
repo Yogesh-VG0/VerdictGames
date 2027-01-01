@@ -53,7 +53,7 @@ export default function SiteRail() {
   const active = path === '/search' ? tab === 'deals' ? 'Deals' : tab === 'free' ? 'Free Games' : 'Browse All'
     : path !== '/explore' ? null : type === 'genre' ? 'Genres' : type === 'recent' ? 'New Releases'
     : sort === 'trending' ? 'Trending' : type === 'best-of-year' || sort === 'upcoming' || (!type && !sort) ? 'Coming Soon' : 'Top Rated';
-  return <nav ref={rail} aria-label="Primary navigation" className="site-rail" onPointerLeave={restore}>
+  return <nav ref={rail} aria-label="Primary navigation" className="site-rail" onPointerEnter={restore} onPointerLeave={restore}>
     <div className="rail-head">
       <Link href="/" prefetch={false} aria-label="Verdict.games home" className="rail-wordmark flex items-center gap-2 font-bold tracking-tight">
         <SafeImage src="/logo-88.webp" width={32} height={32} unoptimized loading="eager" alt="Verdict Games" />
