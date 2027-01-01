@@ -55,7 +55,8 @@ export function reviewedSpelling(row) {
 
 export function searchSpelling(query) {
   const slug = slugify(query);
-  return reviewedSpellings.find(entry => entry.slug === slug)?.title;
+  // The retained slug can itself use a different numeral than the display title.
+  return reviewedSpellings.find(entry => entry.slug === slug || entry.target === slug)?.title;
 }
 
 // Audit only when the existing complete public index is rebuilt. An anonymous
