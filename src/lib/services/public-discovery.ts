@@ -1,3 +1,4 @@
+import { matchingCounts, savedRatingCounts, type RatingCounts } from './saved-rating-counts';
 import { savedChartTypes, savedModes, type SavedModes } from './saved-chart-types';
 import { createHash } from 'node:crypto';
 import { completeDiscoverySources } from './complete-discovery-sources';
@@ -30,6 +31,7 @@ const classified = catalogueProjection(columns);
 const limit = 1000;
 
 type Source = Parameters<typeof isPublicContentAllowed>[0] & {
+  igdb_id?:number|null;
   release_date?:string|null; release_status?:string|null; review_count?:number|null;
   explore_primary_safe?:boolean|null; is_provisional?:boolean|null;
   id:string; slug:string; developer:string|null; publisher:string|null; cover_image?:string|null;
@@ -40,7 +42,7 @@ type FullRows = (ids:string[], signal:AbortSignal) => Promise<Source[]>;
 
 export async function prepareDiscoverySnapshot(denied:string[], read:(
   after:string, signal:AbortSignal, size:number
-) => Promise<{data:Source[];count:number|null}>, day = new Date().toISOString().slice(0,10), readFull?: FullRows, savedTypes = new Map(), modes:SavedModes = new Map()) {
+) => Promise<{data:Source[];count:number|null}>, day = new Date().toISOString().slice(0,10), readFull?: FullRows, savedTypes = new Map(), modes:SavedModes = new Map(), counts:RatingCounts = new Map()) {
   const signal = AbortSignal.timeout(45000);
   const games: Source[] = [];
   let total = 0;
@@ -76,7 +78,7 @@ export async function prepareDiscoverySnapshot(denied:string[], read:(
   if (pending.length) console.warn('[Discovery] Shared Steam titles awaiting ownership review',pending.length,pending.slice(0,10));
   const permitted = allowed.filter(row => !reviewedSpelling(row)).map(row => ({
     // Historical app counts must not create review floors, annual eligibility or popularity weight.
-    ...row, description: undefined, review_count: discoveryReviews(row),
+    ...row, ...matchingCounts(counts,row), description: undefined, review_count: discoveryReviews(row),
     developer:row.developer ?? '', publisher:row.publisher ?? '',
     platforms:row.platforms ?? [], genres:row.genres ?? [],
   }));
@@ -119,8 +121,8 @@ const snapshot = unstable_cache((async (denied:string[], {day:utcDay}: ReturnTyp
     .in('id',ids).not('id','in','('+denied.join(',')+')').order('id').limit(ids.length).abortSignal(signal);
   if (error) throw error;
   return classified.decode<Source>(data);
-}, ...await Promise.all([savedChartTypes(),savedModes()]));
-}).bind(null), ['discovery-public-v12',visibilityExclusions,evidenceRevision], {revalidate:21600,tags:['discovery-index','public-explore']});
+}, ...await Promise.all([savedChartTypes(),savedModes(),savedRatingCounts()]));
+}).bind(null), ['discovery-public-v13',visibilityExclusions,evidenceRevision], {revalidate:21600,tags:['discovery-index','public-explore']});
 
 // The previous release used a bound callback with this same native cache
 // identity. During rollout, prefer the current v11 window over older data.

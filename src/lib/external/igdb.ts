@@ -12,6 +12,7 @@
  * Server-only — never import in client code.
  */
 
+import { editionCandidate } from './igdb-edition.mjs';
 import { editionKey } from './catalogue-credits.mjs';
 import { recordProviderUsage } from "@/lib/utils/providerUsage";
 import type { IgdbReleaseDate } from '@/lib/utils/release-timing';
@@ -82,6 +83,9 @@ async function getIgdbToken(): Promise<string | null> {
 /* ───────── Response Types ───────── */
 
 export interface IgdbGame {
+  game_type?: number;
+  version_parent?: number;
+  alternative_names?: {name:string}[];
   id: number;
   name: string;
   slug: string;
@@ -351,20 +355,20 @@ export async function findIgdbMatch(
   releaseYear?: number
 ): Promise<IgdbGame | null> {
   // Search with title — include cover, screenshots, and videos for enrichment
-  // Filter to main games only (game_type 0 = main_game) to avoid DLC/mods
+  // Exclude DLC and mods. Verify versions independently of game type.
   const query = `search "${escapeQuotes(title)}";
-     fields name, slug, summary, storyline,
-            aggregated_rating, rating, total_rating,
+     fields name, slug, game_type, version_parent, alternative_names.name, summary, storyline,
+            aggregated_rating, aggregated_rating_count, rating, rating_count, total_rating,
             first_release_date, game_status.status, release_dates.date, release_dates.date_format.format, release_dates.status.name, url, cover.image_id,
             screenshots.image_id,screenshots.width,screenshots.height,artworks.image_id,artworks.width,artworks.height,artworks.alpha_channel,artworks.animated,artworks.image_type.name,
             genres.name, platforms.name, ports.name, ports.game_type, ports.platforms.name,
             involved_companies.company.name, involved_companies.developer, involved_companies.publisher,
             videos.video_id, videos.name,
             websites.url, websites.category;
-     where game_type = 0;
+     where game_type = (0,8,9,10);
      limit 10;`;
 
-  const results = await igdbQuery<IgdbGame>("games", query);
+  const results = (await igdbQuery<IgdbGame>("games", query))?.filter(game => editionCandidate(title, releaseYear, game));
   if (!results?.length) return null;
 
   // Score each result for best match

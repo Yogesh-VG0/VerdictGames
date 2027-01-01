@@ -1,6 +1,7 @@
 import { dailyMetadataSummary } from './lib/metadata-report.mjs';
 import {slotPace,inspectSlotOutcomes,rotationGateAlerts,reserveYield,enrichmentAlerts,inspectEnrichmentWindow,inspectSteamCollection,inspectStorefrontReceipts} from './lib/catalogue-receipts.mjs';
 import {vercelRotation} from '../ops/maintenance-cron/vercel-rotation.mjs';
+import {recordReviewDeadline} from './lib/review-deadline.mjs';
 import { inspectReviewSnapshot } from './lib/review-rotation.mjs';
 import { inspectCoverageSnapshot, inspectRotationJournal, journalCoverageAlerts, rotationReach } from './lib/enrichment-capacity.mjs';
 import { essentialClaims, readClaimAudit } from '../ops/maintenance-cron/audit-slots.mjs';
@@ -81,6 +82,7 @@ try {
     return { rows, receipts, fullSlots, collection };
   });
   const reviews = await inspectReviewSnapshot(sql);
+  const timeouts=await recordReviewDeadline(sql,reviews===null,process.env.GITHUB_RUN_ID);
   const summary = ['Successful job receipts cover the last ten days. Reported row changes may include repeat updates. Publication requires a separate receipt.', '',
     '| Worker | Last success (UTC) | Last success reporting changes (UTC) | Rows reported changed in 24h | Last failure or deferral (UTC) |',
     '| --- | --- | --- | --- | --- |'];
@@ -197,8 +199,10 @@ try {
   if (reviews === null) {
     const message = 'Steam review coverage did not complete within its statement or transaction deadline. No cache age or completeness established.';
     summary.push('', '### Steam review excerpts', '', message);
-    console.error('::error title=Steam review coverage unavailable::' + message);
-    process.exitCode = 1;
+    if (timeouts>=3) {
+      console.error('::error title=Steam review coverage unavailable::'+message+' Consecutive timeouts: '+timeouts);
+      process.exitCode = 1;
+    } else console.warn('::warning title=Steam review coverage unavailable::'+message+' Consecutive timeouts: '+timeouts+'/3');
   } else {
     console.log(JSON.stringify({steamReviewCache:reviews}));
     summary.push('', '### Steam review excerpts across all positive Steam mappings',

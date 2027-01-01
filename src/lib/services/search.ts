@@ -220,9 +220,10 @@ function createSearchQueryFactory(state: SearchGamesState, filterOnly = false) {
         query = query
           .or(`release_date.gt.${today},release_status.in.(upcoming,unreleased,announced,coming_soon,coming-soon,tba,early_access,early-access),and(explore_early_access.eq.true,or(release_status.is.null,release_status.not.in.(released,full_release,full-release,"full release"))),slug.in.(${reviewedPendingCatalogueReleases.map(game=>game.slug).join(',')})`)
           .not("cover_image", "is", null)
-          .neq("cover_image", "")
-          .order("release_date", { ascending: true })
-          .order("id", { ascending: true });
+          .neq("cover_image", "");
+        // Hydration indexes every row by ID, then sorts the complete cohort.
+        // Only the unscoped, paginated query needs a database sort.
+        if (!ids) query = query.order("release_date", { ascending: true }).order("id", { ascending: true });
         break;
       case "recently-added":
         query = query

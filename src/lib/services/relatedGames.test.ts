@@ -248,7 +248,7 @@ describe("related-games candidate", () => {
       expect(games.map(candidate => candidate.id), "limit " + limit).toEqual(pool.slice(0, limit));
     }
     expect(mocks.calls.filter(x => x === "candidate")).toHaveLength(7);
-    expect([...mocks.cache.keys()].filter(key => key.includes("related-games-v9"))).toHaveLength(1);
+    expect([...mocks.cache.keys()].filter(key => key.includes("related-games-v10"))).toHaveLength(1);
   });
 
   it("ranks a shared genre and gameplay signals above an unrelated game from the same developer", async () => {
@@ -306,7 +306,7 @@ describe("related-games candidate", () => {
       status: "rejected",
       reason: expect.objectContaining({ reason: "database-query-cancelled", selection: expect.stringMatching(/^(developer|genre)$/), elapsedMs: expect.any(Number) }),
     })));
-    expect([...mocks.cache.keys()].some(key => key.includes("related-games-v9"))).toBe(false);
+    expect([...mocks.cache.keys()].some(key => key.includes("related-games-v10"))).toBe(false);
     expect(mocks.calls.filter(x => x === "candidate")).toHaveLength(2);
     mocks.fail = "";
     await expect(getRelatedGamesForGame(game, 4)).resolves.toHaveLength(4);
@@ -324,7 +324,7 @@ describe("related-games candidate", () => {
     mocks.rows = mocks.rows.filter(row => row.id !== "q0");
     const updated = await getRelatedGamesForGame({ ...game, publisher: "New Publisher" }, 4);
     expect(updated.map(row => row.id)).not.toContain("q0");
-    expect([...mocks.cache.keys()].filter(key => key.includes("related-games-v9"))).toHaveLength(2);
+    expect([...mocks.cache.keys()].filter(key => key.includes("related-games-v10"))).toHaveLength(2);
     expect(mocks.calls.filter(x => x === "candidate")).toHaveLength(14);
   });
 

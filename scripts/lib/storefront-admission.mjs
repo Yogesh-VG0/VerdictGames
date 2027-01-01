@@ -1,3 +1,4 @@
+import {saveRatingObservation} from './rating-observations.mjs';
 import assert from 'node:assert/strict';
 import {isHeld} from './steam-intake-policy.mjs';
 import {matchesWriter} from '../../ops/maintenance-cron/vercel-rotation.mjs';
@@ -94,7 +95,7 @@ export async function checkAdmissionPressure(sql) {
   assert.ok(pressure.safe===true,'Discovery write pressure');
 }
 
-export async function admitStorefront(sql,run,source,proof,attempt,env=process.env) {
+export async function admitStorefront(sql,run,source,proof,attempt,env=process.env,ratings) {
   // A persisted feed can be followed by an admission failure. Only report the
   // bounded stage and known timeout category, never SQL or provider payloads.
   let stage='eligibility';
@@ -132,6 +133,11 @@ export async function admitStorefront(sql,run,source,proof,attempt,env=process.e
     }
     stage='acknowledgement';
     await acknowledgeAdmission(sql,saved);
+    if (ratings?.source === proof.record.igdb_id) {
+      // A committed admission must never be retried over supplementary counts.
+      try { await saveRatingObservation(sql,saved.id,ratings); }
+      catch { console.warn('Rating counts unavailable at intake. Retry during normal enrichment.'); }
+    }
     console.log(JSON.stringify({outcome:'confirmed-storefront-admission',slot,run,game:saved.id,generation:saved.generation}));
     return true;
   } catch (error) {
@@ -150,7 +156,7 @@ export async function admitBatch(sql,parent,source,qualified) {
   const slot=source.nominal_slot;
   assert.ok(qualified.length<=intakeLimit(slot));
   let prior=parent;
-  for (const [ordinal,{proof,attempt}] of qualified.entries()) {
+  for (const [ordinal,{proof,attempt,ratings}] of qualified.entries()) {
     if(!eligibleAdmission(process.env,slot,proof,attempt)) break;
     if(ordinal) {
       const rows=await sql.begin('isolation level serializable',async tx=>{
@@ -175,6 +181,6 @@ export async function admitBatch(sql,parent,source,qualified) {
       assert.equal(rows.length,1,'Missing or duplicate qualification');
       prior=rows[0].id;
     }
-    if(!await admitStorefront(sql,prior,source,proof,attempt)) break;
+    if(!await admitStorefront(sql,prior,source,proof,attempt,process.env,ratings)) break;
   }
 }

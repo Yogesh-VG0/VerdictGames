@@ -1,3 +1,5 @@
+import { playtimeBatch } from './playtime-observations.mjs';
+import {ratingObservation} from './rating-observations.mjs';
 import {isHeld} from './steam-intake-policy.mjs';
 import {igdbEssentialRecord} from '../../src/lib/external/igdb-record.mjs';
 import {isPublicContentAllowed} from '../../src/lib/utils/public-safety.mjs';
@@ -6,6 +8,25 @@ import {discoveryFields} from './igdb-fallback.mjs';
 import {prepareIgdbStorefrontIdentity,pickNintendoCandidate,prepareNintendoDiscoveryIdentity} from './qualified-discovery-identity.mjs';
 import {hasOptionalMaintenanceFetchCapacity as room} from './maintenance-provider-budget.mjs';
 import {isInfrastructureDbError} from './scheduler-logger.mjs';
+
+// Only classify a conflict after the same Steam app is established.
+// This is a hold reason, never evidence for a merge or accepting a match.
+export function appConflictReason(name, existingTitles) {
+  const roman=['','i','ii','iii','iv','v','vi','vii','viii','ix','x','xi','xii'];
+  const key=value=>value.normalize('NFKC').toLowerCase()
+    .replace(/\s*\((?:19|20)\d{2}\)\s*$/, '')
+    .replace(/[^\p{L}\p{N}]+/gu,' ').trim().split(' ')
+    .map(token=>roman.indexOf(token)>0?roman.indexOf(token):token).join(' ');
+  if (!name || !existingTitles?.length) return;
+  const incoming=key(name);
+  for (const current of existingTitles) {
+    if (!current) continue;
+    const saved=key(current);
+    if (incoming && saved && (incoming===saved || incoming.startsWith(saved+' ') || saved.startsWith(incoming+' ')))
+      return 'steam-title-variant-review';
+  }
+  return 'duplicate-or-claimed';
+}
 
 export function intakeLimit(slot) {
   return ({'02':3,'08':2,'14':3,'20':2})[slot?.slice(11,13)] ?? 0;
@@ -72,7 +93,8 @@ export async function popularIntake(sql,slot,query,steamJson,rawg,attempts) {
   const rows=await sql.begin('read only',async tx=>{
     await tx.unsafe("SET LOCAL lock_timeout='250ms'; SET LOCAL statement_timeout='1400ms'").simple();
     return tx`WITH pool AS (SELECT * FROM jsonb_to_recordset(${tx.json(candidates)}::jsonb) AS t(id int,slug text,app int))
-      SELECT p.id, EXISTS(SELECT FROM public.games g WHERE g.igdb_id=p.id AND g.is_adult IS FALSE AND
+      SELECT p.id, ARRAY(SELECT g.title FROM public.games g WHERE g.steam_app_id=p.app AND p.app>0 LIMIT 10) AS app_titles,
+        EXISTS(SELECT FROM public.games g WHERE g.igdb_id=p.id AND g.is_adult IS FALSE AND
         NOT EXISTS(SELECT FROM catalogue_mutation.scoped_withdrawal w WHERE w.game_id=g.id)
         AND public.explore_public_content_allowed(g.tags,g.genres,g.description,g.title)) AS present,
         EXISTS(SELECT FROM public.games g WHERE g.slug=p.slug OR g.steam_app_id=p.app OR g.igdb_id=p.id)
@@ -101,6 +123,8 @@ export async function popularIntake(sql,slot,query,steamJson,rawg,attempts) {
     const attempt={slug,providerId:game.id,lane:app?'igdb-storefront':'igdb-nintendo'};
     attempts.push(attempt);
     if(isHeld(game.id,app)){attempt.reason='owner-hold';continue;}
+    const conflict=app && appConflictReason(game.name,status.get(game.id)?.app_titles);
+    if(conflict){attempt.reason=conflict;continue;}
     if(retry.has(game.id)){attempt.reason='retry-after-23h';continue;}
     if(status.get(game.id)?.claimed!==false || ranked.filter(r=>r.slug===slug || (app && r.app===app)).length!==1){
       attempt.reason='duplicate-or-claimed';continue;
@@ -122,6 +146,11 @@ export async function popularIntake(sql,slot,query,steamJson,rawg,attempts) {
       if(isInfrastructureDbError(error)) throw error;
       attempt.reason='provider-unavailable';
     }
+  }
+  const times=await playtimeBatch(qualified.map(x=>x.proof.record.igdb_id),query);
+  for (const item of qualified) {
+    const id=item.proof.record.igdb_id;
+    item.ratings=ratingObservation(pool.find(g=>g.id===id),id,times);
   }
   return {coverage,qualified};
 }

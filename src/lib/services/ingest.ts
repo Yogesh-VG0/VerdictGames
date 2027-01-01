@@ -1,3 +1,4 @@
+import { independentObservations, reviewIgdb } from '../external/igdb-edition.mjs';
 import { catalogueDrawbacks } from '../external/catalogue-credits.mjs';
 import { importMetadata } from '../external/import-metadata.mjs';
 import { canonicalProviderTitle, normalizeMixedTitle } from '@/lib/utils/provider-title.mjs';
@@ -257,7 +258,9 @@ export async function ingestGame(options: IngestOptions): Promise<IngestResult> 
   ]);
   const rejection = admissionFailure(fullGame, steamAppId, steamAppData);
   if (rejection) return { success: false, gameId: null, slug: null, alreadyExisted: Boolean(existing), message: rejection };
-  const igdbData = hasConflictingIgdbIdentity(steamAppId, candidateIgdbData?.id, fullGame.id)
+  const held = reviewIgdb(existing?.igdb_id,fullGame.name,candidateIgdbData);
+  if (held) console.warn('igdb-edition-review',existing?.id);
+  const igdbData = held || hasConflictingIgdbIdentity(steamAppId, candidateIgdbData?.id, fullGame.id)
     ? null : confirmedIgdb(existing, fullGame, steamAppId, candidateIgdbData);
 
   // Check both ownership representations before writing. A conflict or
@@ -490,6 +493,7 @@ export async function ingestGame(options: IngestOptions): Promise<IngestResult> 
     // command. The same revision protects manual artwork and metadata edits.
     const patch: Partial<typeof gameRecord> = { ...gameRecord };
     preserveRefreshEvidence(patch, existing, igdbData?.game_modes);
+    if (held) independentObservations(patch);
     if (!patch.header_image || patch.header_image === existing.header_image) delete patch.header_image;
     const { data, error } = await supabase.from("games").update(patch as Database["public"]["Tables"]["games"]["Update"])
       .eq("id", existing.id).eq("slug", existing.slug).eq("updated_at", existing.updated_at)
@@ -514,6 +518,7 @@ export async function ingestGame(options: IngestOptions): Promise<IngestResult> 
   } else if (existing && forceRefresh) {
     const { header_image, ...metadata } = gameRecord;
     preserveRefreshEvidence(metadata, existing, igdbData?.game_modes);
+    if (held) independentObservations(metadata);
     // Update existing record
      
     const { error: updateError } = await (supabase
@@ -532,7 +537,7 @@ export async function ingestGame(options: IngestOptions): Promise<IngestResult> 
       };
     }
     // A concurrent artwork edit wins over a refresh based on the older row.
-    if (header_image && header_image !== existing.header_image) {
+    if (!held && header_image && header_image !== existing.header_image) {
       const update = supabase.from('games').update({ header_image }).eq('id', existing.id);
       const { error } = await (existing.header_image === null
         ? update.is('header_image', null) : update.eq('header_image', existing.header_image));

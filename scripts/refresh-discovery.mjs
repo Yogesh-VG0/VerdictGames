@@ -8,12 +8,14 @@ import {readQualifiedSteamPortrait} from './lib/steam-portrait-artwork.mjs';
 import {collectCovers,coverKey,refreshUpcomingPosters} from './lib/upcoming-covers.mjs';
 import {combineEvents} from './lib/calendar-events.mjs';
 import {publishSimilar} from './lib/publish-similar.mjs';
-import {relationFields, saveGroups, verifiedBundle, editionSignal} from './lib/discovery-groups.mjs';
+import {groupBudget, relationFields, saveGroups, verifiedBundle, editionSignal} from './lib/discovery-groups.mjs';
 import {compact, showcases} from './lib/discovery.mjs';
 
 let phase = 'credentials';
 let selected;
 const knownGroups=new Set();
+const groups=groupBudget();
+const holds=new Map();
 let completed = 0;
 let matched = 0;
 async function refresh(){
@@ -86,15 +88,15 @@ async function refresh(){
     )
     select g.id,g.title,g.slug,g.igdb_id,g.steam_app_id,g.developer,g.release_date from public.games g
       left join public.discovery_snapshots s on s.game_id=g.id
-      left join public.discovery_groups a on a.key='attempt:'||g.id::text
+      left join public.discovery_groups a on a.key='attempt:'||g.id::text and a.payload->>'complete'='true'
       where g.igdb_id>0 and g.is_adult is false and not coalesce(g.is_provisional,false)
         and (s.game_id is null or s.source_id=g.igdb_id)
       order by case when g.id in (select game_id from anchors) then -2
                when g.id in (select id from public.games where not is_adult and not is_provisional order by review_count desc nulls last,id limit 500)
                  and (a.saved_at is null or a.saved_at<now()-interval '6 days') then -1 when s.saved_at<now()-interval '6 days' and
                    (a.saved_at is null or a.saved_at<now()-interval '6 days') then 0 else 1 end,
-               date_trunc('day',a.saved_at) nulls first,coalesce(g.current_players,0) desc,
-               coalesce(g.review_count,0) desc,g.id limit 1500`;
+               date_trunc('day',a.saved_at) nulls first,coalesce(g.review_count,0) desc,
+               coalesce(g.current_players,0) desc,g.id limit 1500`;
     // Include the oldest verified records before new candidates. A day
     // with only ambiguous new identities must still prove provider freshness.
     for(let i=0;i<games.length;i+=40){
@@ -105,19 +107,19 @@ async function refresh(){
       });
       if(!batch.length) continue;
       phase = 'detail fetch';
-      const rows=await igdb('games',`fields name,alternative_names.name,first_release_date,version_parent,involved_companies.developer,involved_companies.company.name,game_type.type,themes.name,game_modes.name,player_perspectives.name,websites.url,franchises.name,collections.name,${relationFields},similar_games,external_games.uid,external_games.external_game_source,hypes; where id=(${batch.map(g=>Number(g.igdb_id)).join(',')}); limit 40;`);
+      const rows=await igdb('games',`fields name,language_supports.language.name,language_supports.language_support_type.name,game_status.status,alternative_names.name,first_release_date,version_parent,involved_companies.developer,involved_companies.company.name,game_type.type,themes.name,game_modes.name,player_perspectives.name,websites.url,franchises.name,collections.name,${relationFields},similar_games,external_games.uid,external_games.external_game_source,hypes; where id=(${batch.map(g=>Number(g.igdb_id)).join(',')}); limit 40;`);
       const updates=[];
       for(const g of batch){
         const provider=rows.find(x=>x.id===g.igdb_id);
         const conflict=catalogueAgreement(g,provider);
-        if(conflict){console.warn('Discovery identity held',g.slug,conflict);continue;}
+        if(conflict){holds.set(g.id,conflict);console.warn('Discovery identity held',g.slug,conflict);continue;}
         const payload=compact(g,provider);
+        if(!payload) {
+          const key=s=>s?.normalize('NFKC').trim().toLowerCase();
+          holds.set(g.id, key(provider?.name)===key(g.title)?'compact Steam or payload check':'compact title or payload check');
+        }
         if(payload) updates.push({id:g.id,source:g.igdb_id,title:g.title,steam:g.steam_app_id,developer:g.developer,payload});
       }
-      // A provider response counts for queue fairness only. It cannot certify a match.
-      if(Number(budget.bytes)<294000000)await sql`insert into public.discovery_groups(key,payload)
-        select 'attempt:'||id,'{}'::jsonb from jsonb_array_elements_text(${sql.json(batch.map(g=>g.id))}::jsonb) as t(id)
-        on conflict(key) do update set saved_at=now()`;
       const extra=batch.flatMap(g=>{
         if(updates.some(u=>u.id===g.id))return [];
         const provider=rows.find(x=>x.id===g.igdb_id);
@@ -126,7 +128,13 @@ async function refresh(){
       });
       phase = 'series and studio artwork';
       if(updates.length||extra.length){
-        try {await saveGroups(sql,igdb,[...updates,...extra],rows,knownGroups);}
+        try {
+          const saved=await groups.run(igdb,read=>saveGroups(sql,read,[...updates,...extra],rows,knownGroups));
+          // Do not advance the queue before saving the whole family, including a known empty one.
+          if(saved?.length && Number(budget.bytes)<294000000) await sql`insert into public.discovery_groups(key,payload)
+            select 'attempt:'||id,'{"complete":true}'::jsonb from jsonb_array_elements_text(${sql.json(saved)}::jsonb) as t(id)
+            on conflict(key) do update set payload=excluded.payload,saved_at=now()`;
+        }
         catch {console.warn('::warning::Optional series and logo batch unavailable');}
       }
       if(!updates.length) continue;
@@ -185,7 +193,9 @@ async function refresh(){
       from public.games g left join public.discovery_groups d on d.key='family:'||g.id::text
       and d.payload->>'source'=g.igdb_id::text where not g.is_adult and not coalesce(g.is_provisional,false) and g.igdb_id>0
       and not exists(select 1 from catalogue_mutation.scoped_withdrawal w where w.game_id=g.id)`;
-    console.log({related});
+    const reasons={};
+    for (const reason of holds.values()) reasons[reason]=(reasons[reason]??0)+1;
+    console.log({related,groups:groups.usage(),reasons,unclassified:games.length-matched-holds.size});
     console.log({events:items.length,gxAccepted:combined.accepted,duplicates:combined.merged,checked:games.length,matched,held:games.length-matched,...coverage});
   } finally {await sql.end({timeout:3});}
 }

@@ -31,6 +31,8 @@ export type SortOption = "relevance" | "newest" | "upcoming" | "recently-added" 
 export type LibraryStatus = "wishlist" | "playing" | "completed" | "dropped" | "paused";
 
 export interface Discovery {
+  languages?:[string, number][];
+  closed?:'Servers closed'|'Cancelled';
   type?: string;
   themes: string[];
   modes: string[];
@@ -130,6 +132,7 @@ export interface Game {
   lastEnrichedAt?: string;
   enrichmentSources?: string[];
 
+  playTimes?: { count:number; main:number|null; extra:number|null; complete:number|null };
   // HLTB
   hltbMain?: number;
   hltbExtras?: number;

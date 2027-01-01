@@ -1,3 +1,4 @@
+import { gameTimes, type ObservedTimes } from './local-times';
 import { getServerSupabase } from '@/lib/supabase/server';
 import { matchesPurchaserOwner } from './document-contract';
 import { steamReviewSummaryForApp } from '@/lib/external/steam-review-summary.mjs';
@@ -7,7 +8,7 @@ import { compactPublicCache } from './compact-public-cache';
 import { editionMarker } from '@/lib/utils/provider-title.mjs';
 import { editionPlatforms, reviewedNintendoEdition } from '@/lib/utils/reviewed-nintendo-release.mjs';
 import { previewVerdict } from '@/lib/utils/preview-evidence';
-import {details} from './discovery-snapshots';
+import {details, observedTimes} from './discovery-snapshots';
 import { unstable_cache } from "next/cache";
 import { cache } from "react";
 import { withdrawnCatalogueFallback } from "@/lib/catalogue-withdrawal-fallback";
@@ -299,7 +300,8 @@ async function fetchGameRecord(args: {
     throw new Error("Invalid game catalogue identity");
   }
   if (row?.igdb_id && isPublicSafeGame(row) && !withdrawnGame(row.slug)) {
-    const discovery = await details(row.id,row.igdb_id);
+    const [discovery,timing] = await Promise.all([details(row.id,row.igdb_id),observedTimes(row.id)]);
+    if (timing) Object.assign(row,{timing});
     if (discovery) Object.assign(row,{discovery});
   }
   return row;
@@ -343,6 +345,7 @@ async function projectGameRecord(row: GameRow, includePublishedFields: boolean, 
   ]) : [row, [], undefined, undefined] as const;
   const evidence = reviewedTiming ?? releaseEvidence?.(identity, row.release_date);
   const game = withVerifiedMobileStoreUrls(mapGameRow(projectedRow), mobileListings);
+  if (!game.isPreview && row.igdb_id === projectedRow.igdb_id) game.playTimes = gameTimes(projectedRow,(row as GameRow & {timing?:ObservedTimes}).timing);
   if (!publication && row.steam_app_id === 933110 && matchesPurchaserOwner(933110,row.id,row.slug)) {
     const observation = await readSavedPurchasers().catch(() => null);
     if (observation && Date.now()-observation.observedAt <= 86_400_000) game.steamReviewSummary = observation;

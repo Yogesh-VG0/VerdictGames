@@ -1,3 +1,4 @@
+import {getPublicSupabase} from '@/lib/supabase/public';
 import { getServerSupabase } from '@/lib/supabase/server';
 import { visibleCatalogueGame } from '@/lib/catalogue-withdrawal-fallback';
 import { isPublicContentAllowed } from '@/lib/utils/public-safety.mjs';
@@ -23,7 +24,7 @@ export async function relatives(id:string): Promise<Relative[]> {
         if(!kinds.has(member))kinds.set(member,'');
     }
     kinds.delete(root.source);
-    const ids=[...kinds.keys()].slice(0,100);
+    const ids=[...kinds.keys()].slice(0,150);
     if(!ids.length)return [];
     const [cards,local]=await Promise.all([
       db.from('discovery_groups').select('payload').in('key',ids.map(i=>'member:'+i)).abortSignal(signal),
@@ -49,4 +50,14 @@ export async function relatives(id:string): Promise<Relative[]> {
     }
     return result;
   }
+}
+
+// Only anonymous, unowned editorial lists can enter shared response caches.
+export async function editorialLists(id:string) {
+  const {data,error}=await getPublicSupabase().from('lists')
+    .select('slug,title,list_items!inner(game_id)').eq('list_items.game_id',id)
+    .eq('is_public',true).eq('is_system_managed',true).is('owner_id',null)
+    .order('slug').limit(3).abortSignal(AbortSignal.timeout(850));
+  if(error)throw error;
+  return (data??[]).map(({slug,title})=>({slug,title}));
 }
