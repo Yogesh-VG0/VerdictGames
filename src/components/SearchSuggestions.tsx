@@ -71,7 +71,7 @@ export default function SearchSuggestions({ inputId, query, results, close }: {
   if (!games.length) return null;
   return (
     <ul role="listbox" id={listId} aria-label="Game suggestions"
-      className="absolute right-0 top-full z-50 mt-2 max-h-[45dvh] w-full overflow-auto overscroll-contain rounded-xl border border-border bg-elevated p-1 shadow-xl min-[1100px]:w-96"
+      className="absolute inset-x-0 top-full z-50 mt-2 max-h-[45dvh] w-full overflow-auto overscroll-contain rounded-xl border border-border bg-elevated p-1 shadow-xl"
       onMouseDown={event => event.preventDefault()}>
       {games.map((game, index) => (
         <li key={game.id} role="option" id={listId + '-' + index} aria-selected={index === active}

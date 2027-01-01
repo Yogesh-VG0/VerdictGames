@@ -3,7 +3,7 @@ import { cn } from "@/lib/utils";
 
 export function DiscoveryResultsSkeleton({ compact = false, count = 10 }: { compact?: boolean; count?: number }) {
   return (
-    <div className={cn("grid gap-3 sm:gap-4", compact ? "grid-cols-1" : "discovery-grid grid-cols-2")} aria-hidden="true">
+    <div className={cn("grid gap-3 sm:gap-4", compact ? "grid-cols-1" : "vg-game-grid")} aria-hidden="true">
       {Array.from({ length: count }, (_, index) => <CatalogueCardSkeleton key={index} compact={compact} />)}
     </div>
   );
@@ -14,11 +14,11 @@ export function DiscoveryLoading({ route }: { route: "explore" | "browse" }) {
   return (
     <div className="mx-auto max-w-[1400px] space-y-2.5 px-4 py-2.5 sm:space-y-4 sm:px-6 sm:py-6" aria-busy="true">
       <header className="flex min-h-11 items-center justify-between gap-4">
-        <h1 className="text-2xl font-bold text-foreground sm:text-3xl">{explore ? "Explore" : "Browse"}</h1>
+        <h1 className="text-2xl font-bold text-foreground sm:text-3xl">{explore ? "Discover" : "Browse"}</h1>
         <p role="status" className="text-xs text-secondary">Loading games…</p>
       </header>
-      {!explore && <div className="h-11 rounded-xl border border-border bg-surface min-[1100px]:hidden" aria-hidden="true" />}
-      <div className="discovery-layout">
+      {!explore && <div className="h-11 rounded-xl border border-border bg-surface lg:hidden" aria-hidden="true" />}
+      <div className="discovery-layout explore-wide">
         <div className="discovery-sidebar" aria-hidden="true">
           <div className="flex gap-2 lg:hidden">
             <div className="h-11 w-24 rounded-xl border border-border bg-surface" />

@@ -39,25 +39,18 @@ it.each([
     const initialState = parseSearchPageState({ sort, platform: 'PC', genre: 'Action', ...(activity && { activity }) });
     const page = createElement(SearchClientPage, { explore: true, initialState, initialGamesData: null });
     const html = renderToStaticMarkup(createElement(QueryClientProvider, { client: new QueryClient() }, page));
-    expect(html).toMatch(/<button[^>]*aria-haspopup="dialog"[^>]*>.*?Explore collections.*?<\/button>/);
-    expect(html).toContain('aria-label="Explore collections"');
-    for (const group of ['Popular','Top Rated','Releases','Genres','More']) {
-      expect(html).toMatch(new RegExp('<h3[^>]*><a[^>]*href="/explore[^"]*"[^>]*>' + group + '</a></h3>'));
-    }
-    expect(html).toContain('Popular Coming Soon');
-    expect(html).not.toContain('Most Wishlisted');
-    expect(html.indexOf('aria-label="Explore collections"')).toBeLessThan(html.indexOf('aria-label="Game filters"'));
+    expect(html).toContain('aria-label="Discover"');
     expect(html).toContain('aria-label="Game filters"');
     expect(html).not.toContain('aria-label="Browse collections"');
-    expect(html).not.toContain('href="/search?sort=');
-    expect(html).toContain('href="/explore?type=popular-in-year&amp;platform=PC"');
-    expect(html).toContain('href="/explore?platform=PC&amp;genre=Action&amp;sort=trending&amp;activity=popular"');
-    const selected = Array.from(html.matchAll(/<a [^>]*aria-current="page"[^>]*>(.*?)<\/a>/g),
-      match => match[1].replace(/<[^>]*>/g, ''));
-    expect(html.match(/aria-label="Explore collections"/g)).toHaveLength(1);
-    expect(html).toContain('href="/explore?type=genre&amp;genre=action&amp;platform=PC"');
+    expect(html).not.toContain('Most Wishlisted');
     expect(html).not.toContain('lg:overflow-y-auto');
-    expect(selected).toEqual([label]);
+    const section=sort==='trending'?'Trending':sort==='upcoming'?'Coming Soon':'Top Rated';
+    const tab=label==='Most Played'?'Most played':label==='Trending Up'?'Rising':
+      label==='Upcoming by date'?'By date':label==='Hidden Gems'?'Hidden gems':'All time';
+    const selected=Array.from(html.matchAll(/<a [^>]*aria-current="page"[^>]*>(.*?)<\/a>/g),m=>m[1]);
+    expect(selected).toEqual([section,tab]);
+    expect(html).toContain('href="/explore?type=genre&amp;platform=PC"');
+    if(sort==='trending')expect(html).toContain('href="/explore?platform=PC&amp;genre=Action&amp;sort=trending&amp;activity=popular"');
   } finally {
     vi.unstubAllEnvs();
   }

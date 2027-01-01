@@ -17,7 +17,8 @@ export function healthDecision(runs, now) {
   if (runs.some(run => run.status !== 'completed')) return 'busy';
   const latest = runs.reduce((a,b) => Date.parse(a.created_at) > Date.parse(b.created_at) ? a : b);
   const age = now - Date.parse(latest.created_at);
-  if (age < 45 * minute) return 'recent';
+  const constrained = now >= Date.parse('2027-01-01T00:00:00Z') && now < Date.parse('2027-01-22T00:00:00Z');
+  if (age < (constrained ? 120 : 45) * minute) return 'recent';
   if (latest.conclusion !== 'success' && age < 180 * minute) return 'cooldown';
   return 'overdue';
 }

@@ -35,7 +35,7 @@ export async function readMonitor(sql) {
 
 export async function firstWeek(sql) {
   const days=[];
-  for(let d=1;d<=7;d++){
+  for(let d=2;d<=8;d++){
     const from=Date.UTC(2027,0,d),start=new Date(from),end=new Date(from+86400000);
     const [row]=await sql.begin('read only',async tx=>{
       await tx.unsafe("SET LOCAL lock_timeout='200ms';SET LOCAL statement_timeout='1400ms'").simple();

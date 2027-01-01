@@ -140,7 +140,7 @@ export function genrePlacement(genre:string, genres:readonly string[] | null, ta
 }
 
 const previousPages = new Map<string, {at:number; value:RawgListResponse}>();
-export async function loadExplore(type: RawgListType, page = 1, pageSize = 20, year = new Date().getUTCFullYear() - 1, genre = 'action', sort: ExploreSort = defaultExploreSort(type), platform = '', onTiming?: (phase: ExplorePhase, milliseconds: number) => void, options?: { snapshotOnly?: boolean; publishedOnly?: boolean; releaseMonth?: string; calendar?: boolean; dateBrowse?: boolean }): Promise<RawgListResponse> {
+export async function loadExplore(type: RawgListType, page = 1, pageSize = 24, year = new Date().getUTCFullYear() - 1, genre = 'action', sort: ExploreSort = defaultExploreSort(type), platform = '', onTiming?: (phase: ExplorePhase, milliseconds: number) => void, options?: { snapshotOnly?: boolean; publishedOnly?: boolean; releaseMonth?: string; calendar?: boolean; dateBrowse?: boolean }): Promise<RawgListResponse> {
   const read = () => queryExplore(type,page,pageSize,year,genre,sort,platform,onTiming,options);
   if (options || renderingCachedHome() || process.env.VERCEL_ENV !== 'production') return read();
   const key = JSON.stringify([type,page,pageSize,year,genre,sort,platform,new Date().toISOString().slice(0,10)]);
@@ -160,7 +160,7 @@ export async function loadExplore(type: RawgListType, page = 1, pageSize = 20, y
   }
 }
 
-async function queryExplore(type: RawgListType, page = 1, pageSize = 20, year = new Date().getUTCFullYear() - 1, genre = 'action', sort: ExploreSort = defaultExploreSort(type), platform = '', onTiming?: (phase: ExplorePhase, milliseconds: number) => void, options?: { snapshotOnly?: boolean; publishedOnly?: boolean; releaseMonth?: string; calendar?: boolean; dateBrowse?: boolean },deadline=Infinity): Promise<RawgListResponse> {
+async function queryExplore(type: RawgListType, page = 1, pageSize = 24, year = new Date().getUTCFullYear() - 1, genre = 'action', sort: ExploreSort = defaultExploreSort(type), platform = '', onTiming?: (phase: ExplorePhase, milliseconds: number) => void, options?: { snapshotOnly?: boolean; publishedOnly?: boolean; releaseMonth?: string; calendar?: boolean; dateBrowse?: boolean },deadline=Infinity): Promise<RawgListResponse> {
   const communityDefault = (type === 'all-time' || type === 'popular-in-year') && sort === 'default';
   if (!options?.snapshotOnly && !options?.calendar &&
       process.env.VERCEL_ENV === "preview" && process.env.VERDICT_PREVIEW_EDGE_GX === "1") {
@@ -285,9 +285,25 @@ async function queryExplore(type: RawgListType, page = 1, pageSize = 20, year = 
       }));
       const count = (n: number | undefined) => n !== undefined && Number.isSafeInteger(n) && n > 0 ? n : 0;
       const wants = (item: typeof safeUpcoming[number]) => count(item.added_by_status?.toplay);
+      const demand = (item:typeof safeUpcoming[number]) => {
+        const signal=item.anticipation;
+        return Math.log1p(count(item.added)) + 2*Math.log1p(count(signal?.interest)) + 3*Math.log1p(count(signal?.gain));
+      };
+      // Legacy art snapshots have no provider timestamps. Once the daily
+      // enrichment publishes them, require recent evidence on every ranked item.
+      const datedFeed = response.results.some(item => Number.isFinite(item.anticipation?.updated));
       const ordered = safeUpcoming
         .filter(item => {
+          // The developer announced a hold. A database edit is not a resumption.
+          // https://gameinformer.com/2019/12/03/campo-santos-in-the-valley-of-the-gods-officially-on-hold
+          if(item.slug==='in-the-valley-of-gods' || item.anticipation?.igdb===76883) return false;
+          if (/cancelled|canceled|on[ _-]?hold/i.test(item.anticipation?.status || '')) return false;
           if (options?.calendar) return true;
+          if (!options?.dateBrowse && datedFeed) {
+            const updated = item.anticipation?.updated;
+            if (!updated || !Number.isFinite(updated) || updated*1000 < Date.parse(today)-3*365.25*86400000
+              || updated*1000 >= Date.parse(today)+86400000) return false;
+          }
           if (sort !== 'confirmed' && !options?.dateBrowse && count(item.added) < 2) return false;
           if (sort === 'with-early-access') return true;
           const local = byId.get(item.id);
@@ -299,7 +315,7 @@ async function queryExplore(type: RawgListType, page = 1, pageSize = 20, year = 
         })
         .filter(item => !options?.releaseMonth || releaseTimingMonth(releaseTimings.get(item.id)!) === options.releaseMonth)
         // Pick the same representative for a shared identity in every sort.
-        .sort((a, b) => count(b.added) - count(a.added) || a.slug.localeCompare(b.slug) || a.id - b.id);
+        .sort((a, b) => demand(b) - demand(a) || a.slug.localeCompare(b.slug) || a.id - b.id);
       const identities = new Set<string>();
       const representatives = ordered.filter(item => {
         const local = byId.get(item.id);
@@ -377,10 +393,10 @@ async function queryExplore(type: RawgListType, page = 1, pageSize = 20, year = 
         ...(matchesUnavailable ? {notice:'Some catalogue details are temporarily unavailable. Showing upcoming provider records.'} : {}),
         definition:sort === 'want-to-play'
           ? 'Games in the upcoming RAWG selection with a positive want-to-play count. Higher counts rank first, then more library additions.'
-          : sort === 'confirmed' ? 'Upcoming releases with a calendar day, ranked by RAWG library additions.'
-          : sort === 'with-early-access' ? 'Upcoming games including Early Access, ranked by RAWG library additions.'
+          : sort === 'confirmed' ? 'Upcoming releases with a calendar day, ranked by verified interest, recent activity and library additions.'
+          : sort === 'with-early-access' ? 'Upcoming games including Early Access, ranked by verified interest, recent activity and library additions.'
           : options?.dateBrowse || options?.calendar ? 'Upcoming games by release date.'
-          : 'Upcoming games with at least two RAWG library additions. Library additions count all reported library statuses. Want-to-play counts are shown separately. Dates can change.'};
+          : 'Ranked by verified interest, recent activity and library additions. Dates can change.'};
 
     } catch (error) {
       if(options?.snapshotOnly || sort === 'want-to-play' || error && typeof error === 'object' && 'code' in error) throw error;

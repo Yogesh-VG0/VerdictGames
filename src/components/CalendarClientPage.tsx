@@ -5,7 +5,8 @@ import { loadReleaseWindow, releaseWindow, type ReleaseRange } from '@/lib/utils
 import { preferredScrollBehavior } from '@/lib/utils/motion';
 import { useState, useMemo, useRef, useEffect, useCallback } from "react";
 import CatalogueCardDestination from "@/components/CatalogueCardDestination";
-import SectionHeader from "@/components/SectionHeader";
+import { CalendarPreview, EventRows, countLabel, type CalendarPreviewData } from './CalendarPreview';
+import type { Showcase } from '@/app/events/Showcases';
 import { OrientedCardImage } from "@/components/CatalogueCardArtwork";
 import PlatformIcon, {
   PlatformMarks,
@@ -19,7 +20,7 @@ import { buildCalendarMonthOptions, isValidCalendarMonthKey } from "@/lib/utils/
 import { type CalendarView, calendarView, calendarDestination, calendarFilters, getCalendarStatus, matchesCalendarEntry } from "@/lib/utils/calendar-filters";
 import { type EventSelection, type EventKind, eventKind, eventKinds, eventSelection, isNotableRelease } from "@/lib/utils/calendar-filters";
 import type { CalendarGame, CalendarMonthResponse, Platform } from "@/lib/types";
-import { ChevronDown, ChevronLeft, ChevronRight, ArrowUpRight, SlidersHorizontal, CalendarDays, CalendarX } from "lucide-react";
+import { ChevronDown, ChevronLeft, ChevronRight, SlidersHorizontal, CalendarX } from "lucide-react";
 
 // Keep one frame across dates. A failed wide asset can fall back to the
 // same game's portrait cover without cropping its title or stretching it.
@@ -34,7 +35,7 @@ function CalendarArtwork({ game, priority }: { game: CalendarGame; priority: boo
 
 import CatalogueCardArtwork from '@/components/CatalogueCardArtwork';
 interface CalendarClientPageProps {
-  showcases?:Array<{id:number;name:string;start:number}>;
+  showcases?:Showcase[]; releasesOnly?:boolean;
   weekly?: Array<{slug:string;day:string;name:string;platforms:string[];cover:string;interest:number}>;
   range?: ReleaseRange;
   serverFacet?: boolean;
@@ -191,7 +192,7 @@ const allEvents: EventSelection = { notable: false, kind: 'all' };
 const pageSize = 36;
 
 export default function CalendarClientPage({ initialMonth, initialMonthData, today: initialToday,
-  range, showcases = [], weekly = [], serverFacet = false, initialSelection = allEvents, initialView = 'All', initialPlatform = 'All', initialFuture = false }: CalendarClientPageProps) {
+  range, releasesOnly, showcases = [], weekly = [], serverFacet = false, initialSelection = allEvents, initialView = 'All', initialPlatform = 'All', initialFuture = false }: CalendarClientPageProps) {
 
   const [today, setToday] = useState(initialToday);
   const span = range && releaseWindow(range, new Date(today));
@@ -200,6 +201,11 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
   const [monthData, setMonthData] = useState(initialMonthData);
   const [isMonthLoading, setIsMonthLoading] = useState(false);
   const [selectedPlatform, setSelectedPlatform] = useState<Platform | "All">(initialPlatform);
+  const [preview,openPreview]=useState<CalendarPreviewData|null>(null);
+  const destination=useCallback((...args:Parameters<typeof calendarDestination>)=>{
+    const url=calendarDestination(...args);
+    return releasesOnly ? url+(url.includes('?')?'&':'?')+'view=releases' : url;
+  },[releasesOnly]);
   const [view, setView] = useState<CalendarView>(initialView);
   const [future, setFuture] = useState(initialFuture);
   const [selection, setSelection] = useState(initialSelection);
@@ -310,7 +316,7 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
     return result;
   },[byPlatform,today]);
   const games = useMemo(() => {
-    const entries = view === 'All' ? byPlatform : groups[view];
+    const entries = view === 'All' ? byPlatform.filter(game=>!groups.Unconfirmed.includes(game)) : groups[view];
     // Keep the date headings chronological, including across page boundaries.
     return range && !selection.notable ? [...entries].sort((a, b) =>
       (a.releaseDate || 'TBA').slice(0, 10).localeCompare((b.releaseDate || 'TBA').slice(0, 10))
@@ -398,9 +404,9 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
     setIsMonthLoading(true);
     const onwards = future && month >= currentMonth;
     setFuture(onwards);
-    window.history.pushState(null, "", calendarDestination(month, selectedPlatform, onwards, undefined, view, true, selection));
+    window.history.pushState(null, "", destination(month, selectedPlatform, onwards, undefined, view, true, selection));
     void loadMonth(month);
-  }, [loadMonth, selectedMonth, selectedPlatform, future, view, currentMonth, selection]);
+  }, [loadMonth, selectedMonth, selectedPlatform, future, view, currentMonth, selection,destination]);
 
   function changeFilters(platform: Platform | 'All', upcoming: boolean, nextView = view, nextSelection = selection) {
     if (selectedPlatform === platform && future === upcoming && view === nextView && nextSelection === selection) return;
@@ -416,7 +422,7 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
       void loadMonth(month);
     }
     const pinned = new URLSearchParams(window.location.search).get('month') === month;
-    window.history.pushState(null, '', calendarDestination(month, platform, upcoming, range, nextView, pinned, nextSelection));
+    window.history.pushState(null, '', destination(month, platform, upcoming, range, nextView, pinned, nextSelection));
   }
 
   useEffect(() => {
@@ -440,19 +446,14 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
   }, [loadMonth, selectedMonth, range]);
 
   return (
-    <div className="max-w-[1120px] mx-auto px-4 py-4 sm:py-7 space-y-3 sm:space-y-4">
+    <div className="max-w-[1400px] mx-auto px-4 lg:px-6 pb-7 space-y-3 sm:space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
-        <SectionHeader
-          title="Release Calendar"
-          icon={<CalendarDays className="w-5 h-5" />}
-          gradient="linear-gradient(90deg, #f59e0b 0%, #f97316 25%, #ef4444 50%, #f97316 75%, #f59e0b 100%)"
-          headingTag="h1"
-          className="mb-0 sm:mb-0"
-        />
+        {preview && <CalendarPreview data={preview} close={()=>openPreview(null)}/>}
+        <span className="text-sm text-secondary">{countLabel(games.length,"release")}{[...showDays.values()].flat().length>0 && " · "+countLabel([...showDays.values()].flat().length,"event")}</span>
         <nav aria-label="Calendar period" className="flex flex-wrap items-center gap-1 text-sm max-[416px]:text-xs max-[416px]:[&>*]:px-1 max-[416px]:gap-0.5">
           {([undefined, 'week', 'last30'] as const).map((period,i)=>(
             <Link prefetch={false} key={i} aria-current={range===period?'page':undefined}
-              href={calendarDestination(currentMonth,selectedPlatform,period==='last30'?false:future,period,view,false,period !== range ? { ...selection, notable: Boolean(period) } : selection)}
+              href={destination(currentMonth,selectedPlatform,period==='last30'?false:future,period,view,false,period !== range ? { ...selection, notable: Boolean(period) } : selection)}
               className={`inline-flex min-h-11 items-center rounded-xl px-2 sm:px-3 font-medium ${range===period?'bg-accent/10 text-accent':'text-secondary hover:bg-surface hover:text-foreground'}`}>
               {['Monthly','This week','Last 30 days'][i]}
             </Link>
@@ -466,7 +467,7 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
                 }
                 setCollapsedDays(new Set());
                 setFuture(false);
-                window.history.pushState(null, '', calendarDestination(currentMonth, selectedPlatform, false, undefined, view, false, selection));
+                window.history.pushState(null, '', destination(currentMonth, selectedPlatform, false, undefined, view, false, selection));
               }}>This month</button>
           )}
         </nav>
@@ -654,16 +655,14 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
                             </time>
                           )}
                           {isToday && <span className="text-xs font-semibold text-accent">Today</span>}
-                          <span className="text-xs tabular-nums text-secondary">{dayGames.length+events.length} event{dayGames.length+events.length !== 1 ? "s" : ""}</span>
+                          <span className="text-xs tabular-nums text-secondary">{[dayGames.length>0 && countLabel(dayGames.length,"release"),events.length>0 && countLabel(events.length,"event")].filter(Boolean).join(" · ")}</span>
                         </span>
                         <ChevronDown aria-hidden="true" className={`size-4 text-secondary motion-safe:transition-transform ${isCollapsed ? "-rotate-90" : ""}`} />
                       </button>
                     </h3>
 
                     <div id={`calendar-day-${date}`} hidden={isCollapsed}>
-                      {events.map(item=><Link key={item.id} prefetch={false} href={'/calendar?view=events#event-'+item.id}
-                        className="my-2 flex min-h-11 items-center gap-3 rounded-xl bg-accent/10 p-3 text-sm font-semibold hover:underline">
-                        <span className="rounded-md bg-accent px-2 py-1 text-xs text-accent-foreground">Event</span>{item.name}</Link>)}
+                      {!isCollapsed && <EventRows items={events}/>}
                       {!isCollapsed && (
                         <div
                           className="min-w-0"
@@ -673,9 +672,7 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
                               const status = getCalendarStatus(game, today);
                               const contextBadge = getCalendarContextBadge(game, status.label);
                               const contextNote = getCalendarContextNote(game);
-                              const primaryHref = game.calendarHasDetailPage && game.slug ? `/game/${game.slug}` : game.calendarUrl;
-                              const primaryIsExternal = !game.calendarHasDetailPage && Boolean(game.calendarUrl);
-                              const externalHref = game.calendarHasDetailPage ? game.calendarUrl : null;
+                              const primaryHref = game.calendarHasDetailPage && game.slug ? `/game/${game.slug}` : null;
                               const rowClassName = "flex flex-wrap items-center gap-2 py-3 sm:gap-3 sm:px-2";
                               const mainContentClassName = `flex min-w-0 flex-1 items-start gap-3 sm:items-center sm:gap-5 ${primaryHref ? "group hover:bg-surface-2 transition-colors rounded-xl -m-2 p-2" : ""}`;
 
@@ -688,7 +685,6 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
                                       <h4 className={`[overflow-wrap:anywhere] text-base font-semibold leading-snug text-foreground sm:text-base ${primaryHref ? "group-hover:text-accent transition-colors" : ""}`}>
                                         {game.title}
                                       </h4>
-                                      {primaryIsExternal && <ArrowUpRight className="w-3.5 h-3.5 text-tertiary shrink-0" />}
                                       {status.label && <span className={`inline-flex text-xs font-medium px-2 py-0.5 rounded-md sm:ml-auto ${status.className}`}>{status.label}</span>}
                                     </div>
                                     {(contextBadge || contextNote) && (
@@ -749,21 +745,11 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
                                       {rowContent}
                                     </CatalogueCardDestination>
                                   ) : (
-                                    <div className={mainContentClassName}>
+                                    <button type="button" aria-haspopup="dialog" className={mainContentClassName+" w-full text-left hover:bg-surface-2"}
+                                      onClick={()=>openPreview({title:game.title,date:formatCalendarMetaDate(date),
+                                        image:game.coverImage || game.headerImage,platforms:game.calendarEntryPlatforms ?? game.platforms,url:game.calendarUrl})}>
                                       {rowContent}
-                                    </div>
-                                  )}
-
-                                  {externalHref && (
-                                    <a
-                                      href={externalHref}
-                                      target="_blank"
-                                      rel="noreferrer"
-                                      className="shrink-0 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-[11px] font-medium text-secondary border border-border bg-surface-2 hover:text-accent hover:border-accent/30 hover:bg-accent/5 transition-colors"
-                                    >
-                                      {getCalendarExternalLabel(game)}<span className="sr-only"> for {game.title} (opens in a new tab)</span>
-                                      <ArrowUpRight aria-hidden="true" className="w-3.5 h-3.5" />
-                                    </a>
+                                    </button>
                                   )}
                                 </div>
                               );
@@ -786,11 +772,11 @@ export default function CalendarClientPage({ initialMonth, initialMonthData, tod
             <h3 className="font-semibold">{thisWeek.length ? 'This week on IGDB' : 'No confirmed dates this week. Next releases on IGDB'}</h3>
             <p className="mb-4 text-sm text-secondary">Confirmed dates from IGDB. These previews are outside the Verdict catalogue.</p>
             <ul className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
-              {(selection.notable ? highlights.slice(0,12) : alternative).map(x=><li key={x.slug}>
+              {(selection.notable ? highlights.slice(0,12) : alternative).map(x=><li key={x.slug}><button type="button" className="w-full text-left" aria-haspopup="dialog" onClick={()=>openPreview({title:x.name,date:formatCalendarMetaDate(x.day),image:"https://images.igdb.com/igdb/image/upload/t_cover_big/"+x.cover+".jpg",platforms:x.platforms})}>
                 <CatalogueCardArtwork image={'https://images.igdb.com/igdb/image/upload/t_cover_big/'+x.cover+'.jpg'} title={x.name} layout="portrait"/>
                 <h4 className="mt-2 font-semibold">{x.name}</h4>
                 <time className="text-secondary" dateTime={x.day}>{formatCalendarMetaDate(x.day)}</time>
-                <p className="text-xs text-secondary">{x.platforms.join(' · ')}</p>
+                <p className="text-xs text-secondary">{x.platforms.join(' · ')}</p></button>
               </li>)}
             </ul>
           </section>

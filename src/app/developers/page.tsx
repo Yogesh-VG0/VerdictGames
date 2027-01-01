@@ -32,9 +32,9 @@ export default async function DevelopersPage({ searchParams }: Props) {
   const { q, sort, total, page, pages, entries, href } = studioPage(studios, params);
   const [logos,covers]=await Promise.all([studioLogos(entries.map(entry=>entry.name)),studioCovers(entries)]);
   return (
-    <div className="mx-auto max-w-6xl space-y-4 px-4 py-4 sm:px-6 sm:py-10">
+    <div className="mx-auto max-w-[1400px] space-y-4 px-4 py-4 sm:px-6 sm:py-10">
       <header className="space-y-2">
-        <Link href="/explore" prefetch={false} className="inline-block text-sm font-medium text-accent hover:underline">Explore games</Link>
+        <Link href="/explore" prefetch={false} className="inline-flex min-h-11 items-center text-sm font-medium text-accent hover:underline">Explore games</Link>
         <h1 className="text-2xl font-bold text-foreground sm:text-3xl">Game developers</h1>
         <p className="text-sm leading-relaxed text-secondary">
           Find a studio to explore its games, platforms and scores.
@@ -62,7 +62,7 @@ export default async function DevelopersPage({ searchParams }: Props) {
       </div>
       {entries.length ? (
         <ul className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
-          {entries.map(studio => (
+          {entries.map((studio, index) => (
             <li key={studio.slug} className="min-w-0">
               <Link href={'/developers/' + studio.slug} prefetch={false}
                 className="group block h-full space-y-4 rounded-2xl border border-border bg-surface p-4 hover:border-accent/60 focus-visible:outline-accent">
@@ -75,7 +75,7 @@ export default async function DevelopersPage({ searchParams }: Props) {
                   {studio.highlights.map(slug=>{
                     const game=covers.get(slug);
                     return game?<div key={slug} className="overflow-hidden rounded-lg" title={game.title}>
-                      <CatalogueCardArtwork layout="portrait" image={game.cover_image} wideArt={game.header_image} title={game.title} sizes="108px" />
+                      <CatalogueCardArtwork layout="portrait" image={game.cover_image} wideArt={game.header_image} title={game.title} priority={index === 0} belowHero={index > 0} sizes="108px" />
                     </div>:null;
                   })}
                 </div>:<p className="truncate text-sm text-secondary">{studio.sample}</p>}
@@ -86,9 +86,9 @@ export default async function DevelopersPage({ searchParams }: Props) {
       ) : <p className="text-secondary">No matching studios. Try part of the developer’s name.</p>}
       {pages > 1 && (
         <nav aria-label="Developer pages" className="flex items-center justify-center gap-4 text-sm text-secondary">
-          {page > 1 && <Link prefetch={false} href={href(page - 1)} className="py-3 font-medium text-accent hover:underline">Previous</Link>}
+          {page > 1 && <Link prefetch={false} href={href(page - 1)} className="inline-flex min-h-11 min-w-11 items-center justify-center font-medium text-accent hover:underline">Previous</Link>}
           <span>Page {page} of {pages}</span>
-          {page < pages && <Link prefetch={false} href={href(page + 1)} className="py-3 font-medium text-accent hover:underline">Next</Link>}
+          {page < pages && <Link prefetch={false} href={href(page + 1)} className="inline-flex min-h-11 min-w-11 items-center justify-center font-medium text-accent hover:underline">Next</Link>}
         </nav>
       )}
     </div>

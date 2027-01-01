@@ -4,9 +4,9 @@ import { finishAuthNavigation, openDynamicPage } from '@/lib/catalogue-navigatio
 import Link from "next/link";
 import { useRef, useState, useEffect, useCallback, useSyncExternalStore, type KeyboardEvent as ReactKbEvent } from "react";
 import { useRouter, usePathname } from "next/navigation";
-import { motion, AnimatePresence, useReducedMotion } from "framer-motion";
+import { m as motion, AnimatePresence, useReducedMotion } from "framer-motion";
 import {
-  Home, Search, Flame, Sparkles, CalendarDays,
+  Home, Search, Flame, Sparkles, CalendarDays, Tag, Gift,
   Star, List, User, BookOpen, Settings, Scale, Newspaper, Building2,
   ShieldCheck, LogOut, ChevronDown, X, Menu,
 } from "lucide-react";
@@ -93,7 +93,7 @@ export default function NavbarTop() {
 
   const navLinks = [
     { href: "/", label: "Home", icon: <Home className="w-4 h-4" /> },
-    { href: "/explore", label: "Explore", icon: <Sparkles className="w-4 h-4" /> },
+    { href: "/explore?sort=trending", label: "Discover", icon: <Sparkles className="w-4 h-4" /> },
     { href: "/search", label: "Browse", icon: <Flame className="w-4 h-4" /> },
     ...(process.env.NEXT_PUBLIC_VERDICT_CHARTS === '1' ? [
       { href: "/developers", label: "Developers", icon: <Building2 className="w-4 h-4" /> },
@@ -104,6 +104,9 @@ export default function NavbarTop() {
   ];
 
   const menuLinks = [...navLinks,
+    { href:'/search?tab=deals',label:'Deals',icon:<Tag size={17}/> },
+    { href:'/search?tab=free',label:'Free Games',icon:<Gift size={17}/> },
+    { href:'/library',label:'Library',icon:<BookOpen size={17}/> },
     { href: '/compare', label: 'Compare games', icon: <Scale size={17} /> },
     { href: '/news', label: 'Gaming news', icon: <Newspaper size={17} /> },
   ];
@@ -117,6 +120,10 @@ export default function NavbarTop() {
       return pathname === "/";
     }
 
+    if (href.startsWith('/search')) {
+      const tab = new URLSearchParams(window.location.search).get('tab');
+      return pathname === '/search' && href === (tab ? '/search?tab='+tab : '/search');
+    }
     return pathname.startsWith(href);
   }, [navReady, pathname]);
 
@@ -286,11 +293,11 @@ export default function NavbarTop() {
   return (
     <>
       {/* ── Mobile header ── */}
-      <header className="sticky top-0 z-50 min-[1100px]:hidden bg-background/95 backdrop-blur-xl border-b border-border">
+      <header className="sticky top-0 z-50 lg:hidden bg-background/95 backdrop-blur-xl border-b border-border">
         <div className="flex items-center justify-between px-2 min-[360px]:px-4 h-14">
           <Link href="/" aria-label="Verdict.games home" prefetch={false} className="flex min-w-0 items-center gap-1 min-[360px]:gap-2.5 group">
             <SafeImage
-              src="/icon-192.png"
+              src="/logo-88.webp"
               unoptimized
               alt="Verdict Games"
               width={44}
@@ -388,7 +395,7 @@ export default function NavbarTop() {
               animate={{ opacity: 1 }}
               exit={reducedMotion ? undefined : { opacity: 0 }}
               transition={{ duration: reducedMotion ? 0 : 0.18 }}
-              className="fixed inset-0 z-[60] bg-black/70 backdrop-blur-sm min-[1100px]:hidden"
+              className="fixed inset-0 z-[60] bg-black/70 backdrop-blur-sm lg:hidden"
               onClick={() => setSidebarOpen(false)}
             />
             {/* Drawer */}
@@ -406,7 +413,7 @@ export default function NavbarTop() {
               animate={{ x: 0 }}
               exit={reducedMotion ? undefined : { x: "100%" }}
               transition={{ duration: reducedMotion ? 0 : 0.2, ease: [0.32, 0.72, 0, 1] }}
-              className="fixed top-0 right-0 bottom-0 z-[61] w-72 bg-background border-l border-border overflow-y-auto min-[1100px]:hidden"
+              className="fixed top-0 right-0 bottom-0 z-[61] w-72 bg-background border-l border-border overflow-y-auto lg:hidden"
             >
               {/* Header */}
               <div className="flex items-center justify-between px-2 min-[360px]:px-4 h-14 border-b border-border">
@@ -521,63 +528,10 @@ export default function NavbarTop() {
       </AnimatePresence>
 
       {/* ── Desktop navbar ── */}
-      <header className="sticky top-0 z-50 hidden min-[1100px]:block bg-background/95 backdrop-blur-xl border-b border-border">
-        <nav aria-label="Primary navigation" className="flex items-center gap-2 px-4 h-14 max-w-[1400px] mx-auto">
-          {/* Logo */}
-          <Link href="/" aria-label="Verdict.games home" prefetch={false} className="shrink-0 flex items-center gap-3 pl-3 group">
-            <SafeImage
-              src="/icon-192.png"
-              unoptimized
-              alt="Verdict Games"
-              width={48}
-              height={48}
-              className="h-10 w-10 rounded-lg drop-shadow-lg"
-              loading="eager"
-              fetchPriority="low"
-            />
-            <span aria-hidden="true" className="font-bold text-lg tracking-tight text-foreground">
-              Verdict<span className="text-accent">.games</span>
-            </span>
-          </Link>
-
-          {/* Spacer */}
-          <div className="flex-1" />
-
-          {/* Nav links */}
-          <div className="flex items-center gap-1">
-            {navLinks.map((link) => {
-              const isActive = isNavLinkActive(link.href);
-              return (
-                <Link
-                  key={link.href}
-                  href={link.href}
-                  prefetch={false}
-                  aria-current={isActive ? "page" : undefined}
-                  className={cn(
-                    "relative px-2 xl:px-3 2xl:px-4 py-2 text-sm font-medium transition-all duration-200 rounded-xl",
-                    isActive
-                      ? "text-foreground bg-accent/10"
-                      : "text-secondary hover:text-foreground hover:bg-surface-2"
-                  )}
-                >
-                  {link.label}
-                  {isActive && (
-                    <motion.span
-                      layoutId="nav-pill"
-                      className="absolute inset-0 rounded-xl bg-accent/10 -z-10"
-                      transition={{ type: "spring", stiffness: 400, damping: 30 }}
-                    />
-                  )}
-                </Link>
-              );
-            })}
-          </div>
-
-          {/* Divider */}
-          <div className="w-px h-6 bg-border mx-1" />
-
+      <header className="sticky top-0 z-50 hidden lg:block bg-background/95 backdrop-blur-xl border-b border-border">
+        <nav aria-label="Search and account" className="flex items-center justify-between gap-4 px-6 h-[69px] mx-auto max-w-[1400px]">
           {/* Search */}
-          <form onSubmit={handleSearch} role="search" aria-label="Site search" className="relative min-w-0 w-40 xl:w-52">
+          <form onSubmit={handleSearch} role="search" aria-label="Site search" className="relative min-w-0 flex-1 max-w-[620px]">
             <input
               id="desktop-site-search"
               name="query"
@@ -588,7 +542,7 @@ export default function NavbarTop() {
               onBlur={() => setSuggesting('')}
               placeholder="Search games..."
               aria-label="Search games"
-              className="w-full h-9 pl-9 pr-3 text-sm rounded-xl bg-surface-2 border border-border text-foreground placeholder:text-tertiary focus:outline-none focus:border-accent/40 focus:bg-elevated transition-all"
+              className="w-full h-11 pl-9 pr-3 text-sm rounded-xl bg-surface-2 border border-border text-foreground placeholder:text-tertiary focus:outline-none focus:border-accent/40 focus:bg-elevated transition-all"
             />
             {suggesting === "desktop-site-search" && query.trim().length >= 2 && (
               <SearchSuggestions key={query} inputId="desktop-site-search" query={query} close={() => { setSuggesting(''); setMobileSearchOpen(false); }} />
@@ -597,7 +551,7 @@ export default function NavbarTop() {
           </form>
 
           {/* Profile / Auth + Theme toggle */}
-          <div className="pr-2 flex items-center gap-2">
+          <div className="flex items-center gap-2">
             {user ? (
               <div className="relative" ref={dropdownRef}>
                 <button

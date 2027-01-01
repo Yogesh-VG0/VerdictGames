@@ -2,7 +2,10 @@ name: Public page health
 
 on:
   schedule:
-    - cron: '17,47 * * * *'
+    # Reduced January cadence through Jan 21. Resume both slots Jan 22.
+    - cron: '17 */2 1-21 1 *'
+    - cron: '17,47 * 22-31 1 *'
+    - cron: '17,47 * * 2-12 *'
   workflow_dispatch:
     inputs:
       expected_build:

@@ -1067,3 +1067,153 @@ input.vg-select {
 @media (min-width: 80rem) {
   .explore-wide .discovery-grid { grid-template-columns: repeat(6,minmax(0,1fr)); }
 }
+
+/* Application frame. The preference is restored before the body paints. */
+.site-rail { display:none }
+@media (min-width:1024px) {
+  html { --rail-width:232px }
+  html.rail-small { --rail-width:76px }
+  body { padding-inline-start: var(--rail-width) }
+  .site-rail {
+    position:fixed; inset:0 auto 0 0; z-index:51; width:var(--rail-width);
+    display:block; overflow-y:auto; scrollbar-width:thin; padding:12px 14px 24px;
+    border-right:1px solid var(--color-border); background:var(--color-background);
+  }
+  .rail-wordmark { min-height:44px; padding-left:6px }
+  .rail-group .rail-label { margin:14px 12px 4px; font-size:12px; font-weight:600; color:var(--color-secondary) }
+  .rail-group a {
+    display:flex; align-items:center; gap:12px; min-height:44px; padding:0 12px;
+    border-radius:10px; color:var(--color-secondary); font-size:14px; font-weight:500;
+  }
+  .rail-group a:hover { background:var(--color-surface); color:var(--color-foreground) }
+  .rail-group a[aria-current] { background:color-mix(in srgb,var(--color-accent) 14%,transparent); color:var(--color-accent); font-weight:650 }
+  .rail-small .rail-wordmark, .rail-small .rail-group span, .rail-small .rail-group .rail-label { display:none }
+  .rail-small .rail-group { margin-top:8px; padding-top:8px; border-top:1px solid var(--color-border) }
+  .rail-small .rail-group a { justify-content:center }
+}
+#main-content .vg-game-grid {
+  display:grid; gap:12px; grid-template-columns:repeat(2,minmax(0,1fr));
+}
+@media(min-width:640px){#main-content .vg-game-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(min-width:1024px){#main-content .vg-game-grid{gap:16px;grid-template-columns:repeat(4,minmax(0,1fr))}}
+@media(min-width:1440px){#main-content .vg-game-grid{grid-template-columns:repeat(6,minmax(0,1fr))}}
+.vg-tabs { display:flex; gap:4px; margin:18px 0 14px; overflow-x:auto; scrollbar-width:none; border-bottom:1px solid var(--color-border) }
+.vg-tabs :is(button,a) { min-height:44px; padding:0 14px; display:inline-flex; align-items:center; gap:6px; white-space:nowrap; color:var(--color-secondary); font-size:14px; font-weight:600; border-bottom:2px solid transparent }
+.vg-tabs :is(button,a):is([aria-pressed=true],[aria-current=page]) { color:var(--color-accent); border-color:currentColor }
+@media(min-width:768px){#main-content .vg-panel-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(min-width:1024px){#main-content .vg-panel-grid{gap:16px;grid-template-columns:repeat(4,minmax(0,1fr))}}
+@media(min-width:1440px){#main-content .vg-panel-grid{grid-template-columns:repeat(6,minmax(0,1fr))}}
+
+
+@media(min-width:1024px) {
+  .vg-tabs.lg\:hidden {display:none}
+  .explore-wide .discovery-controls {gap:10px;align-items:end}
+  .explore-wide .discovery-controls > * {margin-block:0}
+  .explore-wide .discovery-controls .vg-select {height:44px;min-height:44px;max-width:185px}
+  .explore-wide .discovery-controls details[open] {flex-basis:100%}
+}
+.vg-tabs :is(a,button):focus-visible { outline-offset:-3px }
+@media(max-width:639px){
+  .vg-tabs {flex-wrap:wrap;gap:0}
+  .vg-tabs :is(button,a){padding:0 8px;font-size:13px}
+}
+
+.feed-controls {display:flex;align-items:end;gap:12px;flex-wrap:wrap;margin-bottom:16px}
+.feed-controls select {min-height:44px;width:clamp(135px,18vw,210px)}
+.feed-controls > span {display:flex;align-items:center;min-height:44px}
+@media(min-width:1024px){
+  .explore-wide .discovery-controls > label.grid.gap-2 {flex:0 1 auto;min-width:0;max-width:none}
+  .explore-wide .discovery-controls > label select {width:clamp(110px,11vw,180px)}
+  .explore-wide .discovery-controls .vg-select {max-width:clamp(110px,12vw,186px)}
+  .explore-wide .discovery-controls > .flex:has(#search-genre-filter) {display:contents}
+}
+header button:not([role=switch]),.vg-tabs button,main button:not([role=switch]):not([role=tab]):not([aria-hidden=true]):not(.sr-only),
+main select,.site-rail button {min-height:44px;min-width:44px}
+#main-content :is(a[href^="/developers/"],a[href^="/search?"],a[href^="/explore?"],a[href^="/about"]) {
+  min-height:44px;min-width:44px
+}
+@media (max-width:639px){
+  .vg-tabs button {padding-inline:7px}
+  .feed-controls {gap:8px}
+  .feed-controls > span {min-height:24px}
+}
+
+/* Keep small inline labels usable without shrinking the text. */
+.vg-tabs a, main a:is([href="/"],[href="/search"],[href="/news"]) {
+  min-width:44px;min-height:44px;
+}
+main a:is([href="/about#scoring"],[href="https://gxcorner.games"],[href="https://rawg.io"]),
+main p a[href="/search"] {
+  display:inline-flex;align-items:center;justify-content:center;min-width:44px;min-height:44px;
+}
+
+/* Match the compact list header and native filters in the preview. */
+.vg-tabs {margin-block:10px 8px}
+nav[aria-label="Discover"] .vg-tabs.lg\:hidden {
+  flex-wrap:nowrap; padding-bottom:6px; border:0;gap:6px;
+}
+nav[aria-label="Discover"] .vg-tabs.lg\:hidden a {
+  flex:none;border:1px solid var(--color-border); border-radius:10px;
+  padding-inline:12px; background:var(--color-surface);
+}
+nav[aria-label="Discover"] .vg-tabs.lg\:hidden a[aria-current] {
+  border-color:var(--color-accent); background:color-mix(in srgb,var(--color-accent) 12%,transparent)
+}
+@media(min-width:1024px) {
+  .explore-wide .discovery-sidebar {padding:0;background:none;border:0;box-shadow:none}
+  .explore-wide .discovery-controls {gap:8px}
+  .explore-wide .discovery-controls > label:has(select),
+  .feed-controls > label:has(select) {font-size:0;line-height:0;gap:0}
+  .discovery-controls select,.feed-controls select {font-size:14px;line-height:1.4}
+  .explore-wide .discovery-controls label:is([for="search-sort"],[for="search-genre-filter"],[for="search-year-filter"]) {position:absolute;clip-path:inset(50%);width:1px;height:1px}
+  .explore-wide .discovery-controls #search-sort {margin:0}
+}
+
+/* One filter row on every list: same height, no labels, layout switch last. */
+@media(min-width:1024px) {
+  .explore-wide .discovery-controls {align-items:center}
+  .explore-wide .discovery-controls > .grid.gap-2,
+  .explore-wide .discovery-controls .grid.gap-2:has(> #explore-platform,> #explore-year,#explore-platform,#explore-year) {flex:0 0 auto;min-width:0;max-width:none;gap:0}
+  .explore-wide .discovery-controls .grid.gap-2 > label.text-xs,
+  .explore-wide .discovery-controls .grid.gap-2 > span.text-xs {position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+  .explore-wide .discovery-controls [aria-label="Results layout"] {margin-left:auto;order:9}
+  .explore-wide .discovery-controls details > div {flex-wrap:wrap}
+  #main-content .mx-auto.max-w-\[1400px\] {padding-inline:1.5rem}
+}
+/* Keep every destination in view on laptop screens. */
+@media(min-width:1024px) and (max-height:960px) {
+  .site-rail {padding-block:8px}
+  .rail-group a {min-height:34px}
+  .rail-group .rail-label {margin:7px 12px 1px}
+}
+
+/* Home rows line up with the Browse grid: 4 cards, then 6. Measure the visible
+   row. A percentage would measure the scrolling track, which grows to fit its
+   own cards and turns them into full-width posters. */
+.vg-rail {container-type:inline-size}
+.vg-rail-card {width:11rem}
+@media(min-width:640px) {.vg-rail-card {width:13rem}}
+@media(min-width:768px) {.vg-rail-card {width:14rem}}
+@media(min-width:1024px) {.vg-rail-card {width:calc((100cqi - 3rem) / 4)}}
+@media(min-width:1440px) {.vg-rail-card {width:calc((100cqi - 5rem) / 6)}}
+
+/* Discover has at most three menus, so let their labels show in full. */
+@media(min-width:1024px) {
+  .explore-wide .discovery-controls :is(#explore-sort,#explore-platform,#explore-year) {width:auto;max-width:260px}
+}
+
+/* Deals, Free and Subscriptions: one compact menu block on phones. */
+@media(max-width:1023px) {
+  .feed-controls {display:grid;grid-template-columns:1fr 1fr;align-items:center}
+  .feed-controls > label {font-size:0;line-height:0;gap:0}
+  .feed-controls select {width:100%;font-size:14px;line-height:1.4}
+  .feed-controls > label:nth-of-type(3) {grid-column:1 / -1}
+}
+
+@media (min-width:1024px) {
+  .site-rail {overscroll-behavior:contain;scroll-padding-block:12px}
+  .site-rail :is(a,button):focus-visible {outline:2px solid var(--color-accent);outline-offset:-2px}
+}
+@media (min-width:1024px) and (any-pointer:coarse) {
+  .rail-group a {min-height:44px}
+}

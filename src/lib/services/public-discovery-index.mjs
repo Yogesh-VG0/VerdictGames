@@ -5,7 +5,7 @@ import { chartFields, companyKey } from '../utils/chart-filters.mjs';
 
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const keys = new Set(['sort','platform','year','genre','monetization','minReviews','mode','page','after','q',...chartFields]);
-const pageSize = 25;
+const pageSize = 24;
 
 // Only consume a complete public snapshot after visibility and source verification.
 // Keep the cache serializable and omit descriptions, provider data and artwork.
@@ -13,12 +13,19 @@ export function buildDiscoveryIndex(games, evidence, day, savedTypes = new Map()
   if (!games.length || !(evidence instanceof Map)) throw new Error('Missing discovery snapshot');
   const witnesses = new Set();
   const slugs = new Set();
+  let skipped = 0;
   const rows = [];
   const hash = createHash('sha256').update(JSON.stringify(['public-discovery-v1',day]));
   for (const { game, facets } of catalogueRows(games, [], evidence, { day, savedTypes })) {
     const [id,slug,,,,publisher,,card,source,fields] = game;
-    if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id) ||
-        !/^[a-z0-9-]{1,100}$/.test(slug) || slugs.has(slug)) throw new Error('Invalid discovery identity');
+    if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id)) throw new Error('Invalid discovery identity');
+    // One malformed address must not take down every chart, genre and studio.
+    if (slugs.has(slug)) throw new Error('Invalid discovery identity');
+    if (!/^[a-z0-9-]{1,100}$/.test(slug)) {
+      console.warn('[Discovery] Skipped a game with an unusable address', id);
+      if (++skipped > 25) throw new Error('Invalid discovery identity');
+      continue;
+    }
     slugs.add(slug);
     hash.update(JSON.stringify([source,facets]));
     const postings = [];
@@ -67,7 +74,7 @@ export function selectDiscoveryPage(index, params) {
   if (offset && offset >= matches.length) throw new Error('Invalid discovery offset');
   const items = matches.slice(offset,offset+pageSize).map(({id,slug}) => ({id,slug}));
   const hasMore = matches.length > offset+pageSize;
-  return { items, page, pageSize, total:items.length, totalIsExact:false, hasMore,
+  return { items, page, pageSize, total:items.length, totalIsExact:false, matchedCount:matches.length, hasMore,
     ...(page>2 && {previousCursor:cursor(offset-pageSize)}),
     ...(hasMore && {nextCursor:cursor(offset+pageSize)}) };
 }

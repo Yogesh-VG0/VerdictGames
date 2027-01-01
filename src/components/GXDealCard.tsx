@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { motion } from "framer-motion";
+import { m as motion } from "framer-motion";
 import { ExternalLink } from "lucide-react";
 import { OrientedCardImage } from "@/components/CatalogueCardArtwork";
 import type { GXDeal } from "@/lib/types";
@@ -34,7 +34,7 @@ export default function GXDealCard({ deal, priority = false }: GXDealCardProps) 
         alt={deal.title}
         sizes="(max-width: 640px) calc(50vw - 22px), (max-width: 1024px) 31vw, (max-width: 1280px) 18vw, 206px"
         className="transition-transform duration-200 motion-safe:group-hover:scale-[1.03]"
-        priority={priority}
+        priority={priority} belowHero={!priority}
         fallbackClassName="bg-surface-2"
       />
       <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent opacity-60 group-hover:opacity-80 transition-opacity duration-300" />
@@ -76,7 +76,7 @@ export default function GXDealCard({ deal, priority = false }: GXDealCardProps) 
             href={cardHref}
             target="_blank"
             rel="noopener noreferrer"
-            className="py-1 -my-1 text-sm font-semibold text-foreground leading-tight [overflow-wrap:anywhere] group-hover:text-accent transition-colors"
+            className="min-h-11 flex items-center py-1 text-sm font-semibold text-foreground leading-tight [overflow-wrap:anywhere] group-hover:text-accent transition-colors"
           >
             {deal.title}
           </a>
@@ -84,12 +84,12 @@ export default function GXDealCard({ deal, priority = false }: GXDealCardProps) 
           <Link
             href={cardHref}
             prefetch={false}
-            className="py-1 -my-1 text-sm font-semibold text-foreground leading-tight [overflow-wrap:anywhere] group-hover:text-accent transition-colors"
+            className="min-h-11 flex items-center py-1 text-sm font-semibold text-foreground leading-tight [overflow-wrap:anywhere] group-hover:text-accent transition-colors"
           >
             {deal.title}
           </Link>
         ) : (
-          <div className="py-1 -my-1 text-sm font-semibold text-foreground leading-tight [overflow-wrap:anywhere] group-hover:text-accent transition-colors">
+          <div className="min-h-11 flex items-center py-1 text-sm font-semibold text-foreground leading-tight [overflow-wrap:anywhere] group-hover:text-accent transition-colors">
             {deal.title}
           </div>
         )}

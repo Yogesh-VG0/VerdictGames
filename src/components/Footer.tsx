@@ -25,24 +25,24 @@ export default function Footer({ initialYear }: { initialYear: number }) {
             <div>
               <h2 className="text-xs font-semibold text-foreground uppercase tracking-wider mb-1 md:mb-3">Browse</h2>
               <ul className="text-sm text-secondary [&_a]:inline-flex [&_a]:min-h-9 [&_a]:items-center md:space-y-2 md:[&_a]:min-h-6">
-                <li><Link href="/explore?sort=trending" prefetch={false} className="hover:text-accent transition-colors">Trending Up</Link></li>
-                <li><Link href="/search?sort=newest" prefetch={false} className="hover:text-accent transition-colors">New Releases</Link></li>
-                <li><Link href="/explore?sort=top-rated" prefetch={false} className="hover:text-accent transition-colors">Verdict Picks</Link></li>
-                <li><Link href="/explore?type=all-time" prefetch={false} className="hover:text-accent transition-colors">All-Time Top 250</Link></li>
+                <li><Link href="/explore?sort=trending" prefetch={false} className="hover:text-accent transition-colors">Trending</Link></li>
+                <li><Link href="/explore?type=recent" prefetch={false} className="hover:text-accent transition-colors">New Releases</Link></li>
+                <li><Link href="/explore?type=best-of-year" prefetch={false} className="hover:text-accent transition-colors">Coming Soon</Link></li>
+                <li><Link href="/explore?type=all-time&sort=rating" prefetch={false} className="hover:text-accent transition-colors">Top Rated</Link></li>
+                <li><Link href="/explore?type=genre" prefetch={false} className="hover:text-accent transition-colors">Genres</Link></li>
                 <li><Link href={SHARED_NAV_DESTINATIONS.deals} prefetch={false} className="hover:text-accent transition-colors">{SHARED_NAV_LABELS.deals}</Link></li>
                 <li><Link href={SHARED_NAV_DESTINATIONS.freeToPlay} prefetch={false} className="hover:text-accent transition-colors">{SHARED_NAV_LABELS.freeToPlay}</Link></li>
-                  <li><Link href="/calendar?view=events" prefetch={false} className="hover:text-accent transition-colors">Events</Link></li>
                 {process.env.NEXT_PUBLIC_VERDICT_CHARTS === '1' && (
                 <li><Link href="/developers" prefetch={false} className="hover:text-accent transition-colors">Game developers</Link></li>
                 )}
-                <li><Link href="/calendar" prefetch={false} className="hover:text-accent transition-colors">Upcoming</Link></li>
+                <li><Link href="/calendar" prefetch={false} className="hover:text-accent transition-colors">Releases and events</Link></li>
               </ul>
             </div>
             <div>
               <h2 className="text-xs font-semibold text-foreground uppercase tracking-wider mb-1 md:mb-3">About</h2>
               <ul className="text-sm text-secondary [&_a]:inline-flex [&_a]:min-h-9 [&_a]:items-center md:space-y-2 md:[&_a]:min-h-6">
                 <li><Link href="/about" prefetch={false} className="hover:text-accent transition-colors">About Us</Link></li>
-                <li><Link href="/reviews" prefetch={false} className="hover:text-accent transition-colors">Community Reviews</Link></li>
+                <li><Link href="/reviews" prefetch={false} className="hover:text-accent transition-colors">Reviews</Link></li>
                 <li><Link href="/compare" prefetch={false} className="hover:text-accent transition-colors">Compare Games</Link></li>
                 <li><Link href="/privacy" prefetch={false} className="hover:text-accent transition-colors">Privacy Policy</Link></li>
                 <li><Link href="/terms" prefetch={false} className="hover:text-accent transition-colors">Terms of Service</Link></li>

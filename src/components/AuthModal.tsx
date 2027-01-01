@@ -11,7 +11,7 @@
 import { Suspense, useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo } from "react";
 import { usePathname, useSearchParams, useRouter } from "next/navigation";
 import { finishAuthNavigation } from '@/lib/catalogue-navigation';
-import { motion, AnimatePresence, useReducedMotion } from "framer-motion";
+import { m as motion, AnimatePresence, useReducedMotion } from "framer-motion";
 import { useAuth } from "@/hooks/useAuth";
 import { getUsernameValidationError, normalizeUsername, sanitizeUsername } from "@/lib/auth/username";
 import { createUsernameChecker } from '@/lib/auth/username-check';

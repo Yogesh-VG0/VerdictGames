@@ -7,7 +7,7 @@ vi.mock('@/lib/supabase/server', () => ({ getServerSupabase: () => ({ from: () =
   return query;
 } }) }));
 
-import { gxFetchCalendarMonthSnapshot, gxFetchWithCache } from './gx-cache';
+import { gxFetchCalendarMonthSnapshot, gxFetchWithCache, savedGXFeed } from './gx-cache';
 
 afterEach(() => { vi.unstubAllEnvs(); vi.resetAllMocks(); });
 
@@ -58,4 +58,22 @@ it('keeps separate provider acceptance contracts and serves valid last-known-goo
   expect(accept).toEqual({ data: [{ id: 1 }], source: 'cache', fetchedAt: expect.any(String) });
   expect(reject).toEqual({ data: [], source: 'empty' });
   expect(store.write).not.toHaveBeenCalled();
+});
+
+it('renders only fresh saved feed data and never refreshes stale or absent rows from a page', async () => {
+  vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', 'http://localhost');
+  vi.stubEnv('SUPABASE_SERVICE_ROLE_KEY','fixture');
+  const network = vi.spyOn(globalThis,'fetch').mockRejectedValue(new Error('Unexpected upstream'));
+  try {
+    for (const key of ['deals','top_games'] as const) {
+      store.read.mockResolvedValueOnce({data:{payload:[{id:'1'}],fetched_at:new Date().toISOString()}});
+      await expect(savedGXFeed(key,60000,Array.isArray)).resolves.toEqual([{id:'1'}]);
+      for (const data of [null,{payload:[{id:'2'}],fetched_at:new Date(Date.now()-90000).toISOString()}]) {
+        store.read.mockResolvedValueOnce({data});
+        await expect(savedGXFeed(key,60000,Array.isArray)).rejects.toThrow('Saved feed expired');
+      }
+    }
+    expect(store.write).not.toHaveBeenCalled();
+    expect(network).not.toHaveBeenCalled();
+  } finally { network.mockRestore(); }
 });

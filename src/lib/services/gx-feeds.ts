@@ -6,7 +6,7 @@ import {
   getGXTopGames,
   type GXDealEntry,
 } from "@/lib/external/gxcorner";
-import { gxFetchWithCache, readGXDealsSnapshot } from "@/lib/external/gx-cache";
+import { savedGXFeed, gxFetchWithCache, readGXDealsSnapshot } from "@/lib/external/gx-cache";
 import { getPublicSupabase, hasPublicSupabaseEnv } from "@/lib/supabase/public";
 import type { GXDeal, GXFreeGame, GXTopGame } from "@/lib/types";
 import { slugify, titlesMatch } from "@/lib/utils/slugify";
@@ -136,6 +136,10 @@ async function loadGXTopGamesUncached(): Promise<GXTopGame[]> {
     getGXTopGames, GX_GAME_SNAPSHOT_MAX_FRESH_MS, isGameFeed
   );
   if (source === "empty") throw new Error("Subscription feed temporarily unavailable");
+  return mapSubscriptions(raw);
+}
+
+async function mapSubscriptions(raw: Awaited<ReturnType<typeof getGXTopGames>>) {
   const subscriptions = raw.flatMap(entry => {
     const entitlement = readGXEntitlement(entry);
     return entitlement ? [{ entry, entitlement }] : [];
@@ -207,6 +211,28 @@ export const loadGXFreeToPlay = unstable_cache(
 
 export const loadGXTopGames = unstable_cache(
   async () => boundedHomepageRead(8000, loadGXTopGamesUncached),
-  ["gx-feeds-v4", "top-games"],
+  ["gx-feeds-v5", "top-games"],
   { revalidate: GX_FEEDS_REVALIDATE_SECONDS }
 );
+
+// No provider access or persistent cache writes from the page path.
+// Keep only completed, public results, separately from request cancellation.
+function recentPublic<T>(load: () => Promise<T[]>) {
+  let last: {items:T[]; until:number} | undefined;
+  return async () => {
+    if (last && last.until > Date.now()) return last.items;
+    const items = await load();
+    if (items.length) last={items,until:Date.now()+300_000};
+    return items;
+  };
+}
+
+export const pageSubscriptions = recentPublic(async () => mapSubscriptions(
+  await savedGXFeed<Awaited<ReturnType<typeof getGXTopGames>>>('top_games', GX_GAME_SNAPSHOT_MAX_FRESH_MS, isGameFeed)
+));
+export const pageFree = recentPublic(loadGXFreeToPlayUncached);
+export const pageDeals = recentPublic(async () => {
+  const deals = await savedGXFeed<GXDealEntry[]>('deals', GX_GAME_SNAPSHOT_MAX_FRESH_MS, isGameFeed);
+  const matches = await loadMatchedGamesBySlug(deals.map(entry => entry.game.slug ?? ''));
+  return deals.map(entry=>mapDealEntry(entry,matches));
+});

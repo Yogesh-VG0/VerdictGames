@@ -11,7 +11,10 @@ const evalSource = process.env.NODE_ENV === 'development' ? " 'unsafe-eval'" : "
 
 const nextConfig: NextConfig = {
   async redirects() {
-    return [{
+    return [
+      {source:'/deals',destination:'/search?tab=deals',permanent:true},
+      {source:'/free-to-play',destination:'/search?tab=free',permanent:true},
+      {
       source: "/developers/iron-gate-studio",
       destination: "/developers/dvoid",
       permanent: true,

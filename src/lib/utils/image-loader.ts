@@ -33,7 +33,7 @@ export function providerImageLoader({ src, width }: ImageLoaderProps): string {
   }
   const isCover = url.pathname.includes('/t_cover_');
   const size = isCover
-    ? (width <= 264 ? 'cover_big' : 'cover_big_2x')
+    ? (width <= 180 ? 'cover_small_2x' : width <= 264 ? 'cover_big' : 'cover_big_2x')
     : width <= 569 ? 'screenshot_med' : width <= 889 ? 'screenshot_big' : width <= 1280 ? 'screenshot_huge' : '1080p';
   url.pathname = url.pathname.replace(/\/t_[a-z0-9_]+\//i, `/t_${size}/`).replace(/\.(jpg|png|webp)$/i, '.webp');
   return url.toString();
@@ -85,4 +85,41 @@ export function compactGameHero(src:string) {
   if (/^https:\/\/(?:cdn\.akamai|shared\.akamai)\.steamstatic\.com\/(?:store_item_assets\/)?steam\/apps\/[1-9]\d*\/library_hero\.jpg$/.test(src))
     return src.replace(/library_hero\.jpg$/, 'header.jpg');
   if (/^https:\/\/play-lh\.googleusercontent\.com\/[a-zA-Z0-9_-]+$/.test(src)) return src+'=w480-rw';
+}
+
+// Visually reviewed IGDB landscapes. Require the matching Steam app on the frame.
+const mobileLandscapes: Record<string, [number,string]> = {
+  "hollow-knight-silksong": [
+    1030300,
+    "ar4prh"
+  ],
+  "satisfactory": [
+    526870,
+    "ar57j"
+  ],
+  "resident-evil-9-requiem": [
+    3764200,
+    "ar4v90"
+  ],
+  "split-fiction": [
+    2001120,
+    "ar3me6"
+  ],
+  "enshrouded": [
+    1203620,
+    "ar6cdr"
+  ],
+  "hades-ii": [
+    1145350,
+    "ar44rv"
+  ],
+  "abiotic-factor": [
+    427410,
+    "ar3vpq"
+  ]
+};
+export function mobileLandscape(slug:string, src?:string) {
+  const item=mobileLandscapes[slug];
+  if (!item || !src || !/^https:\/\/(shared|cdn)\.akamai\.steamstatic\.com\//.test(src) || !src.includes('/apps/'+item[0]+'/')) return;
+  return 'https://images.igdb.com/igdb/image/upload/t_screenshot_med/'+item[1]+'.webp';
 }

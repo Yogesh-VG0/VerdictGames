@@ -5,7 +5,7 @@ import { preferredScrollBehavior } from '@/lib/utils/motion';
 import SearchSuggestions from './SearchSuggestions';
 import { ExploreHeader, ExploreSidebar } from './ExploreNavigation';
 import { dealStores, dealsForStore } from '@/lib/utils/deal-stores';
-import {GenreChoices,popularGenres} from '@/components/GenreChoices';
+import {popularGenres} from '@/components/GenreChoices';
 import DiscoverySidebar from './DiscoverySidebar';
 import LayoutToggle from './ui/LayoutToggle';
 import { isExploreChart } from '@/lib/utils/explore-filters';
@@ -13,10 +13,9 @@ import { Suspense, use, useState, useEffect, useCallback, useMemo, useRef, useSy
 import Pagination, { PageLink } from "./ui/Pagination";
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
-import { motion, AnimatePresence } from "framer-motion";
-import { Calendar, ChevronLeft, ChevronRight, Clock, ExternalLink, Flame, Gamepad2, Gift, RotateCcw, Search as SearchIcon, Sparkles, Tag, Trophy } from "lucide-react";
-import StudioPicker from "@/components/StudioPicker";
-import FilterChips from "@/components/ui/FilterChips";
+import { m as motion, AnimatePresence } from "framer-motion";
+import { Calendar, Clock, ExternalLink, Flame, Gamepad2, Gift, RotateCcw, Search as SearchIcon, Sparkles, Tag, Trophy } from "lucide-react";
+
 import GameGrid from "@/components/GameGrid";
 import GameCard, { GameListHeading } from "@/components/GameCard";
 import GXDealCard from "@/components/GXDealCard";
@@ -24,7 +23,7 @@ import SectionHeader from "@/components/SectionHeader";
 import SortDropdown from "@/components/ui/SortDropdown";
 import { DiscoveryResultsSkeleton } from "@/components/DiscoveryLoading";
 import { OrientedCardImage } from "@/components/CatalogueCardArtwork";
-import { PLATFORM_FILTER_OPTIONS, platformFilterIcon } from "@/components/ui/PlatformIcon";
+import { PLATFORM_FILTER_OPTIONS } from "@/components/ui/PlatformIcon";
 import { searchGames, getGXDeals, getGXFreeToPlay, getGXTopGames } from "@/lib/api";
 import type { ChartFilters } from "@/lib/types";
 import { chartFilters, chartFields } from "@/lib/utils/chart-filters.mjs";
@@ -56,7 +55,7 @@ function getSearchPageHeader(browseTab: SearchBrowseTab, freeSubTab: FreeSubTab,
     };
   }
 
-  if (browseTab === "free") {
+  if (browseTab === "free" || browseTab === "subscriptions") {
     if (freeSubTab === "subscriptions") {
       return {
         title: "Included with Subscription",
@@ -258,20 +257,9 @@ function SearchClientPageContent({
   const [subscriptionGenre, setSubscriptionGenre] = useState("All");
   const [gxStore, setGxStore] = useState<string>("All");
   const [dealsSortMode, setDealsSortMode] = useState<DealsSortMode>("discount");
-  const [freeSubTab, setFreeSubTab] = useState<FreeSubTab>("free");
+  const freeSubTab: FreeSubTab = browseTab === "subscriptions" ? "subscriptions" : "free";
   const [gxService, setGxService] = useState<string>("All");
 
-
-  const freeGenreRef = useRef<HTMLDivElement>(null);
-
-  const scrollContainer = (ref: React.RefObject<HTMLDivElement | null>, direction: "left" | "right") => {
-    if (!ref.current) return;
-    const scrollAmount = 200;
-    ref.current.scrollBy({
-      left: direction === "left" ? -scrollAmount : scrollAmount,
-      behavior: preferredScrollBehavior(),
-    });
-  };
 
   useEffect(() => {
     const normalizedQuery = normalizeSearchGamesState({ query }).query;
@@ -318,7 +306,7 @@ function SearchClientPageContent({
   const games = sort === 'trending' ? results : results.map(game => game.trendingReason ? { ...game, trendingReason: undefined } : game);
   const totalCount = data?.total ?? 0;
 
-  const totalPages = Math.ceil(totalCount / (data?.pageSize ?? 25));
+  const totalPages = Math.ceil(totalCount / (data?.pageSize ?? 24));
 
   const { data: dealsData, isLoading: dealsLoading, isError: dealsError, refetch: retryDeals } = useQuery({
     queryKey: ["gx-deals-browse"],
@@ -342,9 +330,9 @@ function SearchClientPageContent({
     queryKey: ["gx-top-games-browse"],
     queryFn: ({ signal }) => getGXTopGames(signal),
     retry: false,
-    initialData: browseTab === "free" ? initialTopGamesData ?? undefined : undefined,
+    initialData: browseTab === "subscriptions" ? initialTopGamesData ?? undefined : undefined,
     staleTime: GX_QUERY_STALE_TIME,
-    enabled: browseTab === "free" && freeSubTab === "subscriptions",
+    enabled: browseTab === "subscriptions",
   });
 
   const availableStores = useMemo(() => {
@@ -564,7 +552,7 @@ function SearchClientPageContent({
       {page > 2 && previousDiscoveryPage && <PageLink className={RESET_FILTERS_BUTTON_CLASS}
         href={gamePageHref(previousDiscoveryPage.page, previousDiscoveryPage.after)} rel="prev"
         onNavigate={() => moveDiscoveryPage(previousDiscoveryPage.page, previousDiscoveryPage.after)}>Previous</PageLink>}
-      <span aria-current="page" className="text-sm tabular-nums">Page {page}</span>
+      <span aria-current="page" className="text-sm tabular-nums">Page {page}{data?.totalIsExact && totalPages >= page ? ` of ${totalPages}` : ''}</span>
       {nextCursor && <PageLink className={RESET_FILTERS_BUTTON_CLASS} rel="next" href={gamePageHref(page + 1, nextCursor)} onNavigate={() => {
         const nextPath = buildSearchApiPath({ ...filters, page: page + 1, after: nextCursor });
         setPreviousDiscoveryPages(previous => {
@@ -633,24 +621,17 @@ function SearchClientPageContent({
           : sort === 'trending' ? (activeActivity?.description ?? 'Steam player activity over 24 hours.').split('. ')[0].replace(/\.?$/, '.') : undefined}
         platform={platform} sort={sort} activity={activity}
         activeHref={normalizedPagePath} scopedHref={scopedHref} /> :
-      <div className="flex flex-wrap items-center gap-x-7 gap-y-2">
-        <SectionHeader title={pageHeader.title} gradient={pageHeader.gradient} headingTag="h1" className="mb-0 sm:mb-0" />
-        <div role="group" aria-label="Browse collections" className="flex w-full items-center gap-1 rounded-xl border border-border bg-surface p-1 sm:w-auto">
-          {([
-            { key: "games" as SearchBrowseTab, label: "Games", Icon: Gamepad2, tint: "text-accent" },
-            { key: "deals" as SearchBrowseTab, label: "Deals", Icon: Tag, tint: "text-orange-700 dark:text-orange-400" },
-            { key: "free" as SearchBrowseTab, label: "Free", Icon: Gift, tint: "text-emerald-700 dark:text-emerald-400" },
-          ]).map(({ key, label, Icon, tint }) => (
-            <button key={key} type="button" onClick={() => setBrowseTab(key)} aria-pressed={browseTab === key}
-              className="inline-flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-lg px-1.5 text-sm font-semibold text-secondary motion-safe:transition-colors hover:bg-surface-2 hover:text-foreground aria-pressed:bg-accent aria-pressed:text-accent-foreground focus-visible:outline-2 focus-visible:outline-accent sm:flex-none sm:px-5">
-              <Icon size={17} aria-hidden="true" className={browseTab === key ? undefined : tint} />
-              {label}
-            </button>
-          ))}
+      <header>
+        <SectionHeader title="Browse" gradient="var(--rail-picks)" headingTag="h1" className="mb-0 sm:mb-0" />
+        <p className="mt-1 text-sm text-secondary">Find games, offers and subscription catalogues.</p>
+        <div role="group" aria-label="Browse collections" className="vg-tabs">
+          {([['games','All games'],['deals','Deals'],['free','Free'],['subscriptions','Subscriptions']] as const).map(([key,label]) =>
+            <button key={key} type="button" onClick={() => setBrowseTab(key)} aria-pressed={browseTab === key}>{label}</button>)}
         </div>
-      </div>}
+      </header>}
+
       {!explore && browseTab === "games" && (
-      <div className="min-[1100px]:hidden">
+      <div className="lg:hidden">
         <div className="relative">
           <svg
             className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-tertiary"
@@ -701,7 +682,7 @@ function SearchClientPageContent({
       )}
 
       {browseTab === "games" && (
-      <div className={explore?"discovery-layout explore-wide":"discovery-layout"}>
+      <div className={"discovery-layout explore-wide"}>
       {explore && <ExploreSidebar platform={platform} sort={sort} activity={activity}
         activeHref={normalizedPagePath} scopedHref={scopedHref} />}
       <div className={explore ? "explore-content min-w-0 space-y-5" : "contents"}>
@@ -743,41 +724,18 @@ function SearchClientPageContent({
           </div>}
           <LayoutToggle compact={compact} onChange={chooseLayout} />
         </>}>
-        <div className="space-y-2">
-          <label className="text-sm text-foreground font-semibold block">
-            Platform
-          </label>
-          <div className="overflow-x-auto scrollbar-hide -mx-4 px-4 sm:mx-0 sm:px-0">
-            <FilterChips
-              label="Platform"
-              options={PLATFORM_FILTER_OPTIONS.filter(option => !chartFor(sort) || !['Android','iOS'].includes(option.value)).map(option => option.value)}
-              selected={selection.platform}
-              onChange={(value) => {
-                selectFilter({ platform: value });
-              }}
-              labelFn={(value) => PLATFORM_FILTER_OPTIONS.find((option) => option.value === value)?.label ?? value}
-              iconFn={(value) => platformFilterIcon(value)}
-            />
-          </div>
-        </div>
-
-        <div className="space-y-2">
-          <label className="text-sm text-foreground font-semibold block">
-            Price
-          </label>
-          <div className="overflow-x-auto scrollbar-hide -mx-4 px-4 sm:mx-0 sm:px-0">
-            <FilterChips
-              label="Price"
-              options={MONETIZATION_OPTIONS as unknown as string[]}
-              selected={selection.monetization}
-              onChange={(value) => {
-                selectFilter({ monetization: value as MonetizationType | "All" });
-              }}
-            />
-          </div>
-        </div>
-
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-1">
+        <label className="grid gap-2 text-sm">Platform
+          <select value={selection.platform} onChange={e=>selectFilter({platform:e.target.value as Platform|"All"})} className="vg-select">
+            {PLATFORM_FILTER_OPTIONS.filter(option=>!chartFor(sort)||!['Android','iOS'].includes(option.value)).map(option=>
+              <option key={option.value} value={option.value}>{option.value==='All'?'All platforms':option.label}</option>)}
+          </select>
+        </label>
+        <label className="grid gap-2 text-sm">Price
+          <select value={selection.monetization} onChange={e=>selectFilter({monetization:e.target.value as MonetizationType|'All'})} className="vg-select">
+            {MONETIZATION_OPTIONS.map(value=><option value={value} key={value}>{value==='All'?'Any price':value}</option>)}
+          </select>
+        </label>
+        <div className="flex flex-wrap items-end gap-3">
           <div className="space-y-2">
             <label htmlFor="search-genre-filter" className="block text-sm text-foreground font-medium">
               Genre
@@ -804,7 +762,7 @@ function SearchClientPageContent({
             <label htmlFor="search-year-filter" className="block text-sm text-foreground font-medium">
               Year
             </label>
-            <Suspense fallback={<select id="search-year-filter" className="vg-select text-sm" disabled><option>{selection.year || 'Loading years?'}</option></select>}>
+            <Suspense fallback={<select id="search-year-filter" className="vg-select text-sm" disabled><option>{selection.year || 'Loading years…'}</option></select>}>
             <YearChoices options={yearOptions} scope={scope} selected={selection.year} grouped extra={scope==='upcoming'?data?.upcomingYears:undefined}
               id="search-year-filter"
               name="year"
@@ -818,7 +776,9 @@ function SearchClientPageContent({
             </Suspense>
           </div>
 
-          {(!explore || chartFor(sort)) && <>
+          {(!explore || chartFor(sort)) && <details className="rounded-xl border border-border">
+            <summary className="cursor-pointer px-3 py-3 text-sm font-medium">More filters</summary>
+            <div className="flex flex-wrap gap-3 p-3">
           <div className="space-y-2">
             <label htmlFor="search-review-count" className="block text-sm text-foreground font-medium">
               Minimum reviews
@@ -832,7 +792,7 @@ function SearchClientPageContent({
 
           <div className="space-y-2">
             <label htmlFor="search-game-mode" className="block text-sm text-foreground font-medium">
-              Verified game mode
+              Game mode
             </label>
             <select id="search-game-mode" name="mode" value={selection.mode ?? ''}
               onChange={event => selectFilter({ mode: event.target.value || undefined })} className="vg-select text-sm">
@@ -840,17 +800,14 @@ function SearchClientPageContent({
               {DISCOVERY_MODES.map(({ key, label }) => <option key={key} value={key}>{label}</option>)}
             </select>
           </div>
-          </>}
-
-        </div>
         {chartFor(sort) && process.env.NEXT_PUBLIC_VERDICT_CHARTS === '1' && (
-          <details className="rounded-xl border border-border px-4 py-3">
-            <summary className="cursor-pointer text-sm font-medium">Company, release range and score</summary>
+          <div className="basis-full border-t border-border pt-3">
+            <h3 className="text-sm font-medium">Company, release years and score</h3>
             <p id="chart-filter-help" className="my-3 text-sm text-secondary">
               Use exact company names. Suggestions come from this page. A range includes both years and replaces the single year.
             </p>
             <form key={draft ? "draft" : JSON.stringify(advanced)} aria-label="Chart filters" aria-describedby="chart-filter-help"
-              className="grid gap-3 sm:grid-cols-2 lg:grid-cols-1 items-end"
+              className="flex flex-wrap gap-3 items-end"
               onSubmit={event => {
                 event.preventDefault();
                 if (draft) return;
@@ -874,15 +831,18 @@ function SearchClientPageContent({
                 </> : key === 'minScore' ?
                   <input className="vg-select w-full" id={'chart-' + key} name={key} {...chartInput(key)}
                     type="number" min="1" max="100" placeholder="Any score" /> :
-                  <Suspense fallback={<select className="vg-select w-full" id={'chart-' + key} disabled><option>{advanced[key] || 'Loading years?'}</option></select>}>
+                  <Suspense fallback={<select className="vg-select w-full" id={'chart-' + key} disabled><option>{advanced[key] || 'Loading years…'}</option></select>}>
                     <YearChoices options={yearOptions} scope={scope} selected={selection.advanced[key]} className="vg-select w-full"
                       id={'chart-' + key} name={key} {...chartInput(key)} />
                   </Suspense>}
               </div>)}
               {!draft && <button type="submit" className={RESET_FILTERS_BUTTON_CLASS}>Apply chart filters</button>}
             </form>
-          </details>
+          </div>
         )}
+          </div></details>}
+
+        </div>
         {discovery && !chartFor(sort) && <p className="text-sm text-secondary">
           Catalogue Rank orders games by Verdict score. Minimum reviews counts the sample used for scoring. Mode filters include editions with verified support. Coverage varies by game and platform.
         </p>}
@@ -890,25 +850,7 @@ function SearchClientPageContent({
           onClick={clearGameFilters}>{explore ? 'Clear all' : 'Clear search and filters'}</button>}
       </DiscoverySidebar>
       <div className="min-w-0 space-y-5">
-      {process.env.NEXT_PUBLIC_VERDICT_CHARTS === '1' && chartFor(sort) && !!games.length && !isFetching && !searchErrorMessage && (
-        <StudioPicker key={searchApiPath} games={games} select={(role, name) => {
-          setAdvanced({ ...advanced, [role]: name });
-          resetGamePage();
-          const trigger = document.getElementById('discovery-filters');
-          if (trigger?.offsetWidth) trigger.focus();
-          else document.getElementById(explore ? "search-genre-filter" : "search-sort")?.focus({ preventScroll: true });
-        }} />
-      )}
-      {!explore && process.env.NEXT_PUBLIC_VERDICT_CHARTS === '1' && (sort === 'top-rated' || sort === 'highest-rated') && (
-        <nav aria-label="Compare rankings" className="flex flex-wrap items-center gap-2 text-sm text-secondary">
-          {sort === 'top-rated' ? "Prefer numerical scores?" : "Looking for activity and review context?"}
-          <Link prefetch={false} href={sort === 'top-rated' ? '/search?sort=highest-rated' : '/search?sort=top-rated'}
-            className="inline-flex min-h-11 items-center font-medium text-accent hover:underline">
-            {sort === 'top-rated' ? 'Highest Rated' : 'Verdict Picks'}
-          </Link>
-        </nav>
-      )}
-      {sort === "trending" && (
+      {!explore && sort === "trending" && (
         <div className="space-y-2">
           <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Player activity">
             {ACTIVITY_MODES.filter(mode => mode.key !== 'editorial').map(mode => <button key={mode.key} type="button"
@@ -964,8 +906,8 @@ function SearchClientPageContent({
               {data?.notice && <p role="status" className="mb-4 text-sm text-secondary">{data.notice}</p>}
               <div className={cn("mb-2 flex-wrap items-center gap-2 lg:mb-4 lg:flex", explore && totalLabel && !isResultsRefreshing ? "hidden" : "flex")}>
                 <p className="text-xs tabular-nums text-secondary">
-                  {discovery ? `${games.length} matching game${games.length === 1 ? '' : 's'}${data?.totalIsExact ? '' : ' on this page'}` :
-                    `${(page - 1) * (data?.pageSize ?? 25) + 1}–${Math.min(page * (data?.pageSize ?? 25), totalCount)} of ${totalCount.toLocaleString('en-US')} game${totalCount !== 1 ? 's' : ''}${data?.totalIsExact === false ? ' in this selection' : ''}`}
+                  {discovery && !data?.totalIsExact ? `${totalCount.toLocaleString('en-US')} matching game${totalCount === 1 ? '' : 's'}${data?.totalIsExact ? '' : ' in this selection'}` :
+                    `${(page - 1) * (data?.pageSize ?? 24) + 1}–${Math.min(page * (data?.pageSize ?? 24), totalCount)} of ${totalCount.toLocaleString('en-US')} game${totalCount !== 1 ? 's' : ''}${data?.totalIsExact === false ? ' in this selection' : ''}`}
                 </p>
                 {isResultsRefreshing && (
                   <div className="w-3.5 h-3.5 border-2 border-accent border-t-transparent rounded-full animate-spin" />
@@ -987,18 +929,18 @@ function SearchClientPageContent({
                     </details>
                     <div className="game-list overflow-hidden rounded-2xl border border-border bg-surface" data-numbered={!discovery}>
                       <GameListHeading numbered={!discovery} />
-                      <ol aria-label="Game results" start={discovery ? undefined : (page - 1) * (data?.pageSize ?? 25) + 1}
+                      <ol aria-label="Game results" start={discovery ? undefined : (page - 1) * (data?.pageSize ?? 24) + 1}
                         className="divide-y divide-border">
                         {games.map((game, index) => (
                           <li key={game.id}>
                             <GameCard game={game} variant="compact"
-                              position={discovery ? undefined : (page - 1) * (data?.pageSize ?? 25) + index + 1} />
+                              position={discovery ? undefined : (page - 1) * (data?.pageSize ?? 24) + index + 1} />
                           </li>
                         ))}
                       </ol>
                     </div>
                   </>
-                ) : <GameGrid games={games} columns={5} className="discovery-grid motion-safe:transition-opacity duration-200" />}
+                ) : <GameGrid games={games} columns={5} className="vg-game-grid motion-safe:transition-opacity duration-200" />}
               </div>
 
               {discoveryPagination}
@@ -1075,72 +1017,22 @@ function SearchClientPageContent({
 
       {browseTab === "deals" && (
         <div>
-          <div className="space-y-4 mb-6">
-            {availableStores.length > 1 && (
-              <div className="space-y-2">
-                <label className="text-[10px] uppercase tracking-wider text-tertiary font-medium">
-                  Store
-                </label>
-                <div className="flex gap-2 overflow-x-auto scrollbar-hide pb-1 -mx-4 px-4 sm:mx-0 sm:px-0">
-                  <button
-                    onClick={() => setGxStore("All")}
-                    className={cn(
-                      "px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-all",
-                      gxStore === "All"
-                        ? "bg-pixel-green/20 text-pixel-green border border-pixel-green/30"
-                        : "bg-surface-2 text-secondary hover:text-foreground border border-transparent"
-                    )}
-                  >
-                    All Stores
-                  </button>
-                  {availableStores.map((store) => (
-                    <button
-                      key={store}
-                      onClick={() => setGxStore(store)}
-                      className={cn(
-                        "px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-all",
-                        gxStore === store
-                          ? "bg-pixel-green/20 text-pixel-green border border-pixel-green/30"
-                          : "bg-surface-2 text-secondary hover:text-foreground border border-transparent"
-                      )}
-                    >
-                      {store}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {availableDealsGenres.length > 1 && (
-              <div className="space-y-2">
-                <label className="text-[10px] uppercase tracking-wider text-tertiary font-medium">
-                  Genre
-                </label>
-                <GenreChoices genres={availableDealsGenres} value={dealsGenre} choose={setDealsGenre} />
-              </div>
-            )}
-
-            <div className="flex items-center justify-between pt-1">
-              <span className="text-xs text-tertiary">
-                {dealsLoading ? "Loading deals…" : `${filteredDeals.length} listing${filteredDeals.length !== 1 ? "s" : ""} found`}
-              </span>
-              <select
-                id="deals-sort"
-                name="dealsSort"
-                value={activeListingSort.value}
-                onChange={(e) => setDealsSortMode(e.target.value as DealsSortMode)}
-                aria-label="Sort deals"
-                className="text-xs bg-surface-2 border border-border rounded-lg px-3 py-1.5 text-secondary focus:outline-none focus:border-accent/40"
-              >
-                {listingSorts.map((option) => (
-                  <option key={option.value} value={option.value}>{option.label}</option>
-                ))}
+          <div className="feed-controls">
+            <FeedFilter label="Store" options={availableStores} value={gxStore} choose={setGxStore} loading={dealsLoading}/>
+            <FeedFilter label="Genre" options={availableDealsGenres} value={dealsGenre} choose={setDealsGenre} loading={dealsLoading}/>
+            {listingSorts.length>1 && <label className="grid gap-2 text-sm">Sort deals
+              <select id="deals-sort" name="dealsSort" value={activeListingSort.value}
+                onChange={e=>setDealsSortMode(e.target.value as DealsSortMode)} className="vg-select">
+                {listingSorts.map(o=><option key={o.value} value={o.value}>{o.label}</option>)}
               </select>
-            </div>
+            </label>}
+            <span className="text-sm text-secondary lg:ml-auto">
+              {dealsLoading ? "Loading deals…" : `${filteredDeals.length} listing${filteredDeals.length !== 1 ? "s" : ""} found`}
+            </span>
           </div>
 
           {dealsLoading ? (
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 gap-4">
+            <div className="vg-game-grid">
               {Array.from({ length: 12 }).map((_, index) => (
                 <div key={index} className="rounded-2xl border border-border bg-surface overflow-hidden">
                   <div className="catalogue-poster-frame bg-surface-2 animate-pulse" />
@@ -1152,18 +1044,18 @@ function SearchClientPageContent({
               ))}
             </div>
           ) : filteredDeals.length > 0 ? (
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 gap-4">
-              {filteredDeals.map((deal, index) => (
+            <FeedGrid key={JSON.stringify([gxStore,dealsGenre,dealsSortMode])} total={filteredDeals.length}>{offset => <>
+              {filteredDeals.slice(offset,offset+24).map((deal, index) => (
                 <motion.div
                   key={deal.id}
                   initial={false}
                   animate={{ opacity: 1, y: 0 }}
                   transition={{ delay: Math.min(index * 0.03, 0.5), duration: 0.4 }}
                 >
-                  <GXDealCard deal={deal} priority={index < 5} />
+                  <GXDealCard deal={deal} priority={index === 0} />
                 </motion.div>
               ))}
-            </div>
+            </>}</FeedGrid>
           ) : (
             <div className="py-16 text-center">
               <Tag className="w-12 h-12 text-tertiary mx-auto mb-3" />
@@ -1183,151 +1075,22 @@ function SearchClientPageContent({
         </div>
       )}
 
-      {browseTab === "free" && (
+      {(browseTab === "free" || browseTab === "subscriptions") && (
         <div>
-          <div className="flex gap-2.5 overflow-x-auto scrollbar-hide pb-1 -mx-4 px-4 sm:mx-0 sm:px-0 mb-4">
-            <button
-              onClick={() => setFreeSubTab("free")}
-              aria-pressed={freeSubTab === "free"}
-              className={cn(
-                "flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium whitespace-nowrap transition-all",
-                freeSubTab === "free"
-                  ? "bg-pixel-green/20 text-pixel-green border border-pixel-green/30 shadow-sm"
-                  : "bg-surface border border-border text-secondary hover:text-foreground hover:border-border-hover"
-              )}
-            >
-              <Gift className="w-4 h-4" />
-              Free Games
-            </button>
-            <button
-              onClick={() => setFreeSubTab("subscriptions")}
-              aria-pressed={freeSubTab === "subscriptions"}
-              className={cn(
-                "flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium whitespace-nowrap transition-all",
-                freeSubTab === "subscriptions"
-                  ? "bg-accent/20 text-accent border border-accent/30 shadow-sm"
-                  : "bg-surface border border-border text-secondary hover:text-foreground hover:border-border-hover"
-              )}
-            >
-              <Gamepad2 className="w-4 h-4" />
-              Game Pass & PS Plus
-            </button>
-          </div>
-
-          <div className="space-y-3 mb-6">
-            <AnimatePresence mode="wait">
-              {freeSubTab === "subscriptions" && availableServices.length > 1 && (
-                <motion.div
-                  initial={false}
-                  animate={undefined}
-                  exit={undefined}
-                  className="overflow-hidden space-y-2"
-                >
-                  <label className="text-[10px] uppercase tracking-wider text-tertiary font-medium">
-                    Service
-                  </label>
-                  <div className="flex gap-2 overflow-x-auto scrollbar-hide pb-1 -mx-4 px-4 sm:mx-0 sm:px-0">
-                    <button
-                      onClick={() => setGxService("All")}
-                      className={cn(
-                        "px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-all",
-                        gxService === "All"
-                          ? "bg-accent/20 text-accent border border-accent/30"
-                          : "bg-surface-2 text-secondary hover:text-foreground border border-transparent"
-                      )}
-                    >
-                      All Services
-                    </button>
-                    {availableServices.map((service) => (
-                      <button
-                        key={service}
-                        onClick={() => setGxService(service)}
-                        className={cn(
-                          "px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-all",
-                          gxService === service
-                            ? "bg-accent/20 text-accent border border-accent/30"
-                            : "bg-surface-2 text-secondary hover:text-foreground border border-transparent"
-                        )}
-                      >
-                        {service}
-                      </button>
-                    ))}
-                  </div>
-                </motion.div>
-              )}
-            </AnimatePresence>
-
-            {availableFreeGenres.length > 1 && (
-              <div className="space-y-2">
-                <label className="text-[10px] uppercase tracking-wider text-tertiary font-medium">
-                  Genre
-                </label>
-                <div className="relative group/scroll">
-                  <button
-                    onClick={() => scrollContainer(freeGenreRef, "left")}
-                    className="hidden sm:flex absolute left-0 top-1/2 -translate-y-1/2 z-10 w-8 h-8 items-center justify-center bg-background/90 backdrop-blur-sm border border-border rounded-full shadow-lg opacity-0 group-hover/scroll:opacity-100 transition-opacity hover:bg-surface-2"
-                    aria-label="Scroll left"
-                  >
-                    <ChevronLeft className="w-4 h-4 text-foreground" />
-                  </button>
-
-                  <div
-                    ref={freeGenreRef}
-                    className="flex gap-2 overflow-x-auto scrollbar-hide pb-1 -mx-4 px-4 sm:mx-0 sm:px-0 sm:scroll-smooth"
-                  >
-                    <button
-                      onClick={() => setSelectedFreeGenre("All")}
-                      aria-pressed={selectedFreeGenre === "All"}
-                      className={cn(
-                        "px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-all",
-                        selectedFreeGenre === "All"
-                          ? "bg-accent/20 text-accent border border-accent/30"
-                          : "bg-surface-2 text-secondary hover:text-foreground border border-transparent"
-                      )}
-                    >
-                      All Genres
-                    </button>
-                    {availableFreeGenres.map((candidate) => (
-                      <button
-                        key={candidate}
-                        onClick={() => setSelectedFreeGenre(candidate)}
-                        aria-pressed={selectedFreeGenre === candidate}
-                        className={cn(
-                          "px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-all",
-                          selectedFreeGenre === candidate
-                            ? "bg-accent/20 text-accent border border-accent/30"
-                            : "bg-surface-2 text-secondary hover:text-foreground border border-transparent"
-                        )}
-                      >
-                        {candidate}
-                      </button>
-                    ))}
-                  </div>
-
-                  <button
-                    onClick={() => scrollContainer(freeGenreRef, "right")}
-                    className="hidden sm:flex absolute right-0 top-1/2 -translate-y-1/2 z-10 w-8 h-8 items-center justify-center bg-background/90 backdrop-blur-sm border border-border rounded-full shadow-lg opacity-0 group-hover/scroll:opacity-100 transition-opacity hover:bg-surface-2"
-                    aria-label="Scroll right"
-                  >
-                    <ChevronRight className="w-4 h-4 text-foreground" />
-                  </button>
-                </div>
-              </div>
-            )}
-
-            <div className="flex items-center justify-between pt-1">
-              <span className="text-xs text-tertiary">
-                {(freeSubTab === "free" ? freeLoading : topGamesLoading)
+          <div className="feed-controls">
+            {freeSubTab === "subscriptions" && <FeedFilter label="Service" options={availableServices} value={gxService} choose={setGxService} loading={topGamesLoading}/>}
+            <FeedFilter label="Genre" options={availableFreeGenres} value={selectedFreeGenre} choose={setSelectedFreeGenre} loading={freeSubTab==='free'?freeLoading:topGamesLoading}/>
+            <span className="text-sm text-secondary lg:ml-auto">
+              {(freeSubTab === "free" ? freeLoading : topGamesLoading)
                   ? "Loading games…"
                   : `${freeSubTab === "free" ? filteredFreeGames.length : filteredSubscriptionGames.length} game${(freeSubTab === "free" ? filteredFreeGames.length : filteredSubscriptionGames.length) !== 1 ? "s" : ""} found`}
-              </span>
-            </div>
+            </span>
           </div>
 
           {freeSubTab === "free" && (
             <>
               {freeLoading ? (
-                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 gap-4">
+                <div className="vg-game-grid">
                   {Array.from({ length: 12 }).map((_, index) => (
                     <div key={index} className="rounded-2xl border border-border bg-surface overflow-hidden">
                       <div className="catalogue-poster-frame bg-surface-2 animate-pulse" />
@@ -1339,8 +1102,8 @@ function SearchClientPageContent({
                   ))}
                 </div>
               ) : filteredFreeGames.length > 0 ? (
-                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 gap-4">
-                  {filteredFreeGames.map((game, index) => {
+                <FeedGrid key={JSON.stringify([freeGenre])} total={filteredFreeGames.length}>{offset => <>
+                  {filteredFreeGames.slice(offset,offset+24).map((game, index) => {
                     const gameHref = game.gameSlug ? `/game/${game.gameSlug}` : null;
                     const artwork = (
                       <div className="relative catalogue-poster-frame overflow-hidden">
@@ -1351,7 +1114,7 @@ function SearchClientPageContent({
                           alt={game.title}
                           sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 20vw"
                           className="transition-transform duration-200 motion-safe:group-hover:scale-[1.03]"
-                          priority={index < 5}
+                          priority={index === 0} belowHero={index > 0}
                           fallbackClassName="bg-surface-2"
                         />
                         <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent" />
@@ -1370,7 +1133,7 @@ function SearchClientPageContent({
                         animate={{ opacity: 1, y: 0 }}
                         transition={{ delay: Math.min(index * 0.03, 0.5), duration: 0.4 }}
                       >
-                        <div className="flex flex-col group rounded-2xl border border-border bg-surface overflow-hidden card-shimmer hover:border-pixel-green/30 hover:shadow-lg transition-all duration-300">
+                        <div className="flex h-full flex-col group rounded-2xl border border-border bg-surface overflow-hidden card-shimmer hover:border-pixel-green/30 hover:shadow-lg transition-all duration-300">
                           {gameHref ? (
                             <Link prefetch={false} href={gameHref} className="block">
                               {artwork}
@@ -1378,15 +1141,17 @@ function SearchClientPageContent({
                           ) : artwork}
                           <div className="p-3 flex-1 flex flex-col gap-1.5">
                             {gameHref ? (
-                              <Link prefetch={false} href={gameHref}>
+                              <Link prefetch={false} href={gameHref} className="flex min-h-11 min-w-0 items-center">
                                 <h3 className="text-sm font-semibold text-foreground leading-tight line-clamp-1 group-hover:text-pixel-green transition-colors">
                                   {game.title}
                                 </h3>
                               </Link>
                             ) : (
-                              <h3 className="text-sm font-semibold text-foreground leading-tight line-clamp-1 group-hover:text-pixel-green transition-colors">
-                                {game.title}
-                              </h3>
+                              <div className="flex min-h-11 min-w-0 items-center">
+                                <h3 className="text-sm font-semibold text-foreground leading-tight line-clamp-1 group-hover:text-pixel-green transition-colors">
+                                  {game.title}
+                                </h3>
+                              </div>
                             )}
                             <span className="text-[10px] text-tertiary font-medium truncate min-h-[16px]">
                               {game.genres.slice(0, 2).join(" · ") || "\u00A0"}
@@ -1411,7 +1176,7 @@ function SearchClientPageContent({
                       </motion.div>
                     );
                   })}
-                </div>
+                </>}</FeedGrid>
               ) : (
                 <div className="py-16 text-center">
                   <Gift className="w-12 h-12 text-tertiary mx-auto mb-3" />
@@ -1431,7 +1196,7 @@ function SearchClientPageContent({
           {freeSubTab === "subscriptions" && (
             <>
               {topGamesLoading ? (
-                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 gap-4">
+                <div className="vg-game-grid">
                   {Array.from({ length: 12 }).map((_, index) => (
                     <div key={index} className="rounded-2xl border border-border bg-surface overflow-hidden">
                       <div className="catalogue-poster-frame bg-surface-2 animate-pulse" />
@@ -1443,8 +1208,8 @@ function SearchClientPageContent({
                   ))}
                 </div>
               ) : filteredSubscriptionGames.length > 0 ? (
-                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 gap-4">
-                  {filteredSubscriptionGames.map((game, index) => {
+                <FeedGrid key={JSON.stringify([subscriptionGenre,gxService])} total={filteredSubscriptionGames.length}>{offset => <>
+                  {filteredSubscriptionGames.slice(offset,offset+24).map((game, index) => {
                     const gameHref = game.gameSlug ? `/game/${game.gameSlug}` : null;
                     const artwork = (
                       <div className="relative catalogue-poster-frame overflow-hidden">
@@ -1455,7 +1220,7 @@ function SearchClientPageContent({
                           alt={game.title}
                           sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 20vw"
                           className="transition-transform duration-200 motion-safe:group-hover:scale-[1.03]"
-                          priority={index < 5}
+                          priority={index === 0} belowHero={index > 0}
                           fallbackClassName="bg-surface-2"
                         />
                         <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent" />
@@ -1465,11 +1230,11 @@ function SearchClientPageContent({
                               className="text-[10px] font-bold text-white backdrop-blur-md px-2 py-0.5 rounded-lg border border-white/10"
                               style={{ backgroundColor: game.serviceColor ? `${game.serviceColor}CC` : "rgba(139,92,246,0.8)" }}
                             >
-                              {game.serviceName}
+                              {shortService(game.serviceName)}
                             </span>
                           </div>
                         )}
-                        {game.serviceTag && (
+                        {game.serviceTag && game.serviceTag !== game.serviceName && (
                           <div className="absolute top-2.5 right-2.5">
                             <span className="text-[10px] font-bold text-white bg-black/50 backdrop-blur-md px-2 py-0.5 rounded-lg border border-white/10">
                               {game.serviceTag}
@@ -1486,7 +1251,7 @@ function SearchClientPageContent({
                         animate={{ opacity: 1, y: 0 }}
                         transition={{ delay: Math.min(index * 0.03, 0.5), duration: 0.4 }}
                       >
-                        <div className="flex flex-col group rounded-2xl border border-border bg-surface overflow-hidden card-shimmer hover:border-accent/30 hover:shadow-lg transition-all duration-300">
+                        <div className="flex h-full flex-col group rounded-2xl border border-border bg-surface overflow-hidden card-shimmer hover:border-accent/30 hover:shadow-lg transition-all duration-300">
                           {gameHref ? (
                             <Link prefetch={false} href={gameHref} className="block">
                               {artwork}
@@ -1494,15 +1259,17 @@ function SearchClientPageContent({
                           ) : artwork}
                           <div className="p-3 flex-1 flex flex-col gap-1.5">
                             {gameHref ? (
-                              <Link prefetch={false} href={gameHref}>
+                              <Link prefetch={false} href={gameHref} className="flex min-h-11 min-w-0 items-center">
                                 <h3 className="text-sm font-semibold text-foreground leading-tight line-clamp-1 group-hover:text-accent transition-colors">
                                   {game.title}
                                 </h3>
                               </Link>
                             ) : (
-                              <h3 className="text-sm font-semibold text-foreground leading-tight line-clamp-1 group-hover:text-accent transition-colors">
-                                {game.title}
-                              </h3>
+                              <div className="flex min-h-11 min-w-0 items-center">
+                                <h3 className="text-sm font-semibold text-foreground leading-tight line-clamp-1 group-hover:text-accent transition-colors">
+                                  {game.title}
+                                </h3>
+                              </div>
                             )}
                             <span className="text-[10px] text-tertiary font-medium truncate min-h-[16px]">
                               {game.genres.slice(0, 2).join(" · ") || "\u00A0"}
@@ -1513,13 +1280,13 @@ function SearchClientPageContent({
                                 target="_blank"
                                 rel="noopener noreferrer"
                                 className={cn(
-                                  "mt-auto flex min-h-11 items-center justify-center gap-1.5 w-full px-3 py-2 rounded-xl text-xs font-bold transition-all duration-200",
+                                  "mt-auto flex min-h-11 items-center justify-center gap-1.5 w-full px-1 py-2 rounded-xl text-xs font-bold transition-all duration-200",
                                   "bg-accent/15 text-accent border border-accent/20",
                                   "hover:bg-accent hover:text-white hover:border-accent"
                                 )}
                               >
                                 <ExternalLink className="w-3 h-3" />
-                                View entitlement
+                                View on {shortService(game.serviceName || game.serviceTag || 'store')}
                               </a>
                             )}
                           </div>
@@ -1527,7 +1294,7 @@ function SearchClientPageContent({
                       </motion.div>
                     );
                   })}
-                </div>
+                </>}</FeedGrid>
               ) : (
                 <div className="py-16 text-center">
                   <Gamepad2 className="w-12 h-12 text-tertiary mx-auto mb-3" />
@@ -1551,4 +1318,34 @@ function SearchClientPageContent({
       )}
     </div>
   );
+}
+
+
+// Two badges and a button label must fit a phone-width card.
+const shortService = (name: string) => name.replace(/^PlayStation Plus$/, 'PS Plus');
+
+function FeedGrid({total,children}:{total:number;children:(offset:number)=>React.ReactNode}) {
+  const [requested,setPage]=useState(1);
+  const pages=Math.ceil(total/24);
+  const page=Math.min(requested,pages);
+  const ref=useRef<HTMLDivElement>(null);
+  return <>
+    <div ref={ref} className="vg-game-grid scroll-mt-24">{children((page-1)*24)}</div>
+    <Pagination currentPage={page} totalPages={pages} onPageChange={n=>{
+      setPage(n);
+      ref.current?.scrollIntoView({block:'start',behavior:preferredScrollBehavior()});
+    }} />
+  </>;
+}
+
+function FeedFilter({label,value,options,choose,loading}:{
+  label:string;value:string;options:string[];choose:(v:string)=>void;loading:boolean
+}){
+  if(!loading && options.length<2 && value==='All')return null;
+  return <label className="grid gap-2 text-sm">{label}
+    <select aria-label={label} className="vg-select" disabled={loading} value={value} onChange={e=>choose(e.target.value)}>
+      <option value="All">All {label.toLowerCase()}s</option>
+      {options.map(o=><option key={o} value={o}>{o}</option>)}
+    </select>
+  </label>;
 }

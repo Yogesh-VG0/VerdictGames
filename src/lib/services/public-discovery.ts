@@ -1,4 +1,4 @@
-import { savedChartTypes } from './saved-chart-types';
+import { savedChartTypes, savedModes, type SavedModes } from './saved-chart-types';
 import { createHash } from 'node:crypto';
 import { completeDiscoverySources } from './complete-discovery-sources';
 export { completeDiscoverySources } from './complete-discovery-sources';
@@ -14,6 +14,7 @@ import { unstable_cache } from 'next/cache';
 import { buildSearchApiPath, searchGamesStateToFilters, type SearchGamesState } from '@/lib/search';
 import { getPublicSupabase } from '@/lib/supabase/public';
 import { isPublicContentAllowed } from '@/lib/utils/public-safety.mjs';
+import { matchTitles } from '../utils/search-match.mjs';
 import { buildDiscoveryIndex, selectDiscoveryPage } from './public-discovery-index.mjs';
 import { checkedExclusions, rankColumns } from './public-verdict-ranks';
 import { visibilityExclusions } from '../catalogue-admission';
@@ -39,7 +40,7 @@ type FullRows = (ids:string[], signal:AbortSignal) => Promise<Source[]>;
 
 export async function prepareDiscoverySnapshot(denied:string[], read:(
   after:string, signal:AbortSignal, size:number
-) => Promise<{data:Source[];count:number|null}>, day = new Date().toISOString().slice(0,10), readFull?: FullRows, savedTypes = new Map()) {
+) => Promise<{data:Source[];count:number|null}>, day = new Date().toISOString().slice(0,10), readFull?: FullRows, savedTypes = new Map(), modes:SavedModes = new Map()) {
   const signal = AbortSignal.timeout(45000);
   const games: Source[] = [];
   let total = 0;
@@ -60,7 +61,7 @@ export async function prepareDiscoverySnapshot(denied:string[], read:(
     }
     const {data,count} = result;
     if (!games.length) {
-      if (!count || !Number.isSafeInteger(count) || count > 12000) throw new Error('Invalid discovery coverage');
+      if (!count || !Number.isSafeInteger(count) || count > 40000) throw new Error('Invalid discovery coverage');
       total = count;
     }
     if (data.length !== Math.min(size,total-games.length)) throw new Error('Partial discovery page');
@@ -79,7 +80,11 @@ export async function prepareDiscoverySnapshot(denied:string[], read:(
     developer:row.developer ?? '', publisher:row.publisher ?? '',
     platforms:row.platforms ?? [], genres:row.genres ?? [],
   }));
-  const base = buildDiscoveryIndex(permitted,new Map(),day,savedTypes);
+  const evidence = new Map(permitted.flatMap(row => {
+    const saved = modes.get(row.id);
+    return saved ? [[row.id,{source:'igdb',slug:row.slug,...saved}] as const] : [];
+  }));
+  const base = buildDiscoveryIndex(permitted,evidence,day,savedTypes);
   const index = { ...base, ...browseFacets(permitted,base.rows,day) };
   for (const key of ['highest-rated-v2','most-reviewed-v2','hidden-gems-v2','co-op-v1','multiplayer-v1','review-counts-v1'])
     if (!index.witnesses.includes(key)) throw new Error('Incomplete discovery evidence');
@@ -114,7 +119,7 @@ const snapshot = unstable_cache((async (denied:string[], {day:utcDay}: ReturnTyp
     .in('id',ids).not('id','in','('+denied.join(',')+')').order('id').limit(ids.length).abortSignal(signal);
   if (error) throw error;
   return classified.decode<Source>(data);
-}, await savedChartTypes());
+}, ...await Promise.all([savedChartTypes(),savedModes()]));
 }).bind(null), ['discovery-public-v11',visibilityExclusions,evidenceRevision], {revalidate:21600,tags:['discovery-index','public-explore']});
 
 // The previous release used a bound callback with this same native cache
@@ -276,7 +281,10 @@ export async function publicStudioDirectory() {
 export async function publicDiscoveryPage(state:SearchGamesState) {
   const index = await readIndex();
   const params = new URL(buildSearchApiPath(searchGamesStateToFilters(state)),'https://www.verdict.games').searchParams;
-  return {...selectDiscoveryPage(index,params),expiresAt:Date.now()+12000};
+  // Only the local visibility-filtered snapshot walks the entire result set.
+  // External cursor responses retain their existing page-only count contract.
+  const { matchedCount, ...page } = selectDiscoveryPage(index,params);
+  return {...page,total:matchedCount,totalIsExact:true,expiresAt:Date.now()+12000};
 }
 
 
@@ -331,6 +339,14 @@ export async function catalogueYears(scope:YearScope='all',platform='All'):Promi
 export async function upcomingCandidateIds() {
   const {upcoming,rows} = await readIndex();
   return upcoming.map(offset => rows[offset].id as string);
+}
+
+/** Titles the literal database search misses. Uses the shared public index. */
+export async function catalogueTitleIds(query:string, state:SearchGamesState) {
+  const {rows} = await readIndex();
+  const allowed = await catalogueBrowseIds({...state,query:''});
+  const byId = new Map(rows.map(row => [row.id as string,row.slug as string]));
+  return matchTitles(allowed.map(id => ({id,slug:byId.get(id)!})),query).map(row => row.id);
 }
 
 export async function catalogueBrowseIds(state:SearchGamesState) {

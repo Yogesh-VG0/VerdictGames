@@ -79,3 +79,10 @@ test('only an enabled idle tick can request the pinned read-only health workflow
     assert.equal(calls.length,3);
   }
 });
+
+test('temporarily avoids filling deliberate two-hour health gaps',()=>{
+ const atTime=(now,age)=>healthDecision([run(0,{created_at:new Date(now-age*60000).toISOString()})],now);
+ assert.equal(atTime(Date.parse('2027-01-05T15:37Z'),80),'recent');
+ assert.equal(atTime(Date.parse('2027-01-05T15:37Z'),120),'overdue');
+ assert.equal(atTime(Date.parse('2027-01-22T00:37Z'),80),'overdue');
+});

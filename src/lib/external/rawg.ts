@@ -216,6 +216,7 @@ export async function getRawgStoreLinks(gameId: number): Promise<RawgStoreLink[]
 /** RAWG curated list item (from /games/lists/* endpoints) */
 export interface RawgListItem {
   savedCover?: string;
+  anticipation?: { igdb?:number; status?: string; interest?: number; updated?: number; gain?: number };
   savedSteam?: string;
   id: number;
   slug: string;

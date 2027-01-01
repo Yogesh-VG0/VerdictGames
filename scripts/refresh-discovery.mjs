@@ -3,7 +3,8 @@ import {isWithdrawn,catalogueIdentityPath} from '../src/lib/catalogue-identity.m
 import postgres from 'postgres';
 import {setTimeout as pause} from 'node:timers/promises';
 import {weekSchedule,scheduleKey} from './lib/week-schedule.mjs';
-import {collectCovers,coverKey} from './lib/upcoming-covers.mjs';
+import {readQualifiedSteamPortrait} from './lib/steam-portrait-artwork.mjs';
+import {collectCovers,coverKey,refreshUpcomingPosters} from './lib/upcoming-covers.mjs';
 import {combineEvents} from './lib/calendar-events.mjs';
 import {publishSimilar} from './lib/publish-similar.mjs';
 import {relationFields, saveGroups, verifiedBundle, editionSignal} from './lib/discovery-groups.mjs';
@@ -146,6 +147,17 @@ async function refresh(){
     const locals=await sql`select title,rawg_id,developer,steam_app_id from public.games where rawg_id in ${sql(upcoming.map(row=>row.id))} and not is_adult`;
     phase = 'upcoming art';
     const covers=await collectCovers(upcoming,locals,igdb);
+    const [previous] = await sql`select payload,fetched_at from public.gx_cache where feed_key=${coverKey}`;
+    for(const [id,item] of Object.entries(covers)){
+      const old=previous?.payload?.[id];
+      if(old?.igdb===item.igdb && Number.isFinite(old.interest) && Number.isFinite(item.interest)
+         && Date.now()-Date.parse(previous.fetched_at)<7*86400000) item.gain=Math.max(0,item.interest-old.interest);
+    }
+    const probes=await refreshUpcomingPosters(covers,previous?.payload,async id=>{
+      await pause(500);
+      return readQualifiedSteamPortrait(id);
+    });
+    console.log({upcomingPosterProbes:probes});
     // Publish the three feeds together only after every provider call
     // finished. A failed daily fetch keeps the prior complete set.
     phase = 'snapshot commit';
@@ -165,6 +177,11 @@ async function refresh(){
     catch {console.warn('::warning::Weekly recommendations unavailable. Previous publication retained.');}
     phase = 'coverage readback';
     const [coverage]=await sql`select count(*) as saved,pg_total_relation_size('public.discovery_snapshots') as bytes from public.discovery_snapshots where kind='game'`;
+    const [related]=await sql`select count(*)::int as eligible,count(d.key)::int as processed
+      from public.games g left join public.discovery_groups d on d.key='family:'||g.id::text
+      and d.payload->>'source'=g.igdb_id::text where not g.is_adult and not coalesce(g.is_provisional,false) and g.igdb_id>0
+      and not exists(select 1 from catalogue_mutation.scoped_withdrawal w where w.game_id=g.id)`;
+    console.log({related});
     console.log({events:items.length,gxAccepted:combined.accepted,duplicates:combined.merged,checked:games.length,matched,held:games.length-matched,...coverage});
   } finally {await sql.end({timeout:3});}
 }

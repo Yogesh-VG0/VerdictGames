@@ -9,14 +9,16 @@ export async function relatives(id:string): Promise<Relative[]> {
 
   if(process.env.VERDICT_RELATED_CONTENT==='off')return [];
   const signal=AbortSignal.timeout(1800);
-  try {
+  {
     const db=getServerSupabase();
-    const {data}=await db.from('discovery_groups').select('payload').eq('key','family:'+id).abortSignal(signal).maybeSingle();
+    const {data,error}=await db.from('discovery_groups').select('payload').eq('key','family:'+id).abortSignal(signal).maybeSingle();
+    if(error) throw error;
     const root=data?.payload as unknown as Family;
     if(!root?.source)return [];
     const kinds=new Map(root.direct);
     if(root.series.length){
       const sets=await db.from('discovery_groups').select('payload').in('key',root.series).abortSignal(signal);
+      if(sets.error) throw sets.error;
       for(const set of sets.data??[])for(const member of (set.payload as {members:number[]}).members)
         if(!kinds.has(member))kinds.set(member,'');
     }
@@ -27,7 +29,8 @@ export async function relatives(id:string): Promise<Relative[]> {
       db.from('discovery_groups').select('payload').in('key',ids.map(i=>'member:'+i)).abortSignal(signal),
       db.from('games').select('id,igdb_id,slug,title,is_adult,is_provisional,tags,genres,cover_image').in('igdb_id',[root.source,...ids]).abortSignal(signal)
     ]);
-    if(local.error||!local.data?.some(g=>g.id===id&&g.igdb_id===root.source))return [];
+    if(cards.error||local.error) throw new Error('Family data unavailable');
+    if(!local.data?.some(g=>g.id===id&&g.igdb_id===root.source))return [];
     const index=new Map((cards.data??[]).map(c=>{const card=c.payload as unknown as Relative;return [card.id,card]}));
     const result:Relative[]=[];
     const seen=new Set([local.data.find(g=>g.id===id)!.title.trim().toLowerCase()]);
@@ -39,10 +42,11 @@ export async function relatives(id:string): Promise<Relative[]> {
       const key=card.name.trim().toLowerCase();
       if(seen.has(key))continue;
       seen.add(key);
-      const kind=kinds.get(source)||card.kind;
+      if (/\bmods?\b|companion/i.test(card.kind)) continue;
+      const kind=/update|bundle/i.test(card.kind) ? card.kind : kinds.get(source)||card.kind;
       const cover=card.cover?'https://images.igdb.com/igdb/image/upload/t_cover_big/'+card.cover+'.jpg':matches[0]?.cover_image??null;
       result.push({...card,kind:kind==='Main Game'?'Standalone':kind,cover,slug:matches[0]?.slug});
     }
     return result;
-  } catch { return []; }
+  }
 }

@@ -43,3 +43,12 @@ it('limits phone hero substitutions to the exact Steam and Play paths',async()=>
   expect(compactGameHero('https://play-lh.googleusercontent.com/id')).toMatch(/=w480-rw$/);
   expect(compactGameHero('https://play-lh.googleusercontent.com.example.org/id')).toBeUndefined();
 });
+
+it('keeps compact studio covers and mobile landscapes bound to their source', async () => {
+  const {mobileLandscape}=await import('../image-loader');
+  const src='https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/3764200/library_hero.jpg';
+  expect(mobileLandscape('resident-evil-9-requiem',src)).toContain('t_screenshot_med/ar4v90.webp');
+  expect(mobileLandscape('resident-evil-9-requiem',src.replace('3764200','3764201'))).toBeUndefined();
+  expect(mobileLandscape('resident-evil-9-requiem',src.replace('.com/', '.com.bad/'))).toBeUndefined();
+  expect(providerImageLoader({src:'https://images.igdb.com/igdb/image/upload/t_cover_big/co82c5.jpg',width:128})).toContain('/t_cover_small_2x/co82c5.webp');
+});

@@ -3,7 +3,7 @@ import {developerEvidence} from './artwork-studios.mjs';
 import {editionKey} from '../../src/lib/external/catalogue-credits.mjs';
 
 export const coverKey = 'discovery:upcoming:art:v1';
-export const coverFields = 'name,alternative_names.name,game_type.id,first_release_date,release_dates.y,involved_companies.developer,involved_companies.company.name,cover.image_id,external_games.uid,external_games.external_game_source';
+export const coverFields = 'name,alternative_names.name,game_type.id,game_status.status,hypes,updated_at,first_release_date,release_dates.y,involved_companies.developer,involved_companies.company.name,cover.image_id,external_games.uid,external_games.external_game_source';
 const withoutYear = name => name.replace(/\s+\((?:19|20)\d{2}\)\s*$/, '');
 const titleKey = name => editionKey(withoutYear(name));
 export function verifiedArt(row, candidates, local) {
@@ -42,8 +42,34 @@ export async function collectCovers(list, locals, query) {
       const source = await developerEvidence(row,result);
       if (source) info=verifiedArt(row,result,{...source,steam_app_id:local?.steam_app_id});
     }
-    if (info) entries[row.id]=info;
+    if (info) {
+      const match=result.find(game=>game.id===info.igdb);
+      entries[row.id]={...info,status:match.game_status?.status,interest:match.hypes,updated:match.updated_at};
+    }
   }
   if(!Object.keys(entries).length) throw Error('No matching artwork');
   return entries;
+}
+
+// Never construct an asset path from an app ID. Older snapshots have only
+// the ID. Reuse a validated URL for the same identity for one week.
+export async function refreshUpcomingPosters(entries, prior, read, now=Date.now()) {
+  const queue=[];
+  for(const [key,item] of Object.entries(entries)){
+    if(!/^[1-9]\d{0,8}$/.test(item.app??'')) continue;
+    const old=prior?.[key];
+    if(old?.igdb===item.igdb && old?.app===item.app && old.name===item.name && old.released===item.released){
+      if(old.poster) item.poster=old.poster;
+      item.checkedAt=old.checkedAt;
+      if(old.checkedAt<=now && now-old.checkedAt<7*86400000)continue;
+    }
+    if(!item.cover)queue.push(item);
+  }
+  queue.sort((a,b)=>(a.checkedAt||0)-(b.checkedAt||0));
+  for(const item of queue.slice(0,24)){
+    const image=await read(Number(item.app));
+    if(image)item.poster=image;
+    item.checkedAt=now;
+  }
+  return Math.min(24,queue.length);
 }

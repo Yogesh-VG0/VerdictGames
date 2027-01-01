@@ -1,45 +1,22 @@
+const bar = 'rounded-lg bg-surface-2 motion-safe:animate-pulse';
+
+// Same heading, tabs and controls as the page, so nothing moves when it arrives.
 export default function CalendarLoading() {
   return (
-    <div role="status" className="max-w-[1400px] mx-auto px-4 py-6 sm:py-8 space-y-6">
+    <div role="status" className="mx-auto max-w-[1400px] px-4 pt-6 lg:px-6">
       <span className="sr-only">Loading release calendar</span>
-      {/* Header */}
-      <div className="space-y-2">
-        <div className="h-7 w-52 bg-surface-2 rounded-lg motion-safe:animate-pulse" />
-        <div className="h-3 w-72 max-w-full bg-surface-2 rounded-lg motion-safe:animate-pulse" />
+      <p aria-hidden="true" className="text-3xl font-bold tracking-tight">Calendar</p>
+      <p aria-hidden="true" className="mt-1 text-sm text-secondary">Game launches and showcases, together by date.</p>
+      <div aria-hidden="true" className="vg-tabs">
+        {['All', 'Game releases', 'Events'].map(label => <button key={label} type="button" tabIndex={-1} disabled>{label}</button>)}
       </div>
-      {/* Month nav */}
-      <div className="flex gap-1.5 overflow-hidden pb-1">
-        {Array.from({ length: 8 }).map((_, i) => (
-          <div key={i} className="h-9 w-28 shrink-0 rounded-xl bg-surface-2 motion-safe:animate-pulse" />
-        ))}
-      </div>
-      {/* Platform filters */}
-      <div className="flex flex-wrap gap-1.5">
-        {Array.from({ length: 5 }).map((_, i) => (
-          <div key={i} className="h-7 w-16 shrink-0 rounded-lg bg-surface-2 motion-safe:animate-pulse" />
-        ))}
-      </div>
-      {/* Day groups */}
-      {Array.from({ length: 4 }).map((_, i) => (
-        <div key={i} className="rounded-2xl border border-border bg-surface overflow-hidden">
-          <div className="flex items-center gap-3 px-4 py-3">
-            <div className="w-2 h-2 rounded-full bg-surface-2" />
-            <div className="h-4 w-40 bg-surface-2 rounded motion-safe:animate-pulse" />
-            <div className="ml-auto h-3 w-16 bg-surface-2 rounded motion-safe:animate-pulse" />
-          </div>
-          {Array.from({ length: 3 }).map((_, j) => (
-            <div key={j} className="flex items-center gap-3 px-4 py-3.5 border-t border-border/50">
-              <div className="w-14 h-[74px] sm:w-[72px] sm:h-24 shrink-0 rounded-lg bg-surface-2 motion-safe:animate-pulse" />
-              <div className="min-w-0 flex-1 space-y-2">
-                <div className="h-4 w-48 max-w-full bg-surface-2 rounded motion-safe:animate-pulse" />
-                <div className="flex gap-2">
-                  <div className="h-3 w-16 bg-surface-2 rounded motion-safe:animate-pulse" />
-                  <div className="h-3 w-12 bg-surface-2 rounded motion-safe:animate-pulse" />
-                </div>
-              </div>
-              <div className="h-8 w-12 shrink-0 bg-surface-2 rounded-lg motion-safe:animate-pulse" />
-            </div>
-          ))}
+      <div className="mt-3 flex min-h-[72px] items-center justify-between sm:min-h-12"><div className={bar + ' h-4 w-40'} /></div>
+      <div className={bar + ' mt-3 h-11 w-full'} />
+      <div className={bar + ' mt-3 h-11 w-full'} />
+      {Array.from({ length: 5 }).map((_, i) => (
+        <div key={i} className="flex items-center gap-3 border-b border-border py-3 sm:gap-5">
+          <div className={bar + ' h-[85px] w-16 shrink-0 sm:h-[107px] sm:w-20'} />
+          <div className={bar + ' h-4 w-48'} />
         </div>
       ))}
     </div>

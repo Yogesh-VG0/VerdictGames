@@ -19,7 +19,7 @@ export async function weekSchedule(now, query) {
     const key=editionKey(row.name);
     if(!key || day.endsWith('-12-31') || seen.has(key))continue;
     seen.add(key);
-    eligible.push({name:row.name,slug:row.slug,day,platforms:row.platforms.map(p=>p.name).filter(Boolean),cover:row.cover.image_id,interest:row.hypes??0});
+    eligible.push({igdb:row.id,name:row.name,slug:row.slug,day,platforms:row.platforms.map(p=>p.name).filter(Boolean),cover:row.cover.image_id,interest:row.hypes??0});
   }
   return eligible.sort((a,b)=>a.day.localeCompare(b.day)||b.interest-a.interest).slice(0,100);
 }

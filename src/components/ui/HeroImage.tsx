@@ -24,6 +24,7 @@ type HeroImageProps = {
   alternate?: string;
   className?: string;
   sizes?: string;
+  mobileSrc?: string;
   fit?: 'cover' | 'contain';
   alternateFit?: 'cover' | 'contain';
   fallback?: ReactNode;
@@ -40,6 +41,7 @@ function HeroImageContent({
   revealAfterDecode = false,
   alternate,
   className,
+  mobileSrc,
   sizes = "100vw",
   fit = 'cover',
   alternateFit,
@@ -64,7 +66,7 @@ function HeroImageContent({
     );
   }
 
-  const compact = detail && !useAlternate && !compactFailed ? compactGameHero(activeSrc) : undefined;
+  const compact = detail && !useAlternate && !compactFailed ? mobileSrc ?? compactGameHero(activeSrc) : undefined;
   const image = (
     <SafeImage
       src={activeSrc}
@@ -75,7 +77,7 @@ function HeroImageContent({
       sizes={sizes}
       preload={!compact && priority && !eager && !revealAfterDecode && !useAlternate}
       loading={background ? "lazy" : compact || eager || revealAfterDecode ? "eager" : undefined}
-      fetchPriority={background ? "low" : compact || eager ? "high" : undefined}
+      fetchPriority={background ? "low" : compact || eager || priority ? "high" : undefined}
       loader={cloudinary ? cloudinaryHeroImageLoader
         : activeSrc.startsWith('https://images.igdb.com/') && isProviderHeroArtwork(activeSrc) ? igdbHeroImageLoader : undefined}
       unoptimized={cloudinary ? false : undefined}

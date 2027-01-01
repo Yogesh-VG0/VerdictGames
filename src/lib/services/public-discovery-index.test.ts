@@ -1,5 +1,5 @@
 import { packSnapshot, unpackSnapshot } from './discovery-codec';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { buildDiscoveryIndex, selectDiscoveryPage } from './public-discovery-index.mjs';
 
 const games = Array.from({length:60}, (_,i) => ({
@@ -18,7 +18,7 @@ const select=(query:string, snapshot=index)=>selectDiscoveryPage(snapshot,new UR
 it('intersects exact provider mode evidence, genre tags, price, year, company and platform families',()=>{
   const result=select('sort=most-reviewed&mode=co-op&fromYear=2021&toYear=2023&developer=Studio&publisher=Publisher&minScore=90&minReviews=1000&genre=Strategy&monetization=Paid&platform=PlayStation+5');
   expect(result.items).toEqual([17,15,13].map(i=>({id:games[i].id,slug:games[i].slug})));
-  expect(result).toMatchObject({hasMore:false,total:3,totalIsExact:false,page:1,pageSize:25});
+  expect(result).toMatchObject({hasMore:false,total:3,totalIsExact:false,page:1,pageSize:24});
   expect(select('sort=hidden-gems&year=2022').total).toBe(10);
   expect(select('sort=highest-rated&genre=Action&year=2021').total).toBe(0);
   expect(select('sort=catalogue-rank&minReviews=1000').items[0].slug).toBe('game-10');
@@ -30,6 +30,7 @@ it('supports all pages without duplicate or missing identities in either order',
     const a=select(query);
     const b=select(query+'&page=2&after='+a.nextCursor);
     const c=select(query+'&page=3&after='+b.nextCursor);
+    for(const page of [a,b,c]) expect(page.matchedCount).toBe(games.length);
     const slugs=games.map(g=>g.slug);
     expect([...a.items,...b.items,...c.items].map(g=>g.slug)).toEqual(sort==='most-reviewed'?slugs.reverse():slugs);
     expect(c.hasMore).toBe(false);
@@ -45,9 +46,9 @@ it('rejects cursors after a change in query, offset, snapshot or rank space',()=
   const next=query+'&page=2&after='+cursor;
   expect(()=>select(next+'&minScore=85')).toThrow('cursor');
   expect(()=>select(next.replace('page=2','page=3'))).toThrow('cursor');
-  expect(()=>select(next.replace('.25','.26'))).toThrow('cursor');
+  expect(()=>select(next.replace('.24','.26'))).toThrow('cursor');
   expect(()=>select(next,build(games.slice(0,-1)))).toThrow('cursor');
-  expect(()=>select(query+'&page=2&after='+'a'.repeat(64)+'.25')).toThrow('cursor');
+  expect(()=>select(query+'&page=2&after='+'a'.repeat(64)+'.24')).toThrow('cursor');
 });
 
 it('rejects invalid input, duplicate identities and unsupported mode evidence',()=>{
@@ -57,6 +58,15 @@ it('rejects invalid input, duplicate identities and unsupported mode evidence',(
   expect(()=>select('sort=highest-rated&minScore=0')).toThrow('query');
   expect(()=>select('sort=verdict-250')).toThrow('query');
   expect(()=>build([{...games[0],slug:games[1].slug},...games.slice(1)])).toThrow('identity');
+});
+
+it('skips one unusable address without losing the index',()=>{
+  const warn = vi.spyOn(console,'warn').mockImplementation(()=>{});
+  const index = build([{...games[0],slug:'project_hel'},...games.slice(1)]);
+  expect(index.rows).toHaveLength(games.length-1);
+  expect(index.rows.some((row:{slug:string})=>row.slug==='project_hel')).toBe(false);
+  expect(warn).toHaveBeenCalledOnce();
+  warn.mockRestore();
 });
 
 it('preserves discovery cursor continuation and all page results after compression', () => {

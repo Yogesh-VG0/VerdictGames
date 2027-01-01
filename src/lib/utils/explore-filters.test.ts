@@ -29,9 +29,9 @@ describe('Explore public filters', () => {
     }
   });
   it('bounds page density and separates server and client result keys', () => {
-    expect(read({pageSize:'40'}).pageSize).toBe(40);
-    for (const value of ['0','1000','-1','40.9','40e0']) expect(read({pageSize:value}).pageSize).toBe(20);
-    expect(exploreFilterKey(read({pageSize:'40'}))).not.toBe(exploreFilterKey(read({})));
+    expect(read({pageSize:'40'}).pageSize).toBe(24);
+    for (const value of ['0','1000','-1','40.9','40e0']) expect(read({pageSize:value}).pageSize).toBe(24);
+    expect(exploreFilterKey(read({pageSize:'40'}))).toBe(exploreFilterKey(read({})));
     expect(read({type:'recent',sort:'want-to-play'}).sort).toBe('default');
   });
   it('keeps the SQL validator aligned with the exact public platforms', () => {

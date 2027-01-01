@@ -37,7 +37,7 @@ interface HomepageClientSectionsProps {
   shownGameSlugs: string;
 }
 
-const CARD_WIDTH = "shrink-0 w-44 sm:w-52 md:w-56 lg:w-60";
+const CARD_WIDTH = "shrink-0 vg-rail-card";
 
 const DISCOVER_TABS: { label: string; value: DiscoverTab; icon: ReactNode }[] = [
   { label: "New Releases", value: "new", icon: <Sparkles className="w-4 h-4" /> },
@@ -92,7 +92,7 @@ export default function HomepageClientSections({
               href={discoverTab === "deals" ? "/search?tab=deals" : discoverTab === "free" ? "/search?tab=free" : "/search?sort=newest"}
               linkLabel={discoverTab === "deals" ? "See all deals" : discoverTab === "free" ? "See all free games" : "All releases"}
               icon={<Gamepad2 className="w-5 h-5" />}
-              subtitle={discoverTab === 'new' ? 'Picks from the last 90 days' : undefined}
+              subtitle={discoverTab === 'new' ? 'Highly rated or widely played releases from the last 180 days' : undefined}
               gradient="var(--rail-releases)"
             />
             <div className="flex items-center gap-1.5 sm:gap-2.5 mb-5 overflow-x-auto no-scrollbar pb-1">

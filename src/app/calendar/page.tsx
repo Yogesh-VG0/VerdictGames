@@ -1,4 +1,4 @@
-import { Showcases } from '@/app/events/Showcases';
+import { EventRows } from '@/components/CalendarPreview';
 import { calendarEvents } from '@/lib/services/calendar-events';
 import Link from "next/link";
 import { calendarFacet } from "@/lib/utils/calendar-metadata";
@@ -54,14 +54,26 @@ export default async function CalendarPage({ searchParams }: CalendarPageProps) 
   const now = new Date();
   const range = releaseRange(resolvedSearchParams?.range);
   const eventsOnly=resolvedSearchParams?.view==='events';
-  const tabs=<nav aria-label="Calendar views" className="mx-auto flex max-w-7xl gap-3 px-5 pt-5">
-    {['Releases','Events'].map((label,i)=><Link key={label} prefetch={false} href={i?'/calendar?view=events':'/calendar'}
-      aria-current={eventsOnly===!!i?'page':undefined}
-      className="inline-flex min-h-11 items-center rounded-xl border border-border px-4 font-semibold aria-[current=page]:bg-accent/15 aria-[current=page]:text-accent">{label}</Link>)}
-  </nav>;
-  const events=calendarEvents();
-  if(eventsOnly)return <>{tabs}<div className="mx-auto max-w-7xl px-5 py-6"><h1 className="text-3xl font-bold">Game showcases</h1>
-    <Showcases items={await events} now={now.getTime()} /><p className="text-sm text-secondary">Showcases from IGDB and GX Corner</p></div></>;
+  const releasesOnly=resolvedSearchParams?.view==='releases';
+  const tabs=<header className="mx-auto max-w-[1400px] px-4 pt-6 lg:px-6">
+    <h1 className="text-3xl font-bold tracking-tight">Calendar</h1>
+    <p className="mt-1 text-sm text-secondary">Game launches and showcases, together by date.</p>
+    <nav aria-label="Calendar views" className="vg-tabs">
+      {['All','Game releases','Events'].map((label,i)=><Link key={label} prefetch={false} href={['/calendar','/calendar?view=releases','/calendar?view=events'][i]}
+        aria-current={(eventsOnly?2:releasesOnly?1:0)===i?'page':undefined}>{label}</Link>)}
+    </nav>
+  </header>;
+  const events=releasesOnly ? Promise.resolve([]) : calendarEvents();
+  if(eventsOnly){
+    const items=[...await events].sort((a,b)=>a.start-b.start);
+    const upcoming=items.filter(item=>(item.end??item.start)>=now.getTime());
+    const past=items.filter(item=>(item.end??item.start)<now.getTime()).reverse();
+    return <>{tabs}<div className="mx-auto max-w-[1400px] px-4 pb-8 lg:px-6">
+      {!items.length && <p>No events in the saved schedule.</p>}
+      {([[upcoming,'Upcoming'],[past,'Past']] as const).map(([rows,name])=>rows.length>0 &&
+        <section key={name} className="mb-8"><h2 className="py-3 font-bold">{name} events · {rows.length}</h2><EventRows items={rows}/></section>)}
+    </div></>;
+  }
   const initialMonthData = range ? await loadReleaseWindow(range,now,month=>loadCalendarMonth(month,200)) : await loadCalendarMonth(state.month).catch(() => ({
     month: state.month, items: [], gxSource: "empty" as const, gxCount: 0, dbCount: 0, unavailable: true,
   }));
@@ -83,6 +95,6 @@ export default async function CalendarPage({ searchParams }: CalendarPageProps) 
     if (typeof value === 'string') params.set(key, value);
   }
   const { platform, future } = calendarFilters(params);
-  return <>{tabs}<CalendarClientPage showcases={(await events).map(({id,name,start})=>({id,name,start}))} weekly={weekly} serverFacet={calendarFacet(resolvedSearchParams) || state.hadInvalidMonth} range={range} initialMonth={range ? currentMonth : state.month} initialPlatform={platform} initialFuture={range==='last30' ? false : future}
+  return <>{tabs}<CalendarClientPage releasesOnly={releasesOnly} showcases={await events} weekly={weekly} serverFacet={calendarFacet(resolvedSearchParams) || state.hadInvalidMonth} range={range} initialMonth={range ? currentMonth : state.month} initialPlatform={platform} initialFuture={range==='last30' ? false : future}
     initialSelection={eventSelection(params)} initialView={calendarView(resolvedSearchParams?.status)} initialMonthData={initialMonthData} today={today} currentMonth={currentMonth} /></>;
 }
