@@ -1261,7 +1261,7 @@ nav[aria-label="Discover"] .vg-tabs.lg\:hidden a[aria-current] {
 /* Menus match the site where the browser allows it. Other browsers, and every
    phone, keep their native picker. */
 @supports (appearance: base-select) {
-  @media (hover: hover) and (pointer: fine) {
+  @media (min-width: 1024px) and (hover: hover) and (pointer: fine) {
     select.vg-select, select.vg-select::picker(select) { appearance: base-select; }
     select.vg-select { display: flex; align-items: center; white-space: nowrap; overflow: hidden; }
     select.vg-select::picker-icon { display: none; }
