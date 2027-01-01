@@ -1097,8 +1097,9 @@ input.vg-select {
   html:not(.rail-pinned) .site-rail:has(:focus-visible):not([data-dismissed]) :is(.rail-wordmark > span,.rail-group a > span,.rail-label,.rail-pin) { opacity:1 }
 }
 @media (min-width:1024px) and (hover:hover) and (pointer:fine) {
-  .site-rail { transition:width 0s 120ms,box-shadow 0s 120ms }
-  .site-rail :is(.rail-wordmark > span,.rail-group a > span,.rail-label,.rail-pin) { transition:opacity 100ms ease-out }
+  /* Opens and closes as one slide. The rail is fixed and contained, so no page layout runs. */
+  .site-rail { transition:width 200ms var(--vg-ease-out) 200ms,box-shadow 200ms var(--vg-ease-out) 200ms }
+  .site-rail :is(.rail-wordmark > span,.rail-group a > span,.rail-label,.rail-pin) { transition:opacity 120ms ease-out 200ms }
   .rail-group a { transition:background-color 100ms ease,color 100ms ease }
   html:not(.rail-pinned) .site-rail:hover:not([data-dismissed]) { width:232px; box-shadow:0 0 0 1px var(--color-border),24px 0 48px rgb(0 0 0 / .35); transition-delay:150ms }
   html:not(.rail-pinned) .site-rail:hover:not([data-dismissed]) :is(.rail-wordmark > span,.rail-group a > span,.rail-label,.rail-pin) { opacity:1; transition-delay:170ms }
