@@ -1,6 +1,6 @@
 import { catalogueDrawbacks } from '../external/catalogue-credits.mjs';
 import { importMetadata } from '../external/import-metadata.mjs';
-import { canonicalProviderTitle } from '@/lib/utils/provider-title.mjs';
+import { canonicalProviderTitle, normalizeMixedTitle } from '@/lib/utils/provider-title.mjs';
 import { admissionFailure, confirmedIgdb, preserveRefreshEvidence } from '../external/catalogue-observation.mjs';
 import { steamListingIds, steamOffer } from "@/lib/external/steam-listing.mjs";
 /**
@@ -168,7 +168,7 @@ export async function ingestGame(options: IngestOptions): Promise<IngestResult> 
     } as IngestResult & { lowConfidence: true };
   }
 
-  const slug = slugify(bestMatch.name);
+  const slug = slugify(normalizeMixedTitle(bestMatch.name));
 
   // ── Block known-bad slugs from being re-ingested ──
   if (BLOCKED_SLUGS.has(slug) || isReviewedSoftware({ name: bestMatch.name, id: bestMatch.id, slug })) {

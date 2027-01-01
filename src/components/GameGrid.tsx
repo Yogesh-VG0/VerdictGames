@@ -1,7 +1,7 @@
 "use client";
 
 import type { RailCard } from "@/lib/ui/homepage-props";
-import { Fragment } from "react";
+import { Fragment, type ReactNode } from "react";
 import GameCard from "./GameCard";
 import { cn } from "@/lib/utils";
 
@@ -11,6 +11,8 @@ interface GameGridProps<T extends RailCard> {
   className?: string;
   describe?: (game: T) => string | undefined;
   prioritizeImages?: boolean;
+  /** Fills the places left in the last row. */
+  end?: ReactNode;
 }
 
 const colMap = {
@@ -26,6 +28,7 @@ export default function GameGrid<T extends RailCard>({
   className,
   describe,
   prioritizeImages = true,
+  end,
 }: GameGridProps<T>) {
   if (games.length === 0) {
     return (
@@ -47,6 +50,7 @@ export default function GameGrid<T extends RailCard>({
           </div>
         ) : <Fragment key={game.id}>{card}</Fragment>;
       })}
+      {end}
     </div>
   );
 }

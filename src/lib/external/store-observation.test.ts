@@ -52,6 +52,14 @@ describe('synthetic catalogue lifecycle', () => {
       websites:[123,456].map(id=>({url:'https://store.steampowered.com/app/'+id})) })).toBeNull();
   });
 
+  it('uses a current full Steam release over a stale community tag on the same day', () => {
+    const stale = { ...row, release_date:candidate.released, release_status:null, tags:['Early Access'] };
+    const read = (details: typeof store) => catalogueRelease(stale,candidate,123,details,null,now).fields;
+    expect(read(store)).toEqual({ release_date:candidate.released, release_status:'released' });
+    expect(read({ ...store, steam_appid: 999 })).not.toHaveProperty('release_status','released');
+    expect(read({ ...store, genres:[{id:'70',description:'Early Access'}] })).not.toHaveProperty('release_status','released');
+  });
+
   it('graduates an exact pair and prevents a later refresh from reverting the full date', () => {
     const initial = { ...row, release_status:null, tags:['Early Access'] };
     const { fields } = catalogueRelease(initial,candidate,123,store,null,now);

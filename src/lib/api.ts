@@ -159,6 +159,12 @@ export async function searchGames(
   return apiFetchOrThrow<PaginatedResponse<Game>>(buildSearchApiPath(filters), { credentials: "omit", headers: { "X-Verdict-Public": "discovery" }, signal: boundedClientSignal(signal) });
 }
 
+/** Up to six matches for a search box. Lowercase keeps one CDN entry per term. */
+export async function suggestGames(query: string, signal?: AbortSignal): Promise<Game[]> {
+  return apiFetchOrThrow<Game[]>('/api/search/suggest?' + new URLSearchParams({ q: query.trim().toLowerCase() }),
+    { credentials: "omit", headers: { "X-Verdict-Public": "discovery" }, signal: boundedClientSignal(signal) });
+}
+
 /** Get a single game by slug. Pass rawgId for RAWG-sourced links to avoid slug collisions. */
 export async function getGameBySlug(slug: string, rawgId?: number): Promise<Game | null> {
   const params = rawgId ? `?rawgId=${rawgId}` : "";
@@ -884,6 +890,8 @@ export interface RawgListGameItem {
 }
 
 export interface RawgListResponse {
+  /** Platforms with at least one game in this section, before the platform filter. */
+  platforms?: string[];
   fallbackOrder?: 'reviews' | 'browse';
   interestMetrics?: { additions: boolean; wantToPlay: boolean; distinct: boolean };
   notice?: string;

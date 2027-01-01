@@ -1,3 +1,4 @@
+import { retiredCollection } from '@/lib/utils/curatedLists';
 import { catalogueProjection } from './catalogue-projection';
 import type { GameRow } from '@/lib/supabase/types';
 import { completeDiscoverySources } from './complete-discovery-sources';
@@ -55,7 +56,7 @@ export async function loadCommunitySitemap() {
       return data ?? [];
     }),
   ]);
-  const listPages: MetadataRoute.Sitemap = lists.filter(list => /^[a-zA-Z0-9_-]{1,150}$/.test(list.slug)).map(list => ({
+  const listPages: MetadataRoute.Sitemap = lists.filter(list => /^[a-zA-Z0-9_-]{1,150}$/.test(list.slug) && !retiredCollection(list.slug)).map(list => ({
     url: `${SITE_URL}/lists/${list.slug}`, changeFrequency: 'weekly', priority: 0.7,
   }));
   const profilePages: MetadataRoute.Sitemap = profiles.filter(profile => /^[a-zA-Z0-9_-]{1,50}$/.test(profile.username))

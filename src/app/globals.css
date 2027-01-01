@@ -47,16 +47,17 @@
 
 /* ── Light Mode ── */
 .light {
-  --vg-bg: #f8fafc;
+  /* A tinted page behind white cards. Three clear steps replace near-white on white. */
+  --vg-bg: #e9ecf6;
   --vg-surface: #ffffff;
-  --vg-surface-2: #f1f5f9;
-  --vg-elevated: #e2e8f0;
-  --vg-border: rgba(0, 0, 0, 0.08);
-  --vg-border-hover: rgba(0, 0, 0, 0.16);
+  --vg-surface-2: #f0f2fa;
+  --vg-elevated: #dfe3f1;
+  --vg-border: rgb(38 44 92 / 0.14);
+  --vg-border-hover: rgb(38 44 92 / 0.28);
   --vg-accent: #6642c0;
   --vg-on-accent: #ffffff;
   --vg-accent-hover: #513394;
-  --vg-accent-soft: rgba(102, 66, 192, 0.08);
+  --vg-accent-soft: rgba(102, 66, 192, 0.1);
   --vg-accent-glow: rgba(102, 66, 192, 0.2);
   --vg-pixel-green: #116b33;
   --vg-pixel-cyan: #08647c;
@@ -1113,6 +1114,32 @@ input.vg-select {
   html:not(.rail-pinned) .rail-wordmark { display:none }
   html:not(.rail-pinned) .site-rail .rail-head .rail-pin { opacity:1 }
 }
+/* Light mode shows depth with a soft shadow. Dark mode uses lighter surfaces. */
+.light :is(.bg-surface.border, .bg-surface.rounded-2xl) { box-shadow:0 1px 2px rgb(38 44 92 / .06),0 6px 16px -8px rgb(38 44 92 / .18) }
+.light :is(.site-rail, #main-content ~ footer) { background:#f5f6fc }
+/* Calendar day strip: every day at once on a desktop, a swipe on a phone. */
+.vg-day-strip { display:grid; grid-template-columns:repeat(var(--days),minmax(44px,1fr)); gap:4px; overflow-x:auto; padding-block:2px 6px }
+.vg-day-strip button { display:grid; justify-items:center; gap:2px; min-height:68px; padding:7px 2px; border-radius:12px; border:1px solid transparent; color:var(--color-secondary); font-size:11px; line-height:14px }
+.vg-day-strip strong { font-size:16px; line-height:20px; font-weight:650; font-variant-numeric:tabular-nums }
+.vg-day-strip small { min-width:20px; height:18px; border-radius:9px; padding:0 5px; font-size:11px; line-height:18px; font-weight:700; text-align:center }
+.vg-day-strip button:disabled { opacity:.62 }
+.vg-day-strip button:not(:disabled) { background:var(--color-surface); border-color:var(--color-border); color:var(--color-foreground) }
+.vg-day-strip button:not(:disabled):hover { border-color:var(--color-accent) }
+.vg-day-strip button:not(:disabled) small:not(:empty) { background:color-mix(in srgb,var(--color-accent) 16%,transparent); color:var(--color-accent) }
+.vg-day-strip button[aria-current] { border-color:var(--color-accent) }
+.vg-day-strip button[aria-pressed=true] { background:var(--color-accent); border-color:var(--color-accent); color:var(--color-accent-foreground) }
+.vg-day-strip button[aria-pressed=true] small:not(:empty) { background:rgb(255 255 255 / .22); color:inherit }
+@media(min-width:1024px) { .vg-day-strip { grid-template-columns:repeat(var(--days),minmax(0,1fr)) } }
+/* Completes the last row of a game grid. Each range reads its own gap. */
+.vg-row-end { display:flex }
+@media(width < 640px){.vg-row-end{grid-column:span var(--end-2)}.vg-row-end[data-full~="2"]{display:none}}
+@media(640px <= width < 1024px){.vg-row-end{grid-column:span var(--end-3)}.vg-row-end[data-full~="3"]{display:none}}
+@media(1024px <= width < 1280px){.vg-row-end{grid-column:span var(--end-4)}.vg-row-end[data-full~="4"]{display:none}}
+@media(1280px <= width < 1440px){
+  html.rail-pinned .vg-row-end{grid-column:span var(--end-4)} html.rail-pinned .vg-row-end[data-full~="4"]{display:none}
+  html:not(.rail-pinned) .vg-row-end{grid-column:span var(--end-6)} html:not(.rail-pinned) .vg-row-end[data-full~="6"]{display:none}
+}
+@media(width >= 1440px){.vg-row-end{grid-column:span var(--end-6)}.vg-row-end[data-full~="6"]{display:none}}
 #main-content .vg-game-grid {
   display:grid; gap:12px; grid-template-columns:repeat(2,minmax(0,1fr));
 }

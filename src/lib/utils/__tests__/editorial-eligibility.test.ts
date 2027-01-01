@@ -32,7 +32,7 @@ describe('system collection eligibility', () => {
     ['cozy-games-to-unwind', ['Simulation'], ['Cozy']],
     ['best-action-rpgs', ['Action', 'RPG'], ['Action RPG']],
   ])('applies dated evidence and eligibility to %s', (slug, genres, tags) => {
-    const game = { ...base, genres, tags };
+    const game = { ...base, genres, tags, review_count: slug.startsWith('hidden-') ? 130 : 1300 };
     expect(editorialExclusion(slug, game, today)).toBeNull();
     expect(editorialExclusion(slug, { ...game, release_date: new Date(game.release_date) }, today)).toBeNull();
     expect(editorialExclusion(slug, { ...game, release_status: 'cancelled' }, today)).toBe('full release required');
@@ -94,7 +94,33 @@ describe('system collection eligibility', () => {
   it('keeps Dishonored out of open-world adventures when tagged for its open-ended missions', () => {
     const game = { ...base, title: 'Dishonored', slug: 'dishonored', tags: ['Open World', 'Story Rich'] };
     expect(editorialExclusion('top-open-world-adventures', game, today)).toBe('reviewed thematic mismatch');
-    expect(editorialExclusion('best-story-driven-adventures', game, today)).toBeNull();
+    expect(editorialExclusion('best-story-driven-adventures', { ...game, tags: ['Story Rich'], review_count: 1300 }, today)).toBeNull();
+  });
+
+  it('keeps theme strays out of the merged collections', () => {
+    const game = { ...base, review_count: 90_000 };
+    const reason = (slug: string, genres: string[], tags: string[]) => editorialExclusion(slug, { ...game, genres, tags }, today);
+    expect(reason('best-horror-games', ['Shooter'], ['Horror', 'Gore', 'Dark'])).toBeTruthy();
+    expect(reason('best-horror-games', ['Action', 'RPG'], ['Psychological Horror'])).toBeTruthy();
+    expect(reason('best-co-op-games', ['Action'], ['Online Co-Op', 'Open World'])).toBeTruthy();
+    expect(reason('best-strategy-games', ['Strategy', 'RPG'], ['Turn-Based Strategy'])).toBeTruthy();
+    expect(reason('best-platformers', ['Platformer'], ['Open World'])).toBeTruthy();
+  });
+
+  it('lets a core pick settle the theme and a stale Early Access tag, but never quality or visibility', () => {
+    const hades = { ...base, slug: 'hades', title: 'Hades', release_status: null, tags: ['Early Access'], review_count: 300_000, score: 97 };
+    const reason = (row = {}) => editorialExclusion('best-roguelikes-roguelites', { ...hades, ...row }, today);
+    expect(reason()).toBeNull();
+    expect(reason({ slug: 'another-game' })).toBe('full release required');
+    for (const row of [{ release_status: 'early_access' }, { release_status: 'cancelled' }, { release_date: '2027-05-01' },
+      { score: 60 }, { review_count: 3 }, { cover_image: null }]) expect(reason(row)).toBeTruthy();
+  });
+
+  it('weighs how many people rated a game before its raw score', () => {
+    const game = (id: string, score: number, review_count: number) => ({ id, slug: id, score, review_count, steam_app_id: 1 });
+    const order = (slug: string) => [game('small', 98, 400), game('huge', 95, 500_000), game('mid', 96, 30_000)]
+      .sort((a, b) => compareEditorialGames(slug, a, b)).map(row => row.id);
+    expect(order('sci-fi-epics')).toEqual(['huge', 'mid', 'small']);
   });
 });
 

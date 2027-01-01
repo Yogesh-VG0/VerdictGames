@@ -43,7 +43,7 @@ it('keeps release headings, hides unconfirmed games and opens previews on site',
     releaseDate: i === 0 ? '2026-12-25' : '', releaseStatus: 'upcoming',
   }));
   const html = renderToStaticMarkup(createElement(CalendarClientPage, {
-    initialMonth: '2026-12', currentMonth: '2026-12', today: '2026-12-24',
+    initialMonth: '2026-12', currentMonth: '2026-12', today: '2026-12-24', initialList: true,
     initialMonthData: { month: '2026-12', items, gxSource: 'empty', gxCount: 0, dbCount: 2 },
   }));
   expect(html.match(/<h[1-4]\b/g)).toEqual(['<h2','<h3','<h4']);
@@ -52,11 +52,34 @@ it('keeps release headings, hides unconfirmed games and opens previews on site',
   expect(html).toContain('href="/game/aurora"');
   expect(html).not.toContain('href="https://store.steampowered.com');
   const unconfirmed=renderToStaticMarkup(createElement(CalendarClientPage,{
-    initialMonth:'2026-12',currentMonth:'2026-12',today:'2026-12-24',initialView:'Unconfirmed',
+    initialMonth:'2026-12',currentMonth:'2026-12',today:'2026-12-24',initialView:'Unconfirmed',initialList:true,
     initialMonthData:{month:'2026-12',items:items.map(g=>({...g,calendarHasDetailPage:false})),gxSource:'empty',gxCount:2,dbCount:0}
   }));
   expect(unconfirmed).toContain('aria-controls="calendar-day-TBA"');
   expect(unconfirmed).toContain('Day to be announced');
   expect(unconfirmed).toContain('aria-haspopup="dialog"');
   expect(unconfirmed).not.toContain('href="https://store.steampowered.com');
+});
+
+it('shows dated posters first and marks the busy days', () => {
+  const game = (title: string, releaseDate: string): CalendarGame => ({
+    id: title, title, slug: title.toLowerCase(), platforms: ['PC'], genres: ['Action'], tags: [],
+    coverImage: '', headerImage: '', screenshots: [], developer: '', publisher: '', description: '',
+    score: 0, verdictLabel: 'COMING SOON', verdictSummary: '', pros: [], cons: [], reviewCount: 0,
+    monetization: 'Unknown', monetizationNotes: '', performanceNotes: '',
+    calendarHasDetailPage: true, releaseDate, releaseStatus: 'upcoming',
+  });
+  const html = renderToStaticMarkup(createElement(CalendarClientPage, {
+    initialMonth: '2026-12', currentMonth: '2026-12', today: '2026-12-24',
+    initialMonthData: { month: '2026-12', gxSource: 'empty', gxCount: 0, dbCount: 3,
+      items: [game('Later', '2026-12-30'), game('Aurora', '2026-12-25'), game('Breeze', '2026-12-25')] },
+  }));
+  const strip = html.split('aria-label="Choose a day"')[1];
+  expect(strip.match(/data-day="/g)).toHaveLength(31);
+  expect(strip).toContain('aria-label="Friday, December 25, 2 releases"');
+  expect(strip).toMatch(/data-day="2026-12-26"[^>]*disabled/);
+  expect(strip.indexOf('/game/aurora')).toBeLessThan(strip.indexOf('/game/later'));
+  // Three posters leave one, none, one or three places at two to six columns.
+  expect(html).toContain('data-full="3"');
+  expect(html).toContain('See January 2027');
 });

@@ -50,3 +50,11 @@ it('describes the composite ranking and keeps review facets out of the index', (
   const filtered = parseSearchPageState({ sort: 'catalogue-rank', minReviews: '1000' });
   expect(getSearchRobotsRule(filtered)).toBe('noindex,follow');
 });
+
+it('does not read a short title word inside a studio name as a match', async () => {
+  const { rankCatalogueMatches } = await import('@/lib/services/catalogue-search-ranking');
+  const row = (id: string, title: string, review_count: number) => ({ id, slug: id, title, review_count, steam_app_id: null, franchise: null,
+    cover_image: 'https://images.igdb.com/igdb/image/upload/t_cover_big/co1.jpg', release_date: '2022-02-25', score: 90, verdict_score: 90, confidence: 1 });
+  const rows = [row('a', 'Dark Souls: Artorias of the Abyss', 300), row('b', 'Elden Ring', 1_000_000)] as never[];
+  expect(rankCatalogueMatches(rows, 'fromsoftware').map((game: { title: string }) => game.title)[0]).toBe('Elden Ring');
+});

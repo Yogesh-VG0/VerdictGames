@@ -6,6 +6,7 @@ import { getListBySlug, getOwnedListBySlug } from "@/lib/api";
 import { useAuth } from '@/hooks/useAuth';
 import type { GameList } from "@/lib/types";
 import GameGrid from "@/components/GameGrid";
+import RowEnd from "@/components/RowEnd";
 import PixelBadge from "@/components/ui/PixelBadge";
 import PixelButton from "@/components/ui/PixelButton";
 import { Skeleton, GameGridSkeleton } from "@/components/ui/Skeleton";
@@ -110,7 +111,8 @@ export default function ListDetailClientPage({ slug, initialList, privateOwner }
       <h2 className="sr-only">Games in this list</h2>
       {list.isSystemManaged && list.games.length === 0 ? (
         <p className="py-8 text-sm text-secondary">This collection currently has no games with enough verified information to qualify.</p>
-      ) : <GameGrid games={list.games} columns={4} />}
+      ) : <GameGrid games={list.games} columns={4} className="vg-game-grid"
+        end={<RowEnd count={list.games.length} title="Want something different?" href="/lists" label="See all lists" />} />}
     </div>
   );
 }

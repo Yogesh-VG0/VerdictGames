@@ -1,3 +1,4 @@
+import { evidenceRank } from '@/lib/utils/ranking-evidence.mjs';
 import { savedChartTypes } from './saved-chart-types';
 import { eligibleForChart } from '../utils/chart-content.mjs';
 import { createHash } from 'node:crypto';
@@ -1668,9 +1669,11 @@ export async function fetchHomepageData(): Promise<HomepageData> {
     : resolveHomepageSection(heroResult, "hero rail", [] as Game[])).filter(game => game.headerImage);
   const trendingRaw = resolveHomepageSection(trendingPrimaryResult, "trending rail", [] as GameRow[]);
   const popularity = homeActivityPreview(trendingRaw.filter(row => eligibleForChart(row, types)), HOMEPAGE_RAIL_TARGET, Date.now());
-  const topRatedRaw = resolveHomepageSection(topRatedResult, "top rated rail", [] as Game[]);
+  // Order picks like the Top Rated chart. Sorting by score alone put small
+  // games with a few hundred reviews ahead of ones a million people rated.
+  const topRatedRaw = orderByEvidence(resolveHomepageSection(topRatedResult, "top rated rail", [] as Game[]));
   const newReleasesRaw = resolveHomepageSection(newReleasesResult, "new releases rail", [] as Game[]);
-  const recsRaw = resolveHomepageSection(recsResult, "recommendations rail", [] as Game[]);
+  const recsRaw = orderByEvidence(resolveHomepageSection(recsResult, "recommendations rail", [] as Game[]));
   const sectionResults: Record<string, PromiseSettledResult<unknown>> = {
     hero: heroResult, trending: trendingPrimaryResult, newReleases: newReleasesResult,
     topRated: topRatedResult, recommendations: recsResult,
@@ -1704,6 +1707,14 @@ export async function fetchHomepageData(): Promise<HomepageData> {
 
   finishSelection();
   return admitCataloguePayload({ hero, trending, topRated, newReleases, deals: [], recommendations }, sectionResults);
+}
+
+/** Verdict score weighed by how many people rated the game. */
+export function orderByEvidence(games: Game[]): Game[] {
+  const rank = (game: Game) => evidenceRank({ steam_app_id: game.steamAppId ?? null, steam_total_count: game.steamReviewCount ?? game.reviewCount,
+    review_count: game.reviewCount, verdict_score: game.verdictScore ?? game.score, slug: game.slug });
+  return games.map((game, index) => ({ game, index, rank: rank(game) }))
+    .sort((a, b) => b.rank - a.rank || a.index - b.index).map(({ game }) => game);
 }
 
 export function rotateHomepageOpening(games: Game[], now = Date.now()): Game[] {

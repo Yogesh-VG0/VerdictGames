@@ -62,7 +62,6 @@ import { useAuth } from "@/hooks/useAuth";
 import { validChartFilters } from "@/lib/utils/chart-filters.mjs";
 import { slugify } from "@/lib/utils/slugify";
 import RelatedContent from './RelatedContent';
-import { relatedDeveloperFor, sharedRelatedGameplay } from "@/lib/utils/related-gameplay";
 import { formatReleaseTiming, resolveReleaseTiming } from '@/lib/utils/release-timing';
 import { aWayOutDeveloper, valheimDeveloper } from '@/lib/utils/reviewed-game-metadata.mjs';
 import {
@@ -1688,22 +1687,13 @@ export default function GameDetailClientPage({
 
         {/* Observe a stable anchor even before related games have loaded. */}
         <div ref={relatedSection} data-related-anchor className="min-h-px">
-          {!!relatedQuery.data?.family.length && <RelatedContent key={slug} cards={relatedQuery.data.family} />}
+          {!!relatedQuery.data?.family.length && <RelatedContent key={slug} cards={relatedQuery.data.family} title={game.title} />}
           {relatedQuery.isError && !related && <PanelRetry label="Related games" retry={() => void relatedQuery.refetch()} />}
           <FadeInSection>
             {related && related.length > 0 && (
               <section className="mt-12 pt-8 border-t border-border">
                 <SectionHeader title="Similar Games" icon={<Target className="w-5 h-5" />} />
-                <GameGrid games={related} columns={4} className="vg-panel-grid max-md:flex max-md:snap-x max-md:overflow-x-auto max-md:pb-3 max-md:[&>*]:w-40 max-md:[&>*]:shrink-0 max-md:[&>*]:snap-start" prioritizeImages={false} describe={candidate => {
-                  if (game.franchise && candidate.franchise === game.franchise) return "Same franchise";
-                  const [gameplay] = sharedRelatedGameplay(game.tags, candidate.tags);
-                  if (gameplay) return `Shared gameplay tag · ${gameplay}`;
-                  const developer = ({ id, slug, developer, steamAppId }: Game) =>
-                    relatedDeveloperFor({ id, slug, developer, steam_app_id: steamAppId });
-                  if (game.developer && developer(candidate) === developer(game)) return "Same developer";
-                  const sharedGenre = game.genres.find(genre => candidate.genres.includes(genre));
-                  return sharedGenre ? `Shared genre · ${sharedGenre}` : "Similar gameplay";
-                }} />
+                <GameGrid games={related} columns={4} className="vg-panel-grid max-md:flex max-md:snap-x max-md:overflow-x-auto max-md:pb-3 max-md:[&>*]:w-40 max-md:[&>*]:shrink-0 max-md:[&>*]:snap-start" prioritizeImages={false} />
               </section>
             )}
           </FadeInSection>

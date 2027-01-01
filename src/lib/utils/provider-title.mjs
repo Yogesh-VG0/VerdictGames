@@ -18,7 +18,20 @@ export function yearSuffix(title) {
 // A year suffix separates two same-name provider entries. Drop it only when
 // the exact linked Steam app uses the plain name for this release.
 /** @param {string} title @param {string | null | undefined} released @param {{name?:string,type?:string} | null | undefined} steam */
+// Repair isolated lookalikes inside predominantly Latin words only.
+// Cyrillic words, including mixed-language titles, remain unchanged.
+export function normalizeMixedTitle(title) {
+  const visual = new Map([...('АВЕКМНОРСТХаеорсух')].map((v,i)=>[v,'ABEKMHOPCTXaeopcyx'[i]]));
+  return title.replace(/\p{L}+/gu, word => {
+    const chars = [...word];
+    const latin = chars.filter(c => /[a-z]/i.test(c)).length;
+    if (latin < 2 || latin !== chars.length - 1) return word;
+    return chars.map(c=>visual.get(c) ?? c).join('');
+  });
+}
+
 export function canonicalProviderTitle(title, released, steam) {
+  title = normalizeMixedTitle(title);
   const suffix = yearSuffix(title);
   if (!suffix || steam?.type !== 'game' || yearSuffix(steam.name) || !sameTitle(steam.name, suffix.title)) return title;
   return Number(String(released ?? '').slice(0, 4)) === suffix.year ? title : suffix.title;

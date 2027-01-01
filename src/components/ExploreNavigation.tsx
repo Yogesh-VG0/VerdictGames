@@ -44,7 +44,8 @@ function revealGroup(link: HTMLAnchorElement | null) {
 export function ExploreSidebar(scope:Scope) {
   const {sort,platform,activity,activeTab:type}=scope;
   const group=section(scope);
-  const currentGenre=new URLSearchParams(scope.activeHref?.split('?')[1]).get('genre')||'action';
+  const requestedGenre=new URLSearchParams(scope.activeHref?.split('?')[1]).get('genre')?.toLowerCase()||'action';
+  const currentGenre=requestedGenre==='rpg'?'role-playing-games-rpg':requestedGenre;
   const choices:[string,string,boolean][] = group==='Trending' ? [
     ['Rising',defaults.Trending,activity!=='popular'],['Most played','?sort=trending&activity=popular',activity==='popular']
   ] : group==='New Releases' ? [

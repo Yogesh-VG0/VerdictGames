@@ -34,7 +34,7 @@ const enableVercelObservability = Boolean(process.env.VERCEL || process.env.VERC
 // Phones tint the browser bar to match the page.
 export const viewport: Viewport = {
   themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#f8fafc" },
+    { media: "(prefers-color-scheme: light)", color: "#e9ecf6" },
     { media: "(prefers-color-scheme: dark)", color: "#08080b" },
   ],
 };

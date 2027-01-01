@@ -80,6 +80,7 @@ test('coverage treats missing and stale excerpts separately from successful runs
     }
     seen.push([lower,upper]);
     assert.deepEqual([reviewLower,reviewUpper],[lower,upper]);
+    assert.doesNotMatch(query,/ORDER BY game_id/i,'Allow hash aggregation without forcing a sorted range scan');
     assert.match(query,/inventory AS MATERIALIZED/);
     assert.match(query,/WHERE id BETWEEN \?::uuid AND \?::uuid AND steam_app_id>0/);
     assert.match(query,/JOIN inventory g ON g.id=c.game_id/);

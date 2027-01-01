@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { admissionFailure } from '../external/catalogue-observation.mjs';
 import { catalogueCredits } from '../external/catalogue-credits.mjs';
-import { canonicalProviderTitle, editionMarker, sameCompany } from './provider-title.mjs';
+import { normalizeMixedTitle, canonicalProviderTitle, editionMarker, sameCompany } from './provider-title.mjs';
 import { developerHubCredits, reviewedGameMetadata, reviewedPlatformGames, reviewedStoreDevelopers } from './reviewed-game-metadata.mjs';
 import { switchEditions } from './reviewed-nintendo-release.mjs';
 import { reviewedSpelling } from './catalogue-spelling.mjs';
@@ -64,4 +64,9 @@ describe('shared provider validation',()=>{
     expect(developerHubCredits(stardew)).toEqual(['ConcernedApe']);
     expect(reviewedGameMetadata({...stardew,developer:'Editor choice'}).developer).toBeUndefined();
   });
+});
+
+it('repairs isolated lookalikes without transliterating Cyrillic titles', () => {
+  expect(['MОUSE','Observеr','Marathon (Itсh)','StarСraft II: Legacy of the Void','ШХД: ЗИМА / ITS WINTER'].map(normalizeMixedTitle))
+    .toEqual(['MOUSE','Observer','Marathon (Itch)','StarCraft II: Legacy of the Void','ШХД: ЗИМА / ITS WINTER']);
 });

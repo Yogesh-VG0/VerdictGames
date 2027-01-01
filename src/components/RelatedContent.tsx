@@ -4,10 +4,11 @@ import {useState} from 'react';
 import Link from 'next/link';
 import CatalogueCardArtwork from './CatalogueCardArtwork';
 import {tabFor,type Relative} from '@/lib/utils/game-families';
+import RowEnd from './RowEnd';
 
 const groups=['Series','Editions','DLC and expansions'] as const;
 
-export default function RelatedContent({cards}:{cards:Relative[]}) {
+export default function RelatedContent({cards,title}:{cards:Relative[];title:string}) {
   const [choice,choose]=useState('');
   const [all,expand]=useState(false);
   const tabs=groups.map(label=>({label,items:cards.filter(c=>tabFor(c.kind)===label)})).filter(t=>t.items.length);
@@ -30,6 +31,8 @@ export default function RelatedContent({cards}:{cards:Relative[]}) {
           {c.slug?<Link href={'/game/'+c.slug} prefetch={false} className="block h-full hover:text-accent focus-visible:outline-offset-[-3px]">{content}</Link>:content}
         </li>;
       })}
+      {(all || current.items.length<=12) && <li className="contents max-md:hidden"><RowEnd count={current.items.length}
+        title="Looking for more?" href={'/search?q='+encodeURIComponent(title.split(/[:–—]/)[0].trim())} label="Search this series" /></li>}
     </ul>
     {current.items.length>12 && <button type="button" aria-expanded={all} className="min-h-11 px-3 text-sm font-bold text-accent" onClick={()=>expand(!all)}>{all?'Show fewer':'Show all'}</button>}
   </section>;

@@ -33,7 +33,7 @@ import { buildSeedHash, publishManagedList } from './lib/curated-publisher.mjs';
 import { nextRegularCuratedList, readCuratedCandidateWindow } from './lib/curated-candidate-window.mjs';
 import { chooseRegularCuratedPlacements, matchesReviewedEdition, reviewedCandidates, reviewedOrder, readAutomaticCuratedPlacements, readCuratedAppearanceCounts,
   refreshSharedCuratedCandidates } from './lib/shared-curated-candidates.mjs';
-import { ANNUAL_LIST_TARGET, annualReleaseTiming, compareEditorialGames, editorialAnticipation, editorialExclusion, EDITORIAL_GAME_COLUMNS, EDITORIAL_UPCOMING_SNAPSHOT_KEY, matchesEditorialAnticipation, selectEditorialIds } from "../src/lib/utils/editorial-eligibility.mjs";
+import { ANNUAL_LIST_TARGET, annualReleaseTiming, compareEditorialGames, editorialAnticipation, editorialExclusion, EDITORIAL_GAME_COLUMNS, EDITORIAL_UPCOMING_SNAPSHOT_KEY, matchesEditorialAnticipation, RETIRED_COLLECTIONS, selectEditorialIds } from "../src/lib/utils/editorial-eligibility.mjs";
 import { startRun, finishRun, acquireLock, releaseLock, isInfrastructureDbError } from './lib/scheduler-logger.mjs';
 import { connectDb, closeDb } from './lib/db-connect.mjs';
 import { isFreshSlot } from '../ops/maintenance-cron/slots.mjs';
@@ -113,7 +113,7 @@ const extraCollections = hosted && !requested && !preview &&
     },
   ] : [];
 
-const LIST_BLUEPRINTS = [
+const ALL_BLUEPRINTS = [
   ...extraCollections,
   // ── 1. Best Recent Single-Player RPGs ──
   // FIX: Require explicit single-player tags, exclude multiplayer-focused games
@@ -596,6 +596,8 @@ const LIST_BLUEPRINTS = [
     `,
   },
 ];
+// Merged collections keep their saved rows but are no longer refilled.
+const LIST_BLUEPRINTS = ALL_BLUEPRINTS.filter(({ slug }) => !Object.hasOwn(RETIRED_COLLECTIONS, slug));
 
 const CANONICAL_COUNTER_STRIKE_APPS = new Set([10, 80, 240, 730, 4465480]);
 const LEGACY_CANONICAL_APPS = new Set([4465480]);

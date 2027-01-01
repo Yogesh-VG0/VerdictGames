@@ -21,7 +21,8 @@ function titleSimilarity(query: string, title: string): number {
   }
   if (t.includes(q)) return 0.5 + Math.min(0.19, (q.length / t.length) * 0.19);
 
-  const matchingWords = qWords.filter(qw => tWords.some(tw => tw.includes(qw) || qw.includes(tw)));
+  // A short title word inside a longer query is chance: "of" sits in "fromsoftware".
+  const matchingWords = qWords.filter(qw => tWords.some(tw => tw.includes(qw) || tw.length > 3 && qw.includes(tw)));
   return matchingWords.length ? 0.1 + (matchingWords.length / qWords.length) * 0.3 : 0;
 }
 

@@ -57,7 +57,9 @@ export function parseExploreFilters(get: (key: string) => string | null, current
   };
   const requestedType = get('type') ?? '';
   const type = (EXPLORE_TYPES.has(requestedType) ? requestedType : 'best-of-year') as RawgListType;
-  const requestedGenre = get('genre') ?? '';
+  // Accept the plain name too. "rpg" used to fall back to Action in silence.
+  const genreName = (get('genre') ?? '').toLowerCase();
+  const requestedGenre = genreName === 'rpg' ? 'role-playing-games-rpg' : genreName;
   const requestedPlatform = get('platform') ?? '';
   return {
     type,

@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { usesCatalogueDocuments } from "@/lib/catalogue-navigation";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowLeftRight, Search, X } from "lucide-react";
-import { searchGames } from "@/lib/api";
+import { suggestGames } from "@/lib/api";
 import type { Game } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { GameSuggestion, exactTitlesFirst } from "@/components/GameSuggestion";
@@ -30,20 +30,20 @@ function GameSearchInput({ value, selectedTitle, onSelect, placeholder, inputId,
   }, [query]);
 
   // Detach immediately on edits and dismissal, even during the debounce.
-  // Steam Reviews requests the same public first page.
+  // Every search box shares these suggestions.
   const term = debouncedQuery.trim();
   const settled = query.trim() === term;
   const suggest = open && settled && term.length >= 2;
   const { data: results, isFetching, isError, refetch } = useQuery({
     queryKey: ["gameSuggestions", suggest ? term : null],
-    queryFn: ({ signal }) => searchGames({ query: term, page: 1 }, signal),
+    queryFn: ({ signal }) => suggestGames(term, signal),
     retry: false,
     enabled: suggest,
     staleTime: 30_000,
   });
   // Preserve relevance for partial matches, but prefer the title the player typed
   // over a more popular sequel. Keep the shared query cache in its original order.
-  const suggestions = suggest ? exactTitlesFirst(results?.items ?? [], query)
+  const suggestions = suggest ? exactTitlesFirst(results ?? [], query)
     .filter(game => game.slug !== other && !game.isPreview).slice(0, 6) : [];
   const active = position === "last" ? suggestions.length - 1 : position;
   const activeOptionId = open && suggestions[active] ? `${inputId}-option-${active}` : undefined;
@@ -107,7 +107,7 @@ function GameSearchInput({ value, selectedTitle, onSelect, placeholder, inputId,
       )}
       {open && query.trim().length >= 2 && (!settled || isFetching) && <p role="status" className="mt-2 text-xs text-secondary">Searching games…</p>}
       {suggest && isError && <p role="alert" className="mt-2 text-sm text-secondary">Search could not be loaded. <button onClick={() => refetch()} className="underline">Try again</button></p>}
-      {suggest && !isFetching && !isError && results && !suggestions.length && <p role="status" className="mt-2 text-sm text-secondary">{results.items.some(game => game.slug === other) ? "Already selected. Choose a different game." : "No matching games. Try another title."}</p>}
+      {suggest && !isFetching && !isError && results && !suggestions.length && <p role="status" className="mt-2 text-sm text-secondary">{results.some(game => game.slug === other) ? "Already selected. Choose a different game." : "No matching games. Try another title."}</p>}
       {open && suggestions.length > 0 && (
         <div id={`${inputId}-options`} role="listbox" aria-label={placeholder} className="relative sm:absolute sm:top-full mt-1 left-0 right-0 z-40 max-h-60 overflow-auto rounded-xl bg-surface border border-border shadow-2xl">
           {suggestions.map((g, index) => (

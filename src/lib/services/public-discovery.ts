@@ -315,7 +315,7 @@ export function browseFacets(games:Source[], rows:DirectoryRow[], day:string) {
     browse.push(offset);
     // The same admission as the Upcoming query, evaluated once for the index.
     if (game.release_date && game.release_date > day || hasUnreleasedStatus(game) || hasEarlyAccessSignal(game) ||
-        source.explore_early_access || reviewedPendingCatalogueReleases.some(entry => entry.slug === source.slug)) upcoming.push(offset);
+        (source.explore_early_access && !hasKnownFullRelease(game)) || reviewedPendingCatalogueReleases.some(entry => entry.slug === source.slug)) upcoming.push(offset);
     const date = game.release_date;
     if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(Date.parse(date)) ||
         new Date(date).toISOString().slice(0,10)!==date) return;
@@ -350,6 +350,18 @@ export async function catalogueTitleIds(query:string, state:SearchGamesState) {
   const allowed = await catalogueBrowseIds({...state,query:''});
   const byId = new Map(rows.map(row => [row.id as string,row.slug as string]));
   return matchTitles(allowed.map(id => ({id,slug:byId.get(id)!})),query).map(row => row.id);
+}
+
+/** Whether the words name a studio, so a title match alone would be incomplete. */
+export async function namesStudio(query:string) {
+  const words = query.normalize('NFKD').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+  if (words.length < 3) return false;
+  const {studios} = await readIndex();
+  // Without a directory the caller keeps the full database search.
+  return !studios || studios.some(({name}) => {
+    const studio = name.normalize('NFKD').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+    return studio.startsWith(words) || (' ' + studio).includes(' ' + words + ' ') || studio.replaceAll(' ','') === words.replaceAll(' ','');
+  });
 }
 
 export async function catalogueBrowseIds(state:SearchGamesState) {
