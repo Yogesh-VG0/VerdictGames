@@ -32,7 +32,7 @@ export default function SiteRail() {
   return <nav aria-label="Primary navigation" className="site-rail">
     <div className="flex items-center justify-between">
       <Link href="/" prefetch={false} aria-label="Verdict.games home" className="rail-wordmark flex items-center gap-2 font-bold tracking-tight">
-        <SafeImage src="/icon-192.png" width={32} height={32} unoptimized loading="eager" alt="Verdict Games" />
+        <SafeImage src="/logo-88.webp" width={32} height={32} unoptimized loading="eager" alt="Verdict Games" />
         <span>Verdict<span className="text-accent">.games</span></span>
       </Link>
       <button type="button" aria-label="Toggle sidebar" title="Toggle sidebar" className="grid size-11 place-items-center rounded-xl hover:bg-surface-2"

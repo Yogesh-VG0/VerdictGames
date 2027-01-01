@@ -44,9 +44,9 @@ export function GameCardSkeleton() {
 /** Horizontal scroll skeleton matching the HorizontalScroll + GameCard layout. */
 export function HorizontalScrollSkeleton({ count = 6 }: { count?: number }) {
   return (
-    <div className="flex gap-4 overflow-hidden">
+    <div className="vg-rail flex gap-4 overflow-hidden">
       {Array.from({ length: count }).map((_, i) => (
-        <div key={i} className="shrink-0 w-44 sm:w-52 md:w-56 lg:w-60">
+        <div key={i} className="shrink-0 vg-rail-card">
           <div className="rounded-2xl border border-border bg-surface overflow-hidden">
             <Skeleton className="aspect-[3/4] w-full" />
             <div className="p-3.5 space-y-2">

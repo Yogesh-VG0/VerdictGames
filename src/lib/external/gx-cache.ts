@@ -162,7 +162,13 @@ export async function gxFetchWithCache<T>(
   return result;
 }
 
-async function readGXFeed<T>(feedKey: FeedKey, liveFetcher: () => Promise<T>, staleTtlMs: number,
+export async function savedGXFeed<T>(feedKey: 'deals' | 'top_games', ttl: number, accept: (payload: unknown) => boolean): Promise<T> {
+  const saved = await readGXFeed<T>(feedKey, null, ttl, accept);
+  if (saved.source !== 'cache') throw new Error('No fresh saved feed');
+  return saved.data;
+}
+
+async function readGXFeed<T>(feedKey: FeedKey, liveFetcher: (() => Promise<T>) | null, staleTtlMs: number,
   acceptPayload: (payload: unknown) => boolean): Promise<FeedResponse<T>> {
   const cacheTable = hasServerSupabaseEnv()
     ? getServerSupabase().from("gx_cache")
@@ -189,6 +195,8 @@ async function readGXFeed<T>(feedKey: FeedKey, liveFetcher: () => Promise<T>, st
     }
   }
 
+  // Server-rendered feeds stop here. The existing client API owns any refresh.
+  if (!liveFetcher) throw new Error('Saved feed expired');
   let liveData: T;
   try {
     liveData = await boundedHomepageRead(3500, () => measureHomepagePhase('provider_fetch', liveFetcher));

@@ -54,7 +54,7 @@ export default function HorizontalScroll({
       <div
         ref={scrollRef}
         className={cn(
-          "overflow-x-auto no-scrollbar motion-safe:scroll-smooth",
+          "vg-rail overflow-x-auto no-scrollbar motion-safe:scroll-smooth",
           snap && "snap-x snap-mandatory"
         )}
       >

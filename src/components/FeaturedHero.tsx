@@ -1,7 +1,7 @@
 "use client";
 
 import CatalogueCardDestination from "@/components/CatalogueCardDestination";
-import { motion } from "framer-motion";
+import { m as motion } from "framer-motion";
 import { Game } from "@/lib/types";
 import { getStableYear } from "@/lib/utils";
 import VerdictBadge from "@/components/ui/VerdictBadge";

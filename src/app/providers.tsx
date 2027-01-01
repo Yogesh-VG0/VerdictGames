@@ -10,7 +10,9 @@ import { replaceAuthPage } from '@/lib/catalogue-navigation';
 import { useEffect, useLayoutEffect, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import NavigationProgress from '@/components/NavigationProgress';
-import { MotionConfig } from 'framer-motion';
+import { LazyMotion, MotionConfig } from 'framer-motion';
+
+const motionFeatures = () => import('@/lib/motion-features').then(loaded => loaded.default);
 
 function ScrollToTop() {
   const pathname = usePathname();
@@ -101,6 +103,7 @@ export default function Providers({ children }: { children: React.ReactNode }) {
 
   return (
     <QueryClientProvider client={queryClient}>
+      <LazyMotion features={motionFeatures}>
       <MotionConfig reducedMotion="user" transition={{ duration: 0.18, ease: [0.23, 1, 0.32, 1] }}>
       <ThemeProvider>
         <AuthProvider>
@@ -116,6 +119,7 @@ export default function Providers({ children }: { children: React.ReactNode }) {
         </AuthProvider>
       </ThemeProvider>
       </MotionConfig>
+      </LazyMotion>
     </QueryClientProvider>
   );
 }

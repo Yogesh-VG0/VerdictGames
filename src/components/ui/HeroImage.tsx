@@ -77,7 +77,7 @@ function HeroImageContent({
       sizes={sizes}
       preload={!compact && priority && !eager && !revealAfterDecode && !useAlternate}
       loading={background ? "lazy" : compact || eager || revealAfterDecode ? "eager" : undefined}
-      fetchPriority={background ? "low" : compact || eager ? "high" : undefined}
+      fetchPriority={background ? "low" : compact || eager || priority ? "high" : undefined}
       loader={cloudinary ? cloudinaryHeroImageLoader
         : activeSrc.startsWith('https://images.igdb.com/') && isProviderHeroArtwork(activeSrc) ? igdbHeroImageLoader : undefined}
       unoptimized={cloudinary ? false : undefined}

@@ -62,7 +62,7 @@ export default async function DevelopersPage({ searchParams }: Props) {
       </div>
       {entries.length ? (
         <ul className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
-          {entries.map(studio => (
+          {entries.map((studio, index) => (
             <li key={studio.slug} className="min-w-0">
               <Link href={'/developers/' + studio.slug} prefetch={false}
                 className="group block h-full space-y-4 rounded-2xl border border-border bg-surface p-4 hover:border-accent/60 focus-visible:outline-accent">
@@ -75,7 +75,7 @@ export default async function DevelopersPage({ searchParams }: Props) {
                   {studio.highlights.map(slug=>{
                     const game=covers.get(slug);
                     return game?<div key={slug} className="overflow-hidden rounded-lg" title={game.title}>
-                      <CatalogueCardArtwork layout="portrait" image={game.cover_image} wideArt={game.header_image} title={game.title} belowHero sizes="108px" />
+                      <CatalogueCardArtwork layout="portrait" image={game.cover_image} wideArt={game.header_image} title={game.title} priority={index === 0} belowHero={index > 0} sizes="108px" />
                     </div>:null;
                   })}
                 </div>:<p className="truncate text-sm text-secondary">{studio.sample}</p>}

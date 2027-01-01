@@ -28,6 +28,7 @@ import { formatReleaseTiming, resolveReleaseTiming } from '@/lib/utils/release-t
 
 
 function formatNumber(n: number): string {
+  if (n >= 999_950) return `${(n / 1_000_000).toFixed(1)}M`;
   if (n >= 1000) return `${(n / 1000).toFixed(1)}K`;
   return String(n);
 }
@@ -205,6 +206,17 @@ export default function ExplorePage({ initialDay, initialData, initialKey = '', 
     ? <span id={id} className="flex-1 text-sm text-secondary">{data?.fallbackOrder === 'reviews' ? 'Review count' : 'Library additions'}</span>
     : <SortDropdown id={id} className={className} selected={selectedSort ? sort : ''}
     onChange={value => updateFilters({ sort: value })} options={selectedSort ? [...sorts] : [{ value: '', label: 'Choose order' }, ...sorts]} />;
+  const upcomingSwitches = (className: string) => activeTab === 'best-of-year' && (
+    <div className={cn('flex-wrap items-center gap-x-5', className)}>
+      {([['Confirmed dates', confirmed, 'confirmed'], ['Early Access', earlyAccess, 'with-early-access']] as const).map(([label, checked, value]) =>
+        <label key={value} className="inline-flex min-h-11 cursor-pointer items-center gap-2 text-sm">
+          <input type="checkbox" role="switch" checked={checked}
+            onChange={event => updateFilters({ sort: event.target.checked ? value : 'default' })}
+            className="h-6 w-11 cursor-pointer appearance-none rounded-full border border-control-border bg-surface-2 p-0.5 before:block before:size-[18px] before:rounded-full before:bg-foreground checked:bg-accent checked:before:translate-x-5 checked:before:bg-accent-foreground focus-visible:outline-2 focus-visible:outline-accent" />
+          {label}
+        </label>)}
+    </div>
+  );
 
   return (
     <div className="max-w-[1400px] mx-auto px-4 sm:px-6 py-2.5 sm:py-6 space-y-2.5 sm:space-y-4 overflow-x-clip">
@@ -239,14 +251,7 @@ export default function ExplorePage({ initialDay, initialData, initialKey = '', 
           <h2 className="sr-only">Filters</h2>
           <div hidden={activeTab === 'all-time' && sort === 'rating'} className="grid gap-2"><span className="text-xs text-secondary">{confirmed || earlyAccess ? "Order" : <label htmlFor="explore-sort">Sort</label>}</span>{sortControl('explore-sort')}</div>
           <LayoutToggle compact={compact} onChange={setCompact} />
-      {activeTab === 'best-of-year' && !confirmed && (
-        <label className="inline-flex min-h-11 cursor-pointer items-center gap-2 text-sm">
-          <input type="checkbox" checked={earlyAccess}
-            onChange={event => updateFilters({ sort: event.target.checked ? 'with-early-access' : 'default' })}
-            role="switch" className="h-6 w-11 cursor-pointer appearance-none rounded-full border border-control-border bg-surface-2 p-0.5 before:block before:size-[18px] before:rounded-full before:bg-foreground checked:bg-accent checked:before:translate-x-5 checked:before:bg-accent-foreground focus-visible:outline-2 focus-visible:outline-accent" />
-          Include Early Access
-        </label>
-      )}
+          {upcomingSwitches('inline-flex')}
         </>}
         toolbar={<>
           {!(confirmed || earlyAccess) && <label htmlFor="explore-sort-bar" className="sr-only">Sort</label>}
@@ -264,14 +269,7 @@ export default function ExplorePage({ initialDay, initialData, initialKey = '', 
         {filterCount > 0 && <button type="button" className="hidden h-11 lg:block px-3 text-sm text-accent underline" onClick={() => choose(defaults)}>Clear all</button>}
       </div>
       </DiscoverySidebar>
-      {activeTab === 'best-of-year' && !confirmed && (
-        <label className="inline-flex lg:hidden min-h-11 cursor-pointer items-center gap-2 text-sm">
-          <input type="checkbox" checked={earlyAccess}
-            onChange={event => updateFilters({ sort: event.target.checked ? 'with-early-access' : 'default' })}
-            role="switch" className="h-6 w-11 cursor-pointer appearance-none rounded-full border border-control-border bg-surface-2 p-0.5 before:block before:size-[18px] before:rounded-full before:bg-foreground checked:bg-accent checked:before:translate-x-5 checked:before:bg-accent-foreground focus-visible:outline-2 focus-visible:outline-accent" />
-          Include Early Access
-        </label>
-      )}
+      {upcomingSwitches('flex lg:hidden')}
       <div className="hidden items-center justify-between gap-4 lg:flex">
         <p className="text-sm tabular-nums text-secondary">{data && !isPending && data.items.length > 0 && data.count > PAGE_SIZE
           ? `${offset + 1}–${offset + data.items.length} of ${total}` : total}</p>

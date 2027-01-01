@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, useSyncExternalStore, type PointerEvent } from "react";
 import CatalogueCardDestination from "@/components/CatalogueCardDestination";
-import { motion, useSpring, useTransform } from "framer-motion";
+import { m as motion, useSpring, useTransform } from "framer-motion";
 import { ArrowRight, ChevronLeft, ChevronRight, Pause, Play } from "lucide-react";
 import HeroImage from "@/components/ui/HeroImage";
 import SafeImage from "@/components/ui/SafeImage";

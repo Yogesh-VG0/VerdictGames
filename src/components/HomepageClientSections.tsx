@@ -37,7 +37,7 @@ interface HomepageClientSectionsProps {
   shownGameSlugs: string;
 }
 
-const CARD_WIDTH = "shrink-0 w-44 sm:w-52 md:w-56 lg:w-[calc((100%-3rem)/4)] min-[1440px]:w-[calc((100%-5rem)/6)]";
+const CARD_WIDTH = "shrink-0 vg-rail-card";
 
 const DISCOVER_TABS: { label: string; value: DiscoverTab; icon: ReactNode }[] = [
   { label: "New Releases", value: "new", icon: <Sparkles className="w-4 h-4" /> },

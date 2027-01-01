@@ -4,7 +4,7 @@ import { finishAuthNavigation, openDynamicPage } from '@/lib/catalogue-navigatio
 import Link from "next/link";
 import { useRef, useState, useEffect, useCallback, useSyncExternalStore, type KeyboardEvent as ReactKbEvent } from "react";
 import { useRouter, usePathname } from "next/navigation";
-import { motion, AnimatePresence, useReducedMotion } from "framer-motion";
+import { m as motion, AnimatePresence, useReducedMotion } from "framer-motion";
 import {
   Home, Search, Flame, Sparkles, CalendarDays, Tag, Gift,
   Star, List, User, BookOpen, Settings, Scale, Newspaper, Building2,
@@ -297,7 +297,7 @@ export default function NavbarTop() {
         <div className="flex items-center justify-between px-2 min-[360px]:px-4 h-14">
           <Link href="/" aria-label="Verdict.games home" prefetch={false} className="flex min-w-0 items-center gap-1 min-[360px]:gap-2.5 group">
             <SafeImage
-              src="/icon-192.png"
+              src="/logo-88.webp"
               unoptimized
               alt="Verdict Games"
               width={44}

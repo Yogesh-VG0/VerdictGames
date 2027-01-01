@@ -544,7 +544,7 @@ export default function ReviewsPage() {
               </p>
               <div className="flex flex-col sm:flex-row justify-center gap-3 pt-2">
                 <Link prefetch={false}
-                  href="/search?sort=trending"
+                  href="/explore?sort=trending"
                   className="inline-flex items-center justify-center gap-2 px-6 py-3 text-sm font-semibold text-accent-foreground bg-accent rounded-xl hover:bg-action-hover transition-colors"
                 >
                   Review a Trending Game

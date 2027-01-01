@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { motion } from "framer-motion";
+import { m as motion } from "framer-motion";
 import { ExternalLink } from "lucide-react";
 import { OrientedCardImage } from "@/components/CatalogueCardArtwork";
 import type { GXDeal } from "@/lib/types";

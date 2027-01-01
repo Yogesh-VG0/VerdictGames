@@ -1186,3 +1186,34 @@ nav[aria-label="Discover"] .vg-tabs.lg\:hidden a[aria-current] {
   .rail-group a {min-height:34px}
   .rail-group .rail-label {margin:7px 12px 1px}
 }
+
+/* Home rows line up with the Browse grid: 4 cards, then 6. Measure the visible
+   row. A percentage would measure the scrolling track, which grows to fit its
+   own cards and turns them into full-width posters. */
+.vg-rail {container-type:inline-size}
+.vg-rail-card {width:11rem}
+@media(min-width:640px) {.vg-rail-card {width:13rem}}
+@media(min-width:768px) {.vg-rail-card {width:14rem}}
+@media(min-width:1024px) {.vg-rail-card {width:calc((100cqi - 3rem) / 4)}}
+@media(min-width:1440px) {.vg-rail-card {width:calc((100cqi - 5rem) / 6)}}
+
+/* Discover has at most three menus, so let their labels show in full. */
+@media(min-width:1024px) {
+  .explore-wide .discovery-controls :is(#explore-sort,#explore-platform,#explore-year) {width:auto;max-width:260px}
+}
+
+/* Deals, Free and Subscriptions: one compact menu block on phones. */
+@media(max-width:1023px) {
+  .feed-controls {display:grid;grid-template-columns:1fr 1fr;align-items:center}
+  .feed-controls > label {font-size:0;line-height:0;gap:0}
+  .feed-controls select {width:100%;font-size:14px;line-height:1.4}
+  .feed-controls > label:nth-of-type(3) {grid-column:1 / -1}
+}
+
+@media (min-width:1024px) {
+  .site-rail {overscroll-behavior:contain;scroll-padding-block:12px}
+  .site-rail :is(a,button):focus-visible {outline:2px solid var(--color-accent);outline-offset:-2px}
+}
+@media (min-width:1024px) and (any-pointer:coarse) {
+  .rail-group a {min-height:44px}
+}

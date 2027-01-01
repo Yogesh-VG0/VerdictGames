@@ -44,7 +44,6 @@ function revealGroup(link: HTMLAnchorElement | null) {
 export function ExploreSidebar(scope:Scope) {
   const {sort,platform,activity,activeTab:type}=scope;
   const group=section(scope);
-  const confirmed=sort==='confirmed';
   const currentGenre=new URLSearchParams(scope.activeHref?.split('?')[1]).get('genre')||'action';
   const choices:[string,string,boolean][] = group==='Trending' ? [
     ['Rising',defaults.Trending,activity!=='popular'],['Most played','?sort=trending&activity=popular',activity==='popular']
@@ -74,10 +73,6 @@ export function ExploreSidebar(scope:Scope) {
         </Link>;
       })}
     </div>
-    {type==='best-of-year' && <Link prefetch={false} scroll={false} role="switch" aria-checked={confirmed}
-      className="inline-flex min-h-11 items-center gap-2 text-sm" href={url(defaults['Coming Soon']+(confirmed?'':'&sort=confirmed'))}>
-      <span aria-hidden="true" className={'rounded-full p-1 w-10 '+(confirmed?'bg-accent':'bg-surface-2')}><span className={'block size-4 rounded-full bg-foreground '+(confirmed?'translate-x-4':'')}/></span>
-      Confirmed dates only</Link>}
   </nav>;
 }
 

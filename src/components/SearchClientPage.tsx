@@ -13,7 +13,7 @@ import { Suspense, use, useState, useEffect, useCallback, useMemo, useRef, useSy
 import Pagination, { PageLink } from "./ui/Pagination";
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
-import { motion, AnimatePresence } from "framer-motion";
+import { m as motion, AnimatePresence } from "framer-motion";
 import { Calendar, Clock, ExternalLink, Flame, Gamepad2, Gift, RotateCcw, Search as SearchIcon, Sparkles, Tag, Trophy } from "lucide-react";
 
 import GameGrid from "@/components/GameGrid";
@@ -552,7 +552,7 @@ function SearchClientPageContent({
       {page > 2 && previousDiscoveryPage && <PageLink className={RESET_FILTERS_BUTTON_CLASS}
         href={gamePageHref(previousDiscoveryPage.page, previousDiscoveryPage.after)} rel="prev"
         onNavigate={() => moveDiscoveryPage(previousDiscoveryPage.page, previousDiscoveryPage.after)}>Previous</PageLink>}
-      <span aria-current="page" className="text-sm tabular-nums">Page {page}</span>
+      <span aria-current="page" className="text-sm tabular-nums">Page {page}{data?.totalIsExact && totalPages >= page ? ` of ${totalPages}` : ''}</span>
       {nextCursor && <PageLink className={RESET_FILTERS_BUTTON_CLASS} rel="next" href={gamePageHref(page + 1, nextCursor)} onNavigate={() => {
         const nextPath = buildSearchApiPath({ ...filters, page: page + 1, after: nextCursor });
         setPreviousDiscoveryPages(previous => {
@@ -906,7 +906,7 @@ function SearchClientPageContent({
               {data?.notice && <p role="status" className="mb-4 text-sm text-secondary">{data.notice}</p>}
               <div className={cn("mb-2 flex-wrap items-center gap-2 lg:mb-4 lg:flex", explore && totalLabel && !isResultsRefreshing ? "hidden" : "flex")}>
                 <p className="text-xs tabular-nums text-secondary">
-                  {discovery ? `${totalCount.toLocaleString('en-US')} matching game${totalCount === 1 ? '' : 's'}${data?.totalIsExact ? '' : ' in this selection'}` :
+                  {discovery && !data?.totalIsExact ? `${totalCount.toLocaleString('en-US')} matching game${totalCount === 1 ? '' : 's'}${data?.totalIsExact ? '' : ' in this selection'}` :
                     `${(page - 1) * (data?.pageSize ?? 24) + 1}–${Math.min(page * (data?.pageSize ?? 24), totalCount)} of ${totalCount.toLocaleString('en-US')} game${totalCount !== 1 ? 's' : ''}${data?.totalIsExact === false ? ' in this selection' : ''}`}
                 </p>
                 {isResultsRefreshing && (
@@ -1133,7 +1133,7 @@ function SearchClientPageContent({
                         animate={{ opacity: 1, y: 0 }}
                         transition={{ delay: Math.min(index * 0.03, 0.5), duration: 0.4 }}
                       >
-                        <div className="flex flex-col group rounded-2xl border border-border bg-surface overflow-hidden card-shimmer hover:border-pixel-green/30 hover:shadow-lg transition-all duration-300">
+                        <div className="flex h-full flex-col group rounded-2xl border border-border bg-surface overflow-hidden card-shimmer hover:border-pixel-green/30 hover:shadow-lg transition-all duration-300">
                           {gameHref ? (
                             <Link prefetch={false} href={gameHref} className="block">
                               {artwork}
@@ -1147,9 +1147,11 @@ function SearchClientPageContent({
                                 </h3>
                               </Link>
                             ) : (
-                              <h3 className="text-sm font-semibold text-foreground leading-tight line-clamp-1 group-hover:text-pixel-green transition-colors">
-                                {game.title}
-                              </h3>
+                              <div className="flex min-h-11 min-w-0 items-center">
+                                <h3 className="text-sm font-semibold text-foreground leading-tight line-clamp-1 group-hover:text-pixel-green transition-colors">
+                                  {game.title}
+                                </h3>
+                              </div>
                             )}
                             <span className="text-[10px] text-tertiary font-medium truncate min-h-[16px]">
                               {game.genres.slice(0, 2).join(" · ") || "\u00A0"}
@@ -1228,11 +1230,11 @@ function SearchClientPageContent({
                               className="text-[10px] font-bold text-white backdrop-blur-md px-2 py-0.5 rounded-lg border border-white/10"
                               style={{ backgroundColor: game.serviceColor ? `${game.serviceColor}CC` : "rgba(139,92,246,0.8)" }}
                             >
-                              {game.serviceName}
+                              {shortService(game.serviceName)}
                             </span>
                           </div>
                         )}
-                        {game.serviceTag && (
+                        {game.serviceTag && game.serviceTag !== game.serviceName && (
                           <div className="absolute top-2.5 right-2.5">
                             <span className="text-[10px] font-bold text-white bg-black/50 backdrop-blur-md px-2 py-0.5 rounded-lg border border-white/10">
                               {game.serviceTag}
@@ -1249,7 +1251,7 @@ function SearchClientPageContent({
                         animate={{ opacity: 1, y: 0 }}
                         transition={{ delay: Math.min(index * 0.03, 0.5), duration: 0.4 }}
                       >
-                        <div className="flex flex-col group rounded-2xl border border-border bg-surface overflow-hidden card-shimmer hover:border-accent/30 hover:shadow-lg transition-all duration-300">
+                        <div className="flex h-full flex-col group rounded-2xl border border-border bg-surface overflow-hidden card-shimmer hover:border-accent/30 hover:shadow-lg transition-all duration-300">
                           {gameHref ? (
                             <Link prefetch={false} href={gameHref} className="block">
                               {artwork}
@@ -1263,9 +1265,11 @@ function SearchClientPageContent({
                                 </h3>
                               </Link>
                             ) : (
-                              <h3 className="text-sm font-semibold text-foreground leading-tight line-clamp-1 group-hover:text-accent transition-colors">
-                                {game.title}
-                              </h3>
+                              <div className="flex min-h-11 min-w-0 items-center">
+                                <h3 className="text-sm font-semibold text-foreground leading-tight line-clamp-1 group-hover:text-accent transition-colors">
+                                  {game.title}
+                                </h3>
+                              </div>
                             )}
                             <span className="text-[10px] text-tertiary font-medium truncate min-h-[16px]">
                               {game.genres.slice(0, 2).join(" · ") || "\u00A0"}
@@ -1276,13 +1280,13 @@ function SearchClientPageContent({
                                 target="_blank"
                                 rel="noopener noreferrer"
                                 className={cn(
-                                  "mt-auto flex min-h-11 items-center justify-center gap-1.5 w-full px-3 py-2 rounded-xl text-xs font-bold transition-all duration-200",
+                                  "mt-auto flex min-h-11 items-center justify-center gap-1.5 w-full px-1 py-2 rounded-xl text-xs font-bold transition-all duration-200",
                                   "bg-accent/15 text-accent border border-accent/20",
                                   "hover:bg-accent hover:text-white hover:border-accent"
                                 )}
                               >
                                 <ExternalLink className="w-3 h-3" />
-                                View on {game.serviceName || game.serviceTag || 'store'}
+                                View on {shortService(game.serviceName || game.serviceTag || 'store')}
                               </a>
                             )}
                           </div>
@@ -1316,6 +1320,9 @@ function SearchClientPageContent({
   );
 }
 
+
+// Two badges and a button label must fit a phone-width card.
+const shortService = (name: string) => name.replace(/^PlayStation Plus$/, 'PS Plus');
 
 function FeedGrid({total,children}:{total:number;children:(offset:number)=>React.ReactNode}) {
   const [requested,setPage]=useState(1);
