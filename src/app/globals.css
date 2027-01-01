@@ -1042,7 +1042,7 @@ input.vg-select {
   .discovery-sidebar { padding: 1rem; }
 }
 @media (prefers-reduced-motion: no-preference) {
-  [data-slot="gradient-text"][data-visible] > span { background-size: 200% auto; animation: verdict-heading 1.6s ease-in-out; }
+  [data-slot="gradient-text"][data-visible] > span { background-size: 200% auto; animation: verdict-heading 3s ease-in-out; }
 }
 @keyframes verdict-heading {
   0%, 100% { background-position: 0% center; }
