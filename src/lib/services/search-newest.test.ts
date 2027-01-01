@@ -82,3 +82,22 @@ describe('Newest release-date eligibility',()=>{
   expect(state.filters.some(filter=>filter[0]==='contains' && JSON.stringify(filter).includes('PC'))).toBe(false);
  });
 });
+
+it('keeps eligibility predicates without sorting ID-scoped upcoming batches',async()=>{
+ vi.stubEnv('VERDICT_SUPABASE_DISCOVERY','1');
+ vi.doMock('./homepage-isr',()=>({verifiedVercelHome:()=>true}));
+ vi.doMock('./public-discovery',()=>({upcomingCandidateIds:async()=>['console-launch']}));
+ vi.doMock('./upcoming-search',()=>({loadUpcomingSearch:async(_:unknown,pool:Promise<unknown>)=>{
+  await pool;return {items:[],page:1,total:0};
+ }}));
+ try {
+  state.filters=[];
+  state.rows=[{...launch,release_status:'upcoming',release_date:'2030-01-02',explore_primary_safe:true}];
+  await loadSearchResults({...request,sort:'upcoming'});
+  expect(state.filters.some(([method,value])=>method==='or'&&String(value).includes('release_date.gt.'))).toBe(true);
+  expect(state.filters.some(([method])=>method==='order')).toBe(false);
+ } finally {
+  vi.unstubAllEnvs();
+  for (const name of ['./homepage-isr','./public-discovery','./upcoming-search']) vi.doUnmock(name);
+ }
+});

@@ -344,7 +344,7 @@ export function admitsFullRefresh(attempts, capacity=hasOptionalMaintenanceFetch
 
 // A full lookup may no longer fit while later exact-ID compact reads still do.
 // Never skip a provider guard unless this game already has its exact batch result.
-export function refreshAdmission({compact, observationsOnly=false, rotationEvidence, igdbId, attempts, expired},
+export function refreshAdmission({compact, observationsOnly=false, rotationEvidence, heldEdition=false, igdbId, attempts, expired},
   capacity=hasOptionalMaintenanceFetchCapacity) {
   const rotating=rotationEvidence instanceof Map;
   if (!rotating) return admitsFullRefresh(attempts,capacity) ? 'run' : 'stop';
@@ -358,7 +358,7 @@ export function refreshAdmission({compact, observationsOnly=false, rotationEvide
     ? capacity('https://api.rawg.io',2*attempts)
     : admitsFullRefresh(attempts,capacity))) return 'deferFull';
   const id=Number(igdbId);
-  if (!(Number.isSafeInteger(id) && id>0 && rotationEvidence.get(id)?.id===id) &&
+  if (!(Number.isSafeInteger(id) && id>0 && (heldEdition || rotationEvidence.get(id)?.id===id)) &&
       !capacity('https://api.igdb.com',30)) return 'deferIgdb';
   return 'run';
 }

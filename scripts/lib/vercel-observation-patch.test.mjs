@@ -64,6 +64,8 @@ test('only an independently corroborated exact stored gallery gets observation c
     return result.evidence.galleryId;
   };
   assert.equal(check(),2);
+  assert.equal(check({igdb:{...igdb,game_type:9}},{...owner,title:'Signal'}),2);
+  assert.equal(check({igdb:{...igdb,game_type:9}},{...owner,title:'Other'}),null);
   assert.equal(check({igdb:{...igdb,name:'Signal™'}}),2);
   assert.equal(check({rawg:{...rawg,name:'信号'},igdb:{...igdb,name:'信号®'}}),2);
   assert.equal(check({rawg:{...rawg,name:'Café'},igdb:{...igdb,name:'Cafe\u0301'}}),2);

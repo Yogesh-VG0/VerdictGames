@@ -34,7 +34,9 @@ const curatedThemeCorrections = {
 // visibility, release, score and review check below. It only settles the theme
 // (stored tags are often thin) and the lifecycle of games whose old Early
 // Access tag outlived their full release. Everything else fills by rule.
+const indieOrder = ['undertale', 'cuphead', 'inscryption', 'celeste', 'hotline-miami', 'gris', 'papers-please', 'katana-zero', 'inside', 'limbo', 'what-remains-of-edith-finch', 'bastion'];
 const editorialCore = {
+  'best-indie-under-20-hours': indieOrder,
   'best-action-rpgs': ['elden-ring', 'hades', 'the-witcher-3-wild-hunt', 'dark-souls-iii', 'cyberpunk-2077', 'diablo-ii-resurrected', 'nierautomata-game-of-the-yorha-edition', 'dark-souls-remastered', 'dragons-dogma-dark-arisen', 'monster-hunter-world', 'the-elder-scrolls-v-skyrim-special-edition'],
   'best-single-player-rpgs': ['baldurs-gate-iii', 'clair-obscur-expedition-33', 'kingdom-come-deliverance-ii', 'metaphor-refantazio', 'persona-3-reload', 'like-a-dragon-infinite-wealth', 'sea-of-stars', 'trails-in-the-sky-1st-chapter'],
   'best-co-op-games': ['it-takes-two', 'deep-rock-galactic', 'left-4-dead-2', 'portal-2', 'valheim', 'split-fiction', 'lethal-company', 'dont-starve-together', 'helldivers-2', 'overcooked-2'],
@@ -177,6 +179,11 @@ const puzzlePicks = new Set([
 ]);
 
 export function compareEditorialGames(slug, a, b, anticipation = new Map()) {
+  if (slug === 'best-indie-under-20-hours') {
+    const rank = row => isEditorialCore(slug, row.slug) ? indieOrder.indexOf(row.slug) : indieOrder.length;
+    const difference = rank(a) - rank(b);
+    if (difference) return difference;
+  }
   // Same weighting as the Top Rated chart: a small sample stays near average
   // until enough people have rated the game, so a 97 from 400 reviews cannot
   // outrank a 95 from half a million. Hidden gems reward small samples instead.

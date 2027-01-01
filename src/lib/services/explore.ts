@@ -195,7 +195,9 @@ async function queryExplore(type: RawgListType, page = 1, pageSize = 24, year = 
     return {
       source: 'catalogue', count: total, page, pageSize, hasNext: page * pageSize < total,
       degraded: false,
-      definition: 'Released primary games with at least 100 reviews and a non-provisional Verdict Score. Ordered by score, then review volume and stable game ID. Shared review pools appear once. Platform filters retain global positions.',
+      definition: process.env.VERDICT_SUPABASE_DISCOVERY === '1' && process.env.VERDICT_SUPABASE_RANKS === '1'
+        ? 'Confidence-weighted Top 250. Steam and other games are compared by percentile within their group. More evidence gives a score more weight. Platform filters retain global positions.'
+        : 'Released primary games with at least 100 reviews and a non-provisional Verdict Score. Ordered by score, then review volume and stable game ID. Shared review pools appear once. Platform filters retain global positions.',
       items: games.map(game => ({
         catalogueId: game.id, rawgId: game.rawgId ?? 0, slug: game.slug, name: game.title, rank: game.rank,
         ...selectCatalogueArtwork({ cover_image: game.coverImage, header_image: game.headerImage, steam_app_id: game.steamAppId }),

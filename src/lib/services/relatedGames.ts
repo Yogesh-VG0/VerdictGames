@@ -437,6 +437,24 @@ function rankCandidates(game: RelatedGameTarget, buckets: RelatedCandidateBucket
   return { all, quality };
 }
 
+// One ID-only check per computed pool, never a lookup per card.
+async function availablePool(pool:RelatedRankings) {
+  const ids=[...new Set([...pool.all,...pool.quality].map(game=>game.id))];
+  if(!ids.length)return pool;
+  try {
+    const {data,error}=await getServerSupabase().from('discovery_snapshots')
+      .select('game_id').eq('kind','game').in('game_id',ids)
+      .in('payload->>closed',['Servers closed','Cancelled']).abortSignal(AbortSignal.timeout(850));
+    if(error)throw error;
+    const closed=new Set(data?.map(row=>row.game_id));
+    return {all:pool.all.filter(g=>!closed.has(g.id)),quality:pool.quality.filter(g=>!closed.has(g.id))};
+  } catch {
+    // Optional lifecycle lookup only. Catalogue visibility was checked before ranking.
+    console.warn('[Related] Status read unavailable');
+    return pool;
+  }
+}
+
 async function fetchRelatedRankings(game: RelatedGameTarget): Promise<RelatedRankings> {
   const now = Date.now();
   const today = new Date(now).toISOString().slice(0, 10);
@@ -446,9 +464,9 @@ async function fetchRelatedRankings(game: RelatedGameTarget): Promise<RelatedRan
   // Every supported limit selects quality when it is full. Keep the same
   // cache shape and key so existing entries and rollback readers still work.
   // Offline consumers of rankCandidates retain both pools.
-  return rankings.quality.length === MAX_RELATED_RESULTS
+  return availablePool(rankings.quality.length === MAX_RELATED_RESULTS
     ? { all: [], quality: rankings.quality }
-    : rankings;
+    : rankings);
 }
 
 /** Build live-equivalent pools from a certified snapshot. Treat cards as read-only
@@ -502,7 +520,7 @@ export function precomputeRelatedGames(rows: GameRow[], now: number) {
 
 const readCachedRelatedRankings = compactPublicCache(
   fetchRelatedRankings,
-  ["related-games-v9"],
+  ["related-games-v10"],
   { revalidate: RELATED_GAMES_REVALIDATE_SECONDS },
   createBudgetedPublicRead<RelatedRankings>(32),
 );
@@ -515,9 +533,10 @@ export async function savedSimilar(game:RelatedGameTarget,now=Date.now()):Promis
       .select('cards').eq('key','similar:'+game.id).abortSignal(AbortSignal.timeout(1000)).maybeSingle();
     if(error||!Array.isArray(data?.cards))return;
     const today=new Date(now).toISOString().slice(0,10);
-    return (data.cards as unknown as GameRow[]).filter(row=>row.is_adult===false&&row.release_date&&
+    const all=(data.cards as unknown as GameRow[]).filter(row=>row.is_adult===false&&row.release_date&&
       !withdrawnCatalogueFallback('/game/'+row.slug)&&isEligibleCandidate(game,row,today))
       .map(row=>mapGameRowAt(row,now));
+    return (await availablePool({all,quality:[]})).all;
   } catch { return; }
 }
 

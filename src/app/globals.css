@@ -48,7 +48,13 @@
 /* ── Light Mode ── */
 .light {
   /* A tinted page behind white cards. Three clear steps replace near-white on white. */
-  --vg-bg: #e9ecf6;
+  --vg-bg: #e5eafa;
+  --rail-trending: linear-gradient(90deg,#a42037,#973900,#8a390b,#a42037);
+  --rail-anticipated: linear-gradient(90deg,#854400,#a03140,#982167,#854400);
+  --rail-releases: linear-gradient(90deg,#00614b,#006167,#005688,#00614b);
+  --rail-picks: linear-gradient(90deg,#6229a0,#4534ae,#174d9e,#6229a0);
+  --rail-recommended: linear-gradient(90deg,#7235a2,#8d2182,#9b2157,#7235a2);
+  --rail-news: linear-gradient(90deg,#045880,#174d9e,#4132ac,#045880);
   --vg-surface: #ffffff;
   --vg-surface-2: #f0f2fa;
   --vg-elevated: #dfe3f1;
@@ -433,7 +439,10 @@ button, a, summary { -webkit-tap-highlight-color: transparent; }
   background-clip: text;
 }
 .light [data-slot="gradient-text"] > span {
-  filter: brightness(0.53) saturate(1.12);
+  filter: brightness(0.86);
+}
+.light [data-slot="gradient-text"] > span[aria-hidden] {
+  display: none;
 }
 @media (forced-colors: active) {
   [data-slot="gradient-text"] > span {

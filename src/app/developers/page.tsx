@@ -1,3 +1,4 @@
+import GradientText from "@/components/ui/GradientText";
 import { studioCovers, studioLogos } from '@/lib/services/studio-art';
 import { StudioLogo } from '@/components/StudioLogo';
 import CatalogueCardArtwork from '@/components/CatalogueCardArtwork';
@@ -35,7 +36,7 @@ export default async function DevelopersPage({ searchParams }: Props) {
     <div className="mx-auto max-w-[1400px] space-y-4 px-4 py-4 sm:px-6 sm:py-10">
       <header className="space-y-2">
         <Link href="/explore" prefetch={false} className="inline-flex min-h-11 items-center text-sm font-medium text-accent hover:underline">Explore games</Link>
-        <h1 className="text-2xl font-bold text-foreground sm:text-3xl">Game developers</h1>
+        <h1 className="text-2xl font-bold text-foreground sm:text-3xl"><GradientText text="Game developers" gradient="var(--rail-recommended)"/></h1>
         <p className="text-sm leading-relaxed text-secondary">
           Find a studio to explore its games, platforms and scores.
         </p>

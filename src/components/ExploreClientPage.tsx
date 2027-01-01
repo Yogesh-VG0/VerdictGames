@@ -231,7 +231,7 @@ export default function ExplorePage({ initialDay, initialData, initialKey = '', 
           : activeTab === 'best-of-year' && sort === 'default' ? 'Unreleased games ranked by follows, recent interest and library additions.'
           : activeTab === 'recent' && sort === 'default' ? 'Releases from the last 12 weeks ranked by review count.'
           : activeTab === 'popular-in-year' && sort === 'rating' ? 'Ranked by confidence-weighted rating with at least 100 reviews.'
-          : activeTab === 'all-time' ? wantsRawg ? 'Original RAWG positions, including gaps.' : 'The 250 highest Verdict scores with at least 100 reviews.'
+          : activeTab === 'all-time' ? wantsRawg ? 'Original RAWG positions, including gaps.' : data?.definition || 'Confidence-weighted rankings, with shared editions counted once.'
           : activeTab === 'recent' && sort === 'newest' ? 'Releases from the last 12 weeks, newest first.'
           : sort === 'popular' || (activeTab === 'genre' && sort === 'default') ? 'Ordered by review count.' : selectedSort?.label}
         activeTab={activeTab} sort={sort} platform={platform} activeHref={params.size ? `/explore?${params}` : '/explore'} />

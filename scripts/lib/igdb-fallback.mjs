@@ -2,7 +2,7 @@ import { protectIgdbMilestones } from '../../src/lib/external/catalogue-observat
 import { igdbEssentialRecord } from '../../src/lib/external/igdb-record.mjs';
 import { preferExistingCover, reviewedHeroArtwork, selectLandscapeArtwork } from '../../src/lib/utils/artwork-policy.mjs';
 import { runCatalogueWrite } from './guarded-catalogue-write.mjs';
-const fields='id,name,slug,summary,storyline,first_release_date,release_dates.date,release_dates.date_format.format,release_dates.status.name,updated_at,url,game_type,game_status.status,cover.image_id,screenshots.image_id,screenshots.width,screenshots.height,artworks.image_id,artworks.width,artworks.height,artworks.alpha_channel,artworks.animated,artworks.image_type.name,genres.name,themes.name,platforms.name,websites.url,involved_companies.company.name,involved_companies.developer,involved_companies.publisher,aggregated_rating';
+const fields='id,rating_count,aggregated_rating_count,name,slug,summary,storyline,first_release_date,release_dates.date,release_dates.date_format.format,release_dates.status.name,updated_at,url,game_type,game_status.status,cover.image_id,screenshots.image_id,screenshots.width,screenshots.height,artworks.image_id,artworks.width,artworks.height,artworks.alpha_channel,artworks.animated,artworks.image_type.name,genres.name,themes.name,platforms.name,websites.url,involved_companies.company.name,involved_companies.developer,involved_companies.publisher,aggregated_rating';
 const nintendoPlatformIds = { switch: 130, switch2: 508 };
 export const discoveryFields = () => fields + (process.env.VERDICT_CALENDAR_EVENTS === 'igdb-v1'
   ? ',release_dates.platform.name,release_dates.release_region.region' : '');

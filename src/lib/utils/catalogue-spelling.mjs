@@ -35,7 +35,7 @@ function sameSpellingPair(owner,other) {
 // exact UUID and Steam identity even on compact ranking reads without a slug.
 export const reviewedSpellings = [
   {id:'9ebd98b8-90e7-4ed5-8cc4-dc7a67267bf6',slug:'helldivers-ii',app:553850,target:'helldivers-2',title:'HELLDIVERS 2'},
-  {id:'15e3380c-dc18-4241-8250-e513ec1252db',slug:'cities-skylines-2',app:949230,target:'cities-skylines-ii',title:'Cities: Skylines II'},
+  {id:'22573eb5-7b1f-49a2-9730-58ee20f0785a',slug:'cities-skylines-ii',app:949230,target:'cities-skylines-2',title:'Cities: Skylines II'},
   {id:'837a23e6-df29-4183-b5d0-eab2a535d5be',slug:'remnant-ii',app:1282100,target:'remnant-2',title:'Remnant 2'},
   {id:'61283e4f-e5e5-4019-887d-6ef4201e80a2',slug:'code-vein-2',app:2362060,target:'code-vein-ii',title:'Code Vein II'},
   // Second provider entries for one release, checked against the exact app on
@@ -55,7 +55,8 @@ export function reviewedSpelling(row) {
 
 export function searchSpelling(query) {
   const slug = slugify(query);
-  return reviewedSpellings.find(entry => entry.slug === slug)?.title;
+  // The retained slug can itself use a different numeral than the display title.
+  return reviewedSpellings.find(entry => entry.slug === slug || entry.target === slug)?.title;
 }
 
 // Audit only when the existing complete public index is rebuilt. An anonymous

@@ -1,6 +1,9 @@
+import { editionCandidate, reviewIgdb, savedMatch, independentObservations } from '../../src/lib/external/igdb-edition.mjs';
+import { playtimeBatch } from './playtime-observations.mjs';
 import { normalizePlatform } from '../../src/lib/utils/platform.ts';
 import { importMetadata } from '../../src/lib/external/import-metadata.mjs';
 import { canonicalProviderTitle, normalizeMixedTitle } from '../../src/lib/utils/provider-title.mjs';
+import { ratingObservation, saveRatingObservation } from './rating-observations.mjs';
 import { admissionFailure, confirmedIgdb, preserveRefreshEvidence } from '../../src/lib/external/catalogue-observation.mjs';
 import { steamListingIds, steamOffer } from "../../src/lib/external/steam-listing.mjs";
 /**
@@ -239,10 +242,10 @@ function pickTrailer(vids, name) {
 }
 const IGDB_WEB = { OFFICIAL: 1, WIKIPEDIA: 3, REDDIT: 14 };
 
-const igdbDetailFields = 'name,slug,summary,storyline,aggregated_rating,aggregated_rating_count,rating,rating_count,total_rating,total_rating_count,first_release_date,game_status.status,release_dates.date,release_dates.date_format.format,release_dates.status.name,url,cover.image_id,screenshots.image_id,screenshots.width,screenshots.height,artworks.image_id,artworks.width,artworks.height,artworks.alpha_channel,artworks.animated,artworks.image_type.name,genres.name,themes.name,platforms.name,platforms.abbreviation,ports.name,ports.game_type,ports.platforms.name,involved_companies.company.name,involved_companies.developer,involved_companies.publisher,videos.video_id,videos.name,websites.url,websites.category,similar_games.name,similar_games.slug,similar_games.cover.image_id,game_modes.name,player_perspectives.name';
+const igdbDetailFields = 'name,slug,version_parent,alternative_names.name,summary,storyline,aggregated_rating,aggregated_rating_count,rating,rating_count,total_rating,total_rating_count,first_release_date,game_status.status,release_dates.date,release_dates.date_format.format,release_dates.status.name,url,cover.image_id,screenshots.image_id,screenshots.width,screenshots.height,artworks.image_id,artworks.width,artworks.height,artworks.alpha_channel,artworks.animated,artworks.image_type.name,genres.name,themes.name,platforms.name,platforms.abbreviation,ports.name,ports.game_type,ports.platforms.name,involved_companies.company.name,involved_companies.developer,involved_companies.publisher,videos.video_id,videos.name,websites.url,websites.category,similar_games.name,similar_games.slug,similar_games.cover.image_id,game_modes.name,player_perspectives.name';
 async function findIgdb(title, year) {
-  const q = `search "${esc(title)}"; fields name,slug,summary,storyline,aggregated_rating,rating,total_rating,first_release_date,url,cover.image_id,screenshots.image_id,screenshots.width,screenshots.height,artworks.image_id,artworks.width,artworks.height,artworks.alpha_channel,artworks.animated,artworks.image_type.name,genres.name,platforms.name,videos.video_id,videos.name,websites.url,websites.category; where game_type = 0; limit 10;`;
-  const res = await igdbQ("games", q); if (!res?.length) return null;
+  const q = `search "${esc(title)}"; fields name,slug,game_type,version_parent,alternative_names.name,summary,storyline,aggregated_rating,rating,total_rating,first_release_date,url,cover.image_id,screenshots.image_id,screenshots.width,screenshots.height,artworks.image_id,artworks.width,artworks.height,artworks.alpha_channel,artworks.animated,artworks.image_type.name,genres.name,platforms.name,videos.video_id,videos.name,websites.url,websites.category; where game_type = (0,8,9,10); limit 10;`;
+  const res = (await igdbQ("games", q))?.filter(game=>editionCandidate(title,year,game)); if (!res?.length) return null;
   const nt = editionKey(title); let bm = res[0], bs = -Infinity;
   for (const g of res) { let s = 0; const gn = editionKey(g.name);
     if (gn === nt) s += 100; else if (gn.includes(nt) || nt.includes(gn)) s += 50;
@@ -251,8 +254,9 @@ async function findIgdb(title, year) {
     if (g.cover?.image_id) s += 10; if (g.screenshots?.length) s += 5;
     if (s > bs) { bs = s; bm = g; } }
   // Follow-up full query for properly expanded nested fields
-  const full = await igdbQ("games", `where id = ${bm.id}; fields ${igdbDetailFields}; limit 1;`);
-  return full?.[0] ?? bm;
+  const full = await igdbQ("games", `where id = ${bm.id}; fields game_type,${igdbDetailFields}; limit 1;`);
+  const match = full?.[0] ?? bm;
+  return match.id===bm.id && editionCandidate(title,year,match) ? match : null;
 }
 function igdbEnrich(g) {
   let tUrl = null, tThumb = null;
@@ -363,7 +367,8 @@ const ROTATION_OBSERVATIONS = new Set([
 // gallery, also corroborate the edition independently of that stored ID.
 function verifiedStoredGallery(existing, evidence, { rawg, igdb, stored } = {}) {
   if (existing.unique_igdb !== true || !Array.isArray(stored) || stored.length !== 6 ||
-      rawg?.id !== existing.rawg_id || igdb?.game_type !== 0 ||
+      rawg?.id !== existing.rawg_id || !Number.isSafeInteger(igdb?.game_type) || igdb.game_type<0 ||
+      (igdb.game_type!==0 && !savedMatch(existing.title,igdb)) ||
       evidence.galleryId !== existing.igdb_id || !fullRotationGallery(igdb, existing.igdb_id) ||
       !matchedStoredGallery(igdb, rawg, existing.steam_app_id)) return null;
   return igdb.screenshots.slice(0,6).every((shot,index) =>
@@ -377,7 +382,8 @@ export function vercelObservationPatch(patch, existing, evidence, gallery) {
   }
   if (!Number.isFinite(Date.parse(patch.last_enriched_at)) ||
       !Array.isArray(patch.enrichment_sources) ||
-      !['rawg','igdb'].every(source => patch.enrichment_sources.includes(source)) ||
+      !(gallery?.held === true && !gallery.igdb && existing.igdb_id>0 && !patch.enrichment_sources.includes('igdb')
+        ? patch.enrichment_sources.includes('rawg') : ['rawg','igdb'].every(source => patch.enrichment_sources.includes(source))) ||
       !['steam','igdb','metacritic','rawg'].includes(patch.score_source) ||
       !Object.hasOwn(patch, 'verdict_score'))
     throw Error('Incomplete Vercel provider observations');
@@ -416,7 +422,7 @@ export async function ingestGameDirect(sql, query, options = {}) {
       message: `Rejected matched title "${game.name}" (${reason})`, alreadyExisted } : null;
   };
   const fullRotation = Boolean(admittedRotation && options.rotationEvidence instanceof Map && !options.rotating);
-  const [target] = expectedGameId ? await sql`SELECT id, slug, release_status, release_date::text, tags, steam_total_count, is_free, monetization, header_image, igdb_id,
+  const [target] = expectedGameId ? await sql`SELECT id, slug, release_status, title, release_date::text, tags, steam_total_count, is_free, monetization, header_image, igdb_id,
     rawg_id, steam_app_id, is_featured_manual, is_trending_manual, manual_score, platforms, developer, publisher, genres, updated_at::text AS input_revision,
     CASE WHEN ${fullRotation} AND g.igdb_id>0 THEN NOT EXISTS (
       SELECT 1 FROM public.games sibling WHERE sibling.igdb_id=g.igdb_id AND sibling.id<>g.id
@@ -432,11 +438,12 @@ export async function ingestGameDirect(sql, query, options = {}) {
        (options.rotating && !(Number.isSafeInteger(Number(target?.rawg_id)) && Number(target.rawg_id)>0)))) {
     return {success:false,deferCode:'identity-changed',message:'Rotation identity changed before refresh'};
   }
+  const editionHeld = options.rotationRejected?.get(Number(target?.igdb_id))==='edition';
   // Reject missing batch evidence before spending a RAWG request.
   if (vercelRefresh && (![target.rawg_id,target.igdb_id].every(id=>Number.isSafeInteger(Number(id)) && Number(id)>0) ||
-      options.rotationEvidence.get(Number(target.igdb_id))?.id !== Number(target.igdb_id))) {
+      (!editionHeld && options.rotationEvidence.get(Number(target.igdb_id))?.id !== Number(target.igdb_id)))) {
     const rejection = options.rotationRejected?.get(Number(target.igdb_id));
-    const deferCode = rejection === 'absent' ? 'igdb-absent' : rejection === 'nonbase' ? 'igdb-nonbase'
+    const deferCode = rejection === 'edition' ? 'igdb-edition-review' : rejection === 'absent' ? 'igdb-absent' : rejection === 'nonbase' ? 'igdb-nonbase'
       : rejection === 'unknown' ? 'igdb-unknown-type' : 'invalid-mapping';
     return {success:false,deferCode,message:'Mapped provider identity unavailable: '+(rejection ?? 'invalid mapping')};
   }
@@ -487,7 +494,7 @@ export async function ingestGameDirect(sql, query, options = {}) {
       LIMIT 1`;
     if (conflict) return { success: false, deferCode: 'ownership-conflict', message: "Provider identity already belongs to another game" };
   }
-  const matches = target ? [target] : await sql`SELECT id, slug, release_status, release_date::text, tags, steam_total_count, is_free, monetization, header_image, igdb_id, rawg_id, steam_app_id, is_featured_manual, is_trending_manual, manual_score, platforms, developer, publisher, genres, updated_at::text AS input_revision
+  const matches = target ? [target] : await sql`SELECT id, slug, release_status, title, release_date::text, tags, steam_total_count, is_free, monetization, header_image, igdb_id, rawg_id, steam_app_id, is_featured_manual, is_trending_manual, manual_score, platforms, developer, publisher, genres, updated_at::text AS input_revision
     FROM games WHERE slug = ${slug} OR rawg_id = ${best.id} LIMIT 2`;
   const [existing] = matches;
   if (matches.length > 1 || (existing?.rawg_id != null && Number(existing.rawg_id) !== best.id)) {
@@ -507,7 +514,7 @@ export async function ingestGameDirect(sql, query, options = {}) {
   // Skip supplemental RAWG requests on exact detail rotation. Preserve
   // stored media and links. Priority and unlinked games use full lookups.
   const compact = rotation && rawgDetail && options.rotating;
-  if (rotation && mappedId > 0 && !options.rotationEvidence.has(mappedId)) {
+  if (rotation && mappedId > 0 && !editionHeld && !options.rotationEvidence.has(mappedId)) {
     return {success:false,deferCode:'igdb-unavailable',message:'Mapped IGDB identity unavailable'};
   }
   // Do not spend the fallback request before we know whether the batched
@@ -563,16 +570,17 @@ export async function ingestGameDirect(sql, query, options = {}) {
   if (rejection) return { success: false, deferCode: !steamDet && rejection === 'Steam did not confirm a standalone game with this AppID.'
     ? 'steam-detail-unavailable' : 'admission-rejected',
     gameId: null, slug: null, alreadyExisted: Boolean(existing), message: rejection };
-  const igdbData = hasConflictingIgdbIdentity(steamAppId, candidateIgdbData?.id, fullGame.id)
+  const held = editionHeld || reviewIgdb(existing?.igdb_id,existing?.title ?? fullGame.name,candidateIgdbData);
+  const igdbData = held || hasConflictingIgdbIdentity(steamAppId, candidateIgdbData?.id, fullGame.id)
     ? null : confirmedIgdb(existing, fullGame, steamAppId, candidateIgdbData);
 
   // ── Process Steam ──
   if ((rotation || options.lease) && !completeRefreshEvidence({
-    rawg:fullGame, mappedId, igdb:igdbData, appId:steamAppId, reviews:steamRev,
+    rawg:fullGame, mappedId:held ? null : mappedId, igdb:igdbData, appId:steamAppId, reviews:steamRev,
     previousTotal:existing?.steam_total_count,
   })) {
     const deferCode = !fullGame.name?.trim() || !fullGame.slug ? 'rawg-incomplete' :
-      mappedId > 0 && igdbData?.id !== mappedId ? 'igdb-unconfirmed' :
+      !held && mappedId > 0 && igdbData?.id !== mappedId ? 'igdb-unconfirmed' :
       steamRev ? 'steam-counts-invalid' : 'steam-reviews-unavailable';
     return {success:false,deferCode,message:'Required provider evidence incomplete'};
   }
@@ -748,6 +756,7 @@ export async function ingestGameDirect(sql, query, options = {}) {
         ON source_name = wanted.provider AND source_game_id = wanted.external_id
       WHERE game_id = ${owner}`;
     if (owned.total !== mappings.length) throw Error("Provider ownership changed during ingest");
+    await saveRatingObservation(tx, owner, ratingObservation(igdbData, existing?.igdb_id ?? rec.igdb_id,options.playtimes));
   }
 
   let gameId;
@@ -830,7 +839,8 @@ export async function ingestGameDirect(sql, query, options = {}) {
     if (compact) preserveCompactFields(upd, evidence, cur);
     let updateHeader = header && header !== existing.header_image;
     if (vercelRefresh) ({ upd, evidence, updateHeader } = vercelObservationPatch(upd, existing, evidence,
-      { rawg:fullGame, igdb:igdbData, stored:cur?.screenshots }));
+      { rawg:fullGame, igdb:igdbData, held, stored:cur?.screenshots }));
+    if (held) { independentObservations(upd); updateHeader=false; }
     if (updateHeader || Object.keys(upd).length > 0) {
       const affected = await runCatalogueWrite(sql, "provider-ingest", async (tx, register) => {
         await bindRotationLease(tx,existing.id,options.lease);
@@ -870,7 +880,7 @@ export async function ingestGameDirect(sql, query, options = {}) {
   if (!gameId) return { success: false, deferCode: 'insert-unconfirmed', gameId: null, slug, title: fullGame.name, rawgId: fullGame.id, message: "DB insert failed.", alreadyExisted: false };
 
   const steamProof = vercelRefresh && sTot > 0 ? {app:steamAppId, positive:sPos, total:sTot} : null;
-  return { success: true, metadataReceipt, steamProof, fullObservedAt:compact ? null : now, compact:!!compact, reusedGallery, evidence:rotation ? evidence : null, gameId, slug, title: fullGame.name, rawgId: fullGame.id, message: existing ? `"${fullGame.name}" refreshed.` : `"${fullGame.name}" ingested.`, alreadyExisted: !!existing };
+  return { success: true, ...(held ? {igdbReview:'igdb-edition-review'} : {}), metadataReceipt, steamProof, fullObservedAt:compact ? null : now, compact:!!compact, reusedGallery, evidence:rotation ? evidence : null, gameId, slug, title: fullGame.name, rawgId: fullGame.id, message: existing ? `"${fullGame.name}" refreshed.` : `"${fullGame.name}" ingested.`, alreadyExisted: !!existing };
 }
 
 // ══════════════════════════════════════════════════
@@ -880,7 +890,7 @@ export async function ingestGameDirect(sql, query, options = {}) {
 // return value into a persistent scheduler metadata key.
 const deferralCodes = new Set([
   'title-rejected','missing-target','identity-changed','invalid-mapping',
-  'igdb-absent','igdb-nonbase','igdb-unknown-type','igdb-unavailable','igdb-unconfirmed',
+  'igdb-edition-review','igdb-absent','igdb-nonbase','igdb-unknown-type','igdb-unavailable','igdb-unconfirmed',
   'rawg-mismatch','rawg-absent','rawg-uncertain','rawg-incomplete','excluded-title',
   'unmapped-mismatch','ownership-conflict','steam-mismatch','steam-multiple','steam-shared',
   'steam-claim-required','steam-detail-unavailable','steam-counts-invalid','steam-reviews-unavailable',
@@ -969,6 +979,7 @@ export async function reEnrichBatch(sql, { limit = 10, excluded = [] } = {}) {
     igdbQ('games', `where id = (${ids.join(',')}); fields game_type,${igdbDetailFields}; limit ${ids.length};`),rotationRejected) : null;
   const rotating = reserve ? selectRotationWindow(pool, slots, rotationEvidence, rotationRejected) : pool;
   const all = interleaveRefresh(priority, rotating);
+  const playtimes = admittedRotation ? await playtimeBatch(all.map(g=>g.igdb_id).filter(id=>rotationEvidence?.has(id)),igdbQ) : undefined;
   // Prefer supplemental calls for rows missing batched artwork evidence.
   // Provider response order cannot affect selection.
   const extras = admittedRotation ? supplementalCohort(priority,rotating,admittedRotation,rotationEvidence) : null;
@@ -1003,6 +1014,7 @@ export async function reEnrichBatch(sql, { limit = 10, excluded = [] } = {}) {
   for (const game of all) {
     const compact = Boolean(extras && !extras.has(game.id) && !game.unmapped);
     const decision = refreshAdmission({compact, observationsOnly, rotationEvidence, igdbId:game.igdb_id,
+      heldEdition:rotationRejected.get(Number(game.igdb_id))==='edition',
       attempts:DEFAULT_ATTEMPTS, expired:Boolean(admittedRotation && Date.now() >= deadline)});
     if (decision==='stop') {
       budgetDeferred=all.length-ok-fail-coverage.locked;
@@ -1038,21 +1050,30 @@ export async function reEnrichBatch(sql, { limit = 10, excluded = [] } = {}) {
 
     let succeeded = false, compactWritten = false, observedFields, reusedGallery;
     try {
-      const r = await ingestGameDirect(sql, game.title, { forceRefresh: true, expectedGameId: game.id, lease:now, rotationEvidence, rotationRejected, queuedIgdbId:game.igdb_id, rotating:compact });
-      if (admittedRotation?.fullOnly && r.success) {
+      const r = await ingestGameDirect(sql, game.title, { forceRefresh: true, expectedGameId: game.id, lease:now, playtimes, rotationEvidence, rotationRejected, queuedIgdbId:game.igdb_id, rotating:compact });
+      if (admittedRotation?.fullOnly && r.success && !r.igdbReview) {
         if (r.gameId!==game.id || !r.alreadyExisted || r.compact || !r.fullObservedAt)
           throw Error('Full refresh identity did not match the lease');
         fullWrites.push({id:r.gameId,steam:r.steamProof,at:r.fullObservedAt,rotation:game.dueDays===45,
           ...(process.env.VERDICT_VERCEL_HOME_CHUNK || process.env.CATALOGUE_VERCEL_ROTATION
             ? {lease:now,prior:game.last_enriched_at===null ? null : new Date(game.last_enriched_at).toISOString()} : {})});
       }
+      if (r.igdbReview) {
+        (coverage.igdbReview ??= []).push({id:game.id,igdb:game.igdb_id,reason:r.igdbReview});
+        log.push('IGDB held for review: '+game.title);
+      }
       if (r.success && r.metadataReceipt) metadataReceipts.push({game:game.id,...r.metadataReceipt});
       succeeded = r.success;
       compactWritten = r.compact === true;
+      if (r.igdbReview && r.success) coverage.partialProviders=(coverage.partialProviders??0)+1;
       observedFields = r.evidence;
       reusedGallery = r.reusedGallery;
 
-      if (r.success) { ok++; log.push(`OK ${game.title}`); }
+      if (r.success && r.igdbReview) {
+        // A verified partial refresh is never a full receipt or a failed lease.
+        recordRefreshDeferral(coverage,r.igdbReview);
+        fail++;
+      } else if (r.success) { ok++; log.push(`OK ${game.title}`); }
       else {
         recordRefreshDeferral(coverage, r.deferCode);
         fail++;
@@ -1067,7 +1088,7 @@ export async function reEnrichBatch(sql, { limit = 10, excluded = [] } = {}) {
       const days = admittedRotation && game.dueDays===45 ? 42 : game.dueDays;
       await finishRefresh(sql,game.id,now,succeeded,days,compactWritten,recordMaintenanceAttempt,observedFields);
     }
-    if (succeeded) {
+    if (succeeded && !coverage.igdbReview?.some(row=>row.id===game.id)) {
       if (compactWritten) coverage.compactSuccess++;
       else {
         coverage.fullSuccess++;

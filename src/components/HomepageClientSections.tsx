@@ -92,7 +92,7 @@ export default function HomepageClientSections({
               href={discoverTab === "deals" ? "/search?tab=deals" : discoverTab === "free" ? "/search?tab=free" : "/search?sort=newest"}
               linkLabel={discoverTab === "deals" ? "See all deals" : discoverTab === "free" ? "See all free games" : "All releases"}
               icon={<Gamepad2 className="w-5 h-5" />}
-              subtitle={discoverTab === 'new' ? 'Highly rated or widely played releases from the last 180 days' : undefined}
+              subtitle="Recent releases, current deals and free games"
               gradient="var(--rail-releases)"
             />
             <div className="flex items-center gap-1.5 sm:gap-2.5 mb-5 overflow-x-auto no-scrollbar pb-1">

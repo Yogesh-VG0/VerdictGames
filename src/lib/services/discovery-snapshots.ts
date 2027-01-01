@@ -30,3 +30,11 @@ export async function relatedBonus(target:string,ids:string[]) {
   } catch { scores.clear(); }
   return scores;
 }
+
+export async function observedTimes(id:string) {
+  try {
+    const {data}=await getServerSupabase().from('discovery_groups').select('payload')
+      .eq('key','rating:'+id).abortSignal(AbortSignal.timeout(900)).maybeSingle();
+    return data?.payload as unknown as import('./local-times').ObservedTimes | undefined;
+  } catch { return undefined; }
+}

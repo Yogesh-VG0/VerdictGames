@@ -1,5 +1,6 @@
 "use client";
 
+import { restoringHistory } from '@/components/GameLinkScroll';
 import { rawgRatingEvidence } from "@/lib/utils/preview-evidence";
 import { steamPanelApp, matchingSteamPanel } from "@/lib/services/steam-panel";
 import { detailPlayerObservation, reconcileDetailObservations } from "@/lib/services/game-detail-observations";
@@ -204,7 +205,7 @@ export default function GameDetailClientPage({
   const loadSecondary = secondarySlug === slug;
 
   useLayoutEffect(() => {
-    if (window.location.hash || performance.getEntriesByType('navigation').some(entry => (entry as PerformanceNavigationTiming).type === 'back_forward')) return;
+    if (window.location.hash || restoringHistory()) return;
     window.scrollTo({ top: 0, left: 0, behavior: "auto" });
 
     const frameId = window.requestAnimationFrame(() => {
@@ -807,6 +808,7 @@ export default function GameDetailClientPage({
             ...(hasStores ? [{ id: "game-stores", label: "Stores" }] : []),
             ...(hasRequirements ? [{ id: "game-requirements", label: "Specs" }] : []),
             ...(!isPreviewGame ? [{ id: "game-reviews", label: "Reviews" }] : []),
+            ...(relatedQuery.data?.family.length ? [{id:"game-related",label:"Related"}] : []),
           ].map(({ id, label }) => (
             <a key={id} href={`#${id}`} className="inline-flex min-h-11 items-center text-sm font-medium text-secondary hover:text-accent focus-visible:outline-2 focus-visible:outline-accent">
               {label}
@@ -1241,33 +1243,22 @@ export default function GameDetailClientPage({
           <div className="order-2 min-w-0 lg:col-span-4 lg:row-span-2 space-y-6">
             <div className="space-y-6">
 
-              {/* ── HLTB Data ── */}
-              {(game.hltbMain || game.hltbExtras || game.hltbCompletionist) && (
+              {initialGame.playTimes && !game.isPreview && initialGame.id === game.id && (
                 <FadeInSection>
                   <section className="rounded-2xl border border-border bg-surface p-5 space-y-3">
-                    <h3 className="text-sm font-bold text-foreground uppercase tracking-wider section-title-line flex items-center gap-2">
-                      <Clock className="w-4 h-4 text-accent" /> How Long to Beat
+                    <h3 className="text-sm font-bold uppercase flex items-center gap-2">
+                      <Clock className="w-4 h-4 text-accent" aria-hidden />Time to beat
                     </h3>
-                    <div className="grid grid-cols-3 gap-2 text-center">
-                      {game.hltbMain != null && (
-                        <div className="rounded-xl bg-surface-2 border border-border p-3">
-                          <p className="text-lg font-bold text-accent tabular-nums">{game.hltbMain}h</p>
-                          <p className="text-[10px] text-tertiary uppercase tracking-wider">Main</p>
-                        </div>
-                      )}
-                      {game.hltbExtras != null && (
-                        <div className="rounded-xl bg-surface-2 border border-border p-3">
-                          <p className="text-lg font-bold text-score-good tabular-nums">{game.hltbExtras}h</p>
-                          <p className="text-[10px] text-tertiary uppercase tracking-wider">+ Extras</p>
-                        </div>
-                      )}
-                      {game.hltbCompletionist != null && (
-                        <div className="rounded-xl bg-surface-2 border border-border p-3">
-                          <p className="text-lg font-bold text-score-great tabular-nums">{game.hltbCompletionist}h</p>
-                          <p className="text-[10px] text-tertiary uppercase tracking-wider">100%</p>
-                        </div>
-                      )}
-                    </div>
+                    <dl className="flex flex-wrap gap-2 text-center">
+                      {([['Main story',initialGame.playTimes.main],['Main + extras',initialGame.playTimes.extra],['Completionist',initialGame.playTimes.complete]] as const).map(([label,h]) =>
+                        h != null && h > 0 ? (
+                          <div key={label} className="flex-1 rounded-xl bg-surface-2 border border-border p-3">
+                            <dt className="text-xs text-secondary">{label}</dt>
+                            <dd className="text-lg font-bold tabular-nums">{h < 0.1 ? '<0.1' : Number(h.toFixed(1))} h</dd>
+                          </div>
+                        ) : null)}
+                    </dl>
+                    <p className="text-xs text-secondary">IGDB · {initialGame.playTimes.count} submissions</p>
                   </section>
                 </FadeInSection>
               )}
@@ -1384,21 +1375,28 @@ export default function GameDetailClientPage({
                     </div>}
                     <div className="flex justify-between gap-4">
                       <dt className="shrink-0 text-tertiary">Platforms</dt>
-                      <dd className="text-right font-medium">{game.platforms.join(", ") || "—"}</dd>
+                      <dd className="text-right font-medium">{game.platforms.length ? game.platforms.map(value=><Link key={value} href={"/search?platform="+encodeURIComponent(value)} prefetch={false} className="ml-2 inline-flex min-h-11 items-center hover:text-accent">{value}</Link>) : "—"}</dd>
                     </div>
                     <div className="flex justify-between">
                       <dt className="text-tertiary">Genres</dt>
-                      <dd className="text-foreground font-medium text-right max-w-[60%]">{game.genres.join(", ") || "—"}</dd>
+                      <dd className="text-foreground font-medium text-right max-w-[60%]">{game.genres.length ? game.genres.map(value=><Link key={value} href={"/search?genre="+encodeURIComponent(value)} prefetch={false} className="ml-2 inline-flex min-h-11 items-center hover:text-accent">{value}</Link>) : "—"}</dd>
                     </div>
+                    {game.discovery?.closed && <div className="flex justify-between"><dt>Status</dt><dd>{game.discovery.closed}</dd></div>}
                     {game.discovery && ([
                       ["Modes", game.discovery.modes], ["Themes", game.discovery.themes],
                       ["Perspective",game.discovery.perspectives], ["Series",game.discovery.series]
                     ] as const).map(([label,values])=>values.length ? (
                       <div key={label} className="flex justify-between gap-4">
                         <dt className="text-tertiary">{label}</dt>
-                        <dd className="text-right font-medium">{values.join(", ")}</dd>
+                        <dd className="text-right font-medium">{values.map((value,i)=>{
+                          const mode=label==="Modes" ? ({"Co-operative":"co-op","Multiplayer":"multiplayer"} as Record<string,string>)[value] : null;
+                          return <span key={value}>{i>0?", ":null}{mode?<Link href={"/search?mode="+mode} prefetch={false} className="inline-flex min-h-11 items-center hover:text-accent">{value}</Link>:value}</span>;
+                        })}</dd>
                       </div>
                     ) : null)}
+                    {!!game.discovery?.languages?.length && <div><dt className="mb-2 font-semibold">Languages</dt><dd>
+                      <LanguageTable entries={game.discovery.languages} />
+                    </dd></div>}
                     {game.discovery?.stores.map(url=>(
                       <div className="flex justify-between gap-4" key={url}>
                         <dt>Store</dt><dd><a href={url} rel="noreferrer" className="underline">{new URL(url).hostname.replace(/^www\./,"")}</a></dd>
@@ -1686,8 +1684,12 @@ export default function GameDetailClientPage({
         {/* ═══════════════ FULL-WIDTH SECTIONS ═══════════════ */}
 
         {/* Observe a stable anchor even before related games have loaded. */}
-        <div ref={relatedSection} data-related-anchor className="min-h-px">
+        <div id="game-related" ref={relatedSection} data-related-anchor className="min-h-px">
           {!!relatedQuery.data?.family.length && <RelatedContent key={slug} cards={relatedQuery.data.family} title={game.title} />}
+          {!!relatedQuery.data?.lists?.length && <section className="my-6" aria-label="In lists">
+            <h2 className="text-xl font-bold">In lists</h2>
+            {relatedQuery.data.lists.map(list=><Link key={list.slug} href={'/lists/'+encodeURIComponent(list.slug)} prefetch={false} className="mr-4 inline-flex min-h-11 items-center text-accent hover:underline">{list.title}</Link>)}
+          </section>}
           {relatedQuery.isError && !related && <PanelRetry label="Related games" retry={() => void relatedQuery.refetch()} />}
           <FadeInSection>
             {related && related.length > 0 && (
@@ -1752,4 +1754,18 @@ function GameAnchors({children,className}:{children:React.ReactNode;className:st
     return ()=>observer.disconnect();
   },[children]);
   return <nav ref={links} aria-label="On this game page" className={'relative [&_a]:shrink-0 [&_a]:min-w-11 [&_a[aria-current]]:text-accent [&_a[aria-current]]:underline '+className}>{children}</nav>;
+}
+
+function LanguageTable({entries}:{entries:[string,number][]}) {
+  const [all,setAll]=useState(false);
+  return <>
+    <table className="w-full text-left text-xs"><thead><tr>
+      {['Language','Interface','Subtitles','Audio'].map(label=><th key={label} className="py-2 font-medium">{label}</th>)}
+    </tr></thead>
+    <tbody>{entries.slice(0,all?undefined:6).map(([name,bits])=><tr key={name} className="border-t border-border">
+      <th scope="row" className="py-2 font-normal">{name}</th>
+      {[1,2,4].map(bit=><td key={bit}>{bits&bit?'Yes':'—'}</td>)}
+    </tr>)}</tbody></table>
+    {entries.length>6 && <button type="button" className="min-h-11 text-accent" aria-expanded={all} onClick={()=>setAll(!all)}>{all?'Show fewer':'Show all'}</button>}
+  </>;
 }

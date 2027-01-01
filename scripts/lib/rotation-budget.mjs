@@ -1,3 +1,4 @@
+import {savedMatch} from '../../src/lib/external/igdb-edition.mjs';
 import {bindRotationLease} from './vercel-rotation-source.mjs';
 import {rotationPublisher} from '../../ops/maintenance-cron/vercel-rotation.mjs';
 import {selectLandscapeArtwork} from '../../src/lib/utils/artwork-policy.mjs';
@@ -40,7 +41,8 @@ export async function collectRotationEvidence(rows,read,rejected=new Map()){
       const type=game?.game_type;
       if(!game) rejected.set(id,'absent');
       else if(!Number.isSafeInteger(type)||type<0) rejected.set(id,'unknown');
-      else if(type!==0) rejected.set(id,'nonbase');
+      else if(rows.some(row=>Number(row.igdb_id)===id && row.title && !savedMatch(row.title,game))) rejected.set(id,'edition');
+      else if(type!==0 && rows.some(row=>Number(row.igdb_id)===id && !row.title)) rejected.set(id,'nonbase');
       else evidence.set(id,game);
     }
   }
@@ -51,7 +53,7 @@ export function rotationRejectionCounts(rows,rejected){
   const counts={absent:0,unknown:0,nonbase:0};
   for(const row of rows){
     const reason=rejected.get(Number(row.igdb_id));
-    if(reason) counts[reason]++;
+    if(reason) counts[reason]=(counts[reason]??0)+1;
   }
   return counts;
 }

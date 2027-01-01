@@ -35,7 +35,7 @@ export async function generateMetadata({searchParams}: {searchParams:Promise<Rec
   const path=chart ? '/explore?type='+type+(type==='popular-in-year'?'&year='+year:'')+(type==='all-time'&&sort==='rating'?'&sort=rating':'') : '/explore';
   const canonical=chart && !Object.values(params).some(Array.isArray)
     && new URLSearchParams(params as Record<string,string>).toString()===path.split('?')[1];
-  const description=type==='all-time' ? sort==='rating' ? 'Explore the Verdict ranking and compare game scores and review counts.' : 'See RAWG community favourites with their original rank positions.'
+  const description=type==='all-time' ? sort==='rating' ? 'Compare confidence-weighted rankings, game scores and review counts.' : 'See RAWG community favourites with their original rank positions.'
     : type==='popular-in-year' && sort==='rating' ? 'Top-rated games of ' + year + ' with at least 100 reviews.'
     : type==='recent' && sort==='default' ? 'New releases from the past 12 weeks ranked by review count.'
     : type==='best-of-year' && sort==='confirmed' ? 'Popular upcoming games with confirmed release dates.'

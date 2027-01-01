@@ -4,7 +4,7 @@ import { Suspense } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider } from "@/hooks/useTheme";
 import { AuthProvider, useAuth } from "@/hooks/useAuth";
-import GameLinkScroll from '@/components/GameLinkScroll';
+import GameLinkScroll, { restoringHistory } from '@/components/GameLinkScroll';
 import { ToastProvider } from "@/components/ui/Toast";
 import { replaceAuthPage } from '@/lib/catalogue-navigation';
 import { useEffect, useLayoutEffect, useState } from "react";
@@ -17,6 +17,7 @@ const motionFeatures = () => import('@/lib/motion-features').then(loaded => load
 function ScrollToTop() {
   const pathname = usePathname();
   useLayoutEffect(() => {
+    if (restoringHistory()) return;
     window.scrollTo({ top: 0, left: 0, behavior: "auto" });
 
     const frameId = window.requestAnimationFrame(() => {

@@ -1,7 +1,7 @@
 import type { Game } from '@/lib/types';
 
-export type Relative = {id:number;name:string;year:number|null;kind:string;cover:string|null;slug?:string};
-export type Panels = { similar:Game[]; familyPending?:boolean; family:Relative[] };
+export type Relative = {id:number;name:string;year:number|null;kind:string;cover:string|null;slug?:string;date?:string;summary?:string};
+export type Panels = { lists?:{title:string;slug:string}[]; similar:Game[]; familyPending?:boolean; family:Relative[] };
 
 export function tabFor(kind:string) {
   if (/\bmods?\b|companion|standalone mod/i.test(kind)) return null;
