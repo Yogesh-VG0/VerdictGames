@@ -1,3 +1,4 @@
+import {catalogueAgreement} from './lib/catalogue-agreement.mjs';
 import {createHash} from 'node:crypto';
 import {isWithdrawn,catalogueIdentityPath} from '../src/lib/catalogue-identity.mjs';
 import postgres from 'postgres';
@@ -83,7 +84,7 @@ async function refresh(){
       select game_id from public.discovery_snapshots
       where kind='game' and game_id is not null order by saved_at asc,game_id limit 40
     )
-    select g.id,g.title,g.slug,g.igdb_id,g.steam_app_id,g.developer from public.games g
+    select g.id,g.title,g.slug,g.igdb_id,g.steam_app_id,g.developer,g.release_date from public.games g
       left join public.discovery_snapshots s on s.game_id=g.id
       left join public.discovery_groups a on a.key='attempt:'||g.id::text
       where g.igdb_id>0 and g.is_adult is false and not coalesce(g.is_provisional,false)
@@ -104,10 +105,13 @@ async function refresh(){
       });
       if(!batch.length) continue;
       phase = 'detail fetch';
-      const rows=await igdb('games',`fields name,game_type.type,themes.name,game_modes.name,player_perspectives.name,websites.url,franchises.name,collections.name,${relationFields},similar_games,external_games.uid,external_games.external_game_source,hypes; where id=(${batch.map(g=>Number(g.igdb_id)).join(',')}); limit 40;`);
+      const rows=await igdb('games',`fields name,alternative_names.name,first_release_date,version_parent,involved_companies.developer,involved_companies.company.name,game_type.type,themes.name,game_modes.name,player_perspectives.name,websites.url,franchises.name,collections.name,${relationFields},similar_games,external_games.uid,external_games.external_game_source,hypes; where id=(${batch.map(g=>Number(g.igdb_id)).join(',')}); limit 40;`);
       const updates=[];
       for(const g of batch){
-        const payload=compact(g,rows.find(x=>x.id===g.igdb_id));
+        const provider=rows.find(x=>x.id===g.igdb_id);
+        const conflict=catalogueAgreement(g,provider);
+        if(conflict){console.warn('Discovery identity held',g.slug,conflict);continue;}
+        const payload=compact(g,provider);
         if(payload) updates.push({id:g.id,source:g.igdb_id,title:g.title,steam:g.steam_app_id,developer:g.developer,payload});
       }
       // A provider response counts for queue fairness only. It cannot certify a match.

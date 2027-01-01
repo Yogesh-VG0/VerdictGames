@@ -80,3 +80,14 @@ it('preserves discovery cursor continuation and all page results after compressi
   query.set('after',String(next));
   expect(selectDiscoveryPage(restored,query)).toStrictEqual(selectDiscoveryPage(first,query));
 });
+
+it('weights the full pool before filtering and carries score proof through the cache',()=>{
+ const rows=games.map((g,i)=>({...g,steam_app_id:i+1,steam_total_count:i===1?200000:g.review_count}));
+ const weighted=buildDiscoveryIndex(rows,evidence,day,new Map(),true);
+ const saved=unpackSnapshot(packSnapshot(weighted)!);
+ const top=select('sort=highest-rated',saved);
+ expect(top.items[0].id).toBe(rows[1].id);
+ expect(select('sort=catalogue-rank&mode=co-op',saved).items[0].id).toBe(rows[1].id);
+ expect(saved.rankProof[rows[1].id].slice(1)).toEqual([rows[1].verdict_score,rows[1].review_count]);
+ expect(rows[0].verdict_score).toBe(99);
+});

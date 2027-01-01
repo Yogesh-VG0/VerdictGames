@@ -1042,7 +1042,7 @@ input.vg-select {
   .discovery-sidebar { padding: 1rem; }
 }
 @media (prefers-reduced-motion: no-preference) {
-  [data-slot="gradient-text"][data-visible] > span { background-size: 200% auto; animation: verdict-heading 3s ease-in-out infinite; }
+  [data-slot="gradient-text"][data-visible] > span { background-size: 200% auto; animation: verdict-heading 3s ease-in-out; }
 }
 @keyframes verdict-heading {
   0%, 100% { background-position: 0% center; }
@@ -1068,28 +1068,49 @@ input.vg-select {
   .explore-wide .discovery-grid { grid-template-columns: repeat(6,minmax(0,1fr)); }
 }
 
-/* Application frame. The preference is restored before the body paints. */
+/* Compact rail: icons only. Labels open over the page on hover or keyboard
+   focus. The pause before opening ignores a pointer that is only passing by.
+   Icons never move, so nothing shifts under the pointer. The saved choice to
+   keep it open is restored before the body paints. */
 .site-rail { display:none }
 @media (min-width:1024px) {
-  html { --rail-width:232px }
-  html.rail-small { --rail-width:76px }
+  html { --rail-width:76px }
+  html.rail-pinned { --rail-width:232px }
   body { padding-inline-start: var(--rail-width) }
   .site-rail {
-    position:fixed; inset:0 auto 0 0; z-index:51; width:var(--rail-width);
-    display:block; overflow-y:auto; scrollbar-width:thin; padding:12px 14px 24px;
+    position:fixed; inset:0 auto 0 0; z-index:51; width:var(--rail-width); contain:layout paint style;
+    display:block; overflow:hidden auto; scrollbar-width:none; padding:12px 14px 24px;
     border-right:1px solid var(--color-border); background:var(--color-background);
   }
-  .rail-wordmark { min-height:44px; padding-left:6px }
-  .rail-group .rail-label { margin:14px 12px 4px; font-size:12px; font-weight:600; color:var(--color-secondary) }
+  .rail-head { display:flex; align-items:center; justify-content:space-between; gap:8px; min-width:202px }
+  .rail-wordmark { min-height:44px; padding-left:8px }
+  .rail-group .rail-label { margin:14px 15px 4px; font-size:12px; line-height:18px; font-weight:600; white-space:nowrap; color:var(--color-secondary) }
   .rail-group a {
-    display:flex; align-items:center; gap:12px; min-height:44px; padding:0 12px;
-    border-radius:10px; color:var(--color-secondary); font-size:14px; font-weight:500;
+    display:flex; align-items:center; gap:15px; min-height:44px; padding:0 14px; overflow:hidden; white-space:nowrap;
+    border-radius:12px; color:var(--color-secondary); font-size:14px; font-weight:500;
   }
-  .rail-group a:hover { background:var(--color-surface); color:var(--color-foreground) }
-  .rail-group a[aria-current] { background:color-mix(in srgb,var(--color-accent) 14%,transparent); color:var(--color-accent); font-weight:650 }
-  .rail-small .rail-wordmark, .rail-small .rail-group span, .rail-small .rail-group .rail-label { display:none }
-  .rail-small .rail-group { margin-top:8px; padding-top:8px; border-top:1px solid var(--color-border) }
-  .rail-small .rail-group a { justify-content:center }
+  .rail-group a > svg { flex:none }
+  .rail-group a:hover { background:var(--color-surface-2); color:var(--color-foreground) }
+  .rail-group a[aria-current] { background:color-mix(in srgb,var(--color-accent) 16%,transparent); color:var(--color-accent); font-weight:650 }
+  html:not(.rail-pinned) .site-rail :is(.rail-wordmark > span,.rail-group a > span,.rail-label,.rail-pin) { opacity:0 }
+  html:not(.rail-pinned) .site-rail:has(:focus-visible):not([data-dismissed]) { width:232px; box-shadow:0 0 0 1px var(--color-border),24px 0 48px rgb(0 0 0 / .35) }
+  html:not(.rail-pinned) .site-rail:has(:focus-visible):not([data-dismissed]) :is(.rail-wordmark > span,.rail-group a > span,.rail-label,.rail-pin) { opacity:1 }
+}
+@media (min-width:1024px) and (hover:hover) and (pointer:fine) {
+  .site-rail { transition:width 0s 120ms,box-shadow 0s 120ms }
+  .site-rail :is(.rail-wordmark > span,.rail-group a > span,.rail-label,.rail-pin) { transition:opacity 100ms ease-out }
+  .rail-group a { transition:background-color 100ms ease,color 100ms ease }
+  html:not(.rail-pinned) .site-rail:hover:not([data-dismissed]) { width:232px; box-shadow:0 0 0 1px var(--color-border),24px 0 48px rgb(0 0 0 / .35); transition-delay:150ms }
+  html:not(.rail-pinned) .site-rail:hover:not([data-dismissed]) :is(.rail-wordmark > span,.rail-group a > span,.rail-label,.rail-pin) { opacity:1; transition-delay:170ms }
+  /* Keyboard focus, Escape, pinning and choosing a page act at once. */
+  .site-rail:is([data-dismissed],:has(:focus-visible)), .rail-pinned .site-rail,
+  .site-rail:is([data-dismissed],:has(:focus-visible)) :is(.rail-wordmark > span,.rail-group a > span,.rail-label,.rail-pin) { transition:none }
+}
+/* Without a hovering pointer the pin stays reachable when the rail is compact. */
+@media (min-width:1024px) and (hover:none) {
+  html:not(.rail-pinned) .rail-head { min-width:0 }
+  html:not(.rail-pinned) .rail-wordmark { display:none }
+  html:not(.rail-pinned) .site-rail .rail-head .rail-pin { opacity:1 }
 }
 #main-content .vg-game-grid {
   display:grid; gap:12px; grid-template-columns:repeat(2,minmax(0,1fr));
@@ -1184,7 +1205,11 @@ nav[aria-label="Discover"] .vg-tabs.lg\:hidden a[aria-current] {
 @media(min-width:1024px) and (max-height:960px) {
   .site-rail {padding-block:8px}
   .rail-group a {min-height:34px}
-  .rail-group .rail-label {margin:7px 12px 1px}
+  .rail-group .rail-label {margin:7px 15px 1px}
+}
+@media(min-width:1024px) and (max-height:780px) {
+  .rail-group a {min-height:31px}
+  .rail-group .rail-label {height:9px;margin:0;visibility:hidden}
 }
 
 /* Home rows line up with the Browse grid: 4 cards, then 6. Measure the visible
@@ -1196,6 +1221,11 @@ nav[aria-label="Discover"] .vg-tabs.lg\:hidden a[aria-current] {
 @media(min-width:768px) {.vg-rail-card {width:14rem}}
 @media(min-width:1024px) {.vg-rail-card {width:calc((100cqi - 3rem) / 4)}}
 @media(min-width:1440px) {.vg-rail-card {width:calc((100cqi - 5rem) / 6)}}
+/* The compact rail leaves room for six across from 1280px. */
+@media(min-width:1280px) {
+  html:not(.rail-pinned) .vg-rail-card {width:calc((100cqi - 5rem) / 6)}
+  html:not(.rail-pinned) #main-content :is(.vg-game-grid,.vg-panel-grid) {grid-template-columns:repeat(6,minmax(0,1fr))}
+}
 
 /* Discover has at most three menus, so let their labels show in full. */
 @media(min-width:1024px) {
@@ -1216,4 +1246,51 @@ nav[aria-label="Discover"] .vg-tabs.lg\:hidden a[aria-current] {
 }
 @media (min-width:1024px) and (any-pointer:coarse) {
   .rail-group a {min-height:44px}
+}
+
+/* Opening a game: the poster you chose travels to its place on the game page.
+   Game links load a full document, so this needs no request and no library. */
+@media (prefers-reduced-motion: no-preference) {
+  @view-transition { navigation: auto; }
+}
+::view-transition { pointer-events: none; }
+::view-transition-group(*) { animation-duration: 240ms; animation-timing-function: var(--vg-ease-out); }
+::view-transition-old(root), ::view-transition-new(root) { animation-duration: 140ms; }
+.game-poster { view-transition-name: vg-poster; }
+
+/* Menus match the site where the browser allows it. Other browsers, and every
+   phone, keep their native picker. */
+@supports (appearance: base-select) {
+  @media (min-width: 1024px) and (hover: hover) and (pointer: fine) {
+    select.vg-select, select.vg-select::picker(select) { appearance: base-select; }
+    select.vg-select { display: flex; align-items: center; white-space: nowrap; overflow: hidden; }
+    select.vg-select::picker-icon { display: none; }
+    select.vg-select::picker(select) {
+      margin-block: 6px; padding: 6px; min-width: anchor-size(width); max-height: min(24rem, 60vh);
+      border: 1px solid var(--vg-border-hover); border-radius: 14px;
+      background: var(--vg-surface); color: var(--vg-text);
+      box-shadow: 0 16px 40px rgb(0 0 0 / .4); scrollbar-width: thin;
+    }
+    select.vg-select option {
+      min-height: 36px; padding: 7px 10px; border-radius: 9px; gap: 10px;
+      font-size: 14px; line-height: 1.4; background: none; color: var(--vg-text);
+    }
+    select.vg-select option:is(:hover, :focus-visible) { background: var(--vg-surface-2); outline: none; }
+    select.vg-select option:focus-visible { box-shadow: inset 0 0 0 2px var(--vg-accent); }
+    select.vg-select option:checked { color: var(--vg-accent); font-weight: 600; }
+    select.vg-select option::checkmark { order: 1; margin-inline-start: auto; }
+    select.vg-select optgroup { padding-block: 4px; font-size: 12px; color: var(--vg-text-secondary); }
+    /* Years read better as a block than as one long column. */
+    :is(#search-year-filter, #explore-year)::picker(select) { min-width: 24rem; }
+    :is(#search-year-filter, #explore-year) optgroup { display: grid; grid-template-columns: repeat(6, 1fr); align-items: center; gap: 2px; padding-inline-start: 8px; }
+    :is(#search-year-filter, #explore-year) optgroup option { justify-content: center; }
+    :is(#search-year-filter, #explore-year) optgroup option::checkmark { display: none; }
+    :is(#search-year-filter, #explore-year) optgroup option:checked { background: var(--vg-accent-soft); }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .site-rail, .site-rail :is(a, .rail-wordmark > span, .rail-group a > span, .rail-label, .rail-pin) {
+    transition: none !important;
+  }
 }

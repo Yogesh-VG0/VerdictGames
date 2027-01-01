@@ -3,10 +3,16 @@
 import { useTheme } from "@/hooks/useTheme";
 import { AnimatePresence, m as motion, useReducedMotion } from "framer-motion";
 import { Sun, Moon } from "lucide-react";
+import { useEffect } from "react";
 
 export default function ThemeToggle() {
   const { theme, toggle } = useTheme();
   const reducedMotion = useReducedMotion();
+  // The browser bar follows the theme chosen here, not only the device setting.
+  useEffect(() => {
+    document.querySelectorAll('meta[name="theme-color"]').forEach(meta =>
+      meta.setAttribute("content", theme === "dark" ? "#08080b" : "#f8fafc"));
+  }, [theme]);
 
   return (
     <motion.button

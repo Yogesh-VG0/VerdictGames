@@ -1,6 +1,6 @@
 import SiteRail from "@/components/SiteRail";
 import { Suspense as RailBoundary } from "react";
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono, Space_Grotesk } from "next/font/google";
 import { themeBootstrap } from "@/lib/theme-preference";
 import "./globals.css";
@@ -30,6 +30,14 @@ const spaceGrotesk = Space_Grotesk({
 });
 
 const enableVercelObservability = Boolean(process.env.VERCEL || process.env.VERCEL_ENV);
+
+// Phones tint the browser bar to match the page.
+export const viewport: Viewport = {
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#f8fafc" },
+    { media: "(prefers-color-scheme: dark)", color: "#08080b" },
+  ],
+};
 
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
