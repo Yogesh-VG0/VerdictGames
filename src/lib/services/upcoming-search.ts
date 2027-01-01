@@ -82,8 +82,9 @@ export async function loadUpcomingSearch(state:SearchGamesState,localRead:Promis
   const [local,discovery]=await Promise.allSettled([
     boundedHomepageRead(4500,()=>localRead), readBrowseUpcoming(),
   ]);
-  if(local.status==='rejected' && discovery.status==='rejected')throw local.reason;
-  const providerCards = discovery.status === 'fulfilled' && !discovery.value.degraded ? discovery.value.items.map(upcomingCard) : [];
+  if(local.status==='rejected' && (discovery.status==='rejected' ||
+      (discovery.value.degraded && !discovery.value.verifiedSubset)))throw local.reason;
+  const providerCards = discovery.status === 'fulfilled' && (!discovery.value.degraded || discovery.value.verifiedSubset) ? discovery.value.items.map(upcomingCard) : [];
   const cards=mergeUpcomingCards(local.status==='fulfilled'?local.value.cards || []:[],providerCards,state);
   const bothAvailable=local.status==='fulfilled' && discovery.status==='fulfilled' && !discovery.value.degraded;
   const complete=bothAvailable && local.value.totalIsExact && discovery.value.count === discovery.value.items.length;

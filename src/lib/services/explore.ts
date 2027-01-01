@@ -235,27 +235,37 @@ async function queryExplore(type: RawgListType, page = 1, pageSize = 24, year = 
       // eligibility, edition reconciliation, sorting and pagination.
       const upcoming = matching;
       let matchesUnavailable = false;
-      const unverified=new Set<number>();
       const ids = upcoming.map(item => item.id).filter(id => Number.isSafeInteger(id) && id > 0);
       const includeReviewedNintendo = upcoming.some(matchReviewedNintendoPreview);
-      const matches = await measure('matches', () => options?.calendar
-        ? boundedHomepageRead(900, async () => {
-            const rows: Awaited<ReturnType<typeof readUpcomingMatches>> = [];
-            for (let offset = 0; offset < ids.length; offset += 100) {
-              currentHomepageSignal()?.throwIfAborted();
-              rows.push(...await readUpcomingMatches(ids.slice(offset, offset + 100), includeReviewedNintendo && offset === 0));
-            }
-            return rows;
-          })
-        : ids.length <= 100 ? readUpcomingMatches(ids, includeReviewedNintendo)
-          : Promise.all(Array.from({length:Math.ceil(ids.length/100)},(_,i) =>
-              readUpcomingMatches(ids.slice(i*100,i*100+100),i===0 && includeReviewedNintendo).catch(()=>{
-                matchesUnavailable=true;
-                for(const id of ids.slice(i*100,i*100+100))unverified.add(id);
-                return [];
-              }))).then(pages=>pages.flat())).catch(() => {matchesUnavailable=true;return [];});
-      const byId = new Map((matches || []).map(item => [item.rawg_id, item]));
       const reviewed = metroidRavenousRelease;
+      // Absence from a successful lookup can mean a preview. A failed
+      // lookup must never turn an excluded catalogue row into a preview.
+      const verified = new Set<number>();
+      const matches: Awaited<ReturnType<typeof readUpcomingMatches>> = [];
+      const readBatch = async (offset: number) => {
+        const batch = ids.slice(offset, offset + 100);
+        const rows = await readUpcomingMatches(batch,
+          includeReviewedNintendo && batch.includes(reviewed.previewRawgId));
+        currentHomepageSignal()?.throwIfAborted();
+        matches.push(...rows);
+        for (const id of batch) verified.add(id);
+      };
+      const offsets = Array.from({length:Math.ceil(ids.length/100)}, (_,i) => i*100);
+      await measure('matches', async () => {
+        if (options?.calendar) {
+          await boundedHomepageRead(900, async () => {
+            for (const offset of offsets) {
+              currentHomepageSignal()?.throwIfAborted();
+              await readBatch(offset);
+            }
+          }).catch(() => {matchesUnavailable=true;});
+        } else {
+          const results = await Promise.allSettled(offsets.map(readBatch));
+          matchesUnavailable = results.some(result => result.status === 'rejected');
+        }
+      });
+      if (matchesUnavailable && !verified.size) throw new Error('Upcoming identity checks unavailable');
+      const byId = new Map((matches || []).map(item => [item.rawg_id, item]));
       const nintendoCatalogue = includeReviewedNintendo ? matches.find(row =>
         row.igdb_id === reviewed.igdbId && row.slug === reviewed.slug && row.title === reviewed.title &&
         row.release_status === 'upcoming' && row.release_date === reviewed.releaseDate &&
@@ -264,7 +274,7 @@ async function queryExplore(type: RawgListType, page = 1, pageSize = 24, year = 
         row.eligible) : undefined;
       if (nintendoCatalogue) byId.set(reviewed.previewRawgId, nintendoCatalogue);
       const eligibleUpcoming = upcoming.filter(item => {
-        if(unverified.has(item.id))return false;
+        if(!verified.has(item.id))return false;
         const local = byId.get(item.id);
         return !local || local.eligible
           && (options?.calendar || !local.release_date || local.release_date > today
@@ -395,9 +405,10 @@ async function queryExplore(type: RawgListType, page = 1, pageSize = 24, year = 
         wantToPlay: representatives.some(item => wants(item) > 0),
         distinct: representatives.some(item => wants(item) !== count(item.added)),
       };
+      const fresh = response.complete && Date.now()-Date.parse(response.fetchedAt)<=43200_000;
       return {interestMetrics,platforms:offeredPlatforms(listed.map(upcomingPlatforms)),items:mapped,count:distinct.length,page,pageSize,hasNext:page*pageSize<distinct.length,source:'rawg',
-        fetchedAt:response.fetchedAt,degraded:matchesUnavailable || !response.complete || Date.now()-Date.parse(response.fetchedAt)>43200_000,
-        ...(matchesUnavailable ? {notice:'Some catalogue details are temporarily unavailable. Showing upcoming provider records.'} : {}),
+        fetchedAt:response.fetchedAt,degraded:matchesUnavailable || !fresh,
+        ...(matchesUnavailable ? {verifiedSubset:fresh,notice:'Some catalogue details are temporarily unavailable. Showing only checked games.'} : {}),
         definition:sort === 'want-to-play'
           ? 'Games in the upcoming RAWG selection with a positive want-to-play count. Higher counts rank first, then more library additions.'
           : sort === 'confirmed' ? 'Upcoming releases with a calendar day, ranked by verified interest, recent activity and library additions.'

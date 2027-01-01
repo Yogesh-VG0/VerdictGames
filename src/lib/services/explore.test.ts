@@ -1,6 +1,6 @@
 import { visibleExploreSorts } from '@/lib/utils/explore-filters';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-const state = vi.hoisted(() => ({ rows: [] as Record<string, unknown>[], compact: null as Record<string,unknown>|null, upcoming: vi.fn(), dates: vi.fn(), portraits: vi.fn().mockResolvedValue([]) }));
+const state = vi.hoisted(() => ({ rows: [] as Record<string, unknown>[], failId: -1, compact: null as Record<string,unknown>|null, upcoming: vi.fn(), dates: vi.fn(), portraits: vi.fn().mockResolvedValue([]) }));
 vi.mock('@/lib/services/upcoming-snapshot', () => {
   const snapshot = async () => ({ ...await state.upcoming(), complete: true, fetchedAt: new Date().toISOString() });
   return { readPublishedOnly: snapshot, readCalendarUpcomingSnapshot: snapshot };
@@ -12,12 +12,14 @@ vi.mock('@/lib/services/explore-query', () => ({ readCataloguePage: async () => 
 vi.mock('@/lib/supabase/public', () => ({ getPublicSupabase: () => {
   const query: Record<string, unknown> = {};
   for (const name of ['select','in','not','neq','gt','gte','lte','contains','order','limit','abortSignal','range','or']) query[name] = () => query;
+  let failed = false;
+  query.in = (_key:string,ids:number[]) => {failed = ids.includes(state.failId);return query;};
   let selected:string[]=[];
   query.select=(fields:string)=>{selected=fields.split(',');return query;};
   const rows=()=>selected.includes('monetization') && selected.includes('rawg_id')
     ? state.rows.map(row=>Object.fromEntries(Object.entries(row).filter(([key])=>selected.includes(key))))
     : state.rows;
-  query.then = (resolve: (value: unknown) => unknown) => Promise.resolve({ data: rows(), error: null }).then(resolve);
+  query.then = (resolve: (value: unknown) => unknown) => Promise.resolve(failed ? {data:null,error:new Error('timeout')} : { data: rows(), error: null }).then(resolve);
   return { from: () => query };
 } }));
 import { readReleaseTimings } from './release-timing';
@@ -128,6 +130,24 @@ describe('Explore catalogue regressions', () => {
     }
   });
   afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
+  it.each([false,true])('never returns an unchecked preview on lookup failure (calendar=%s)',async calendar=>{
+    const results=Array.from({length:101},(_,i)=>({
+      id:77000+i,name:'Future Adventure '+i,slug:'future-adventure-'+i,released:'2099-04-01',
+      tba:false,rating:0,ratings_count:0,tags:[],genres:[],platforms:[],added:4,
+    }));
+    const read=()=>loadExplore('best-of-year',1,200,2026,'action','oldest','',undefined,{calendar,snapshotOnly:true,dateBrowse:true});
+    try {
+      state.failId=77100;
+      state.upcoming.mockResolvedValue({count:1,results:results.slice(-1)});
+      await expect(read()).rejects.toThrow('identity checks unavailable');
+      state.upcoming.mockResolvedValue({count:101,results});
+      const result=await read();
+      expect(result.verifiedSubset).toBe(true);
+      expect(result.degraded).toBe(true);
+      expect(result.items.length).toBeGreaterThan(0);
+      expect(result.items.some(game=>game.rawgId===77100)).toBe(false);
+    } finally {state.failId=-1;}
+  });
   beforeEach(() => { state.rows = []; state.compact = null; state.upcoming.mockReset(); state.dates.mockReset(); });
   it('keeps unsafe matches as exclusions across Explore and Calendar', async () => {
     const matches = [' Withdrawn ', 'CANCELED', 'delisted', 'upcoming', 'upcoming'];

@@ -105,6 +105,13 @@ describe('Upcoming discovery and catalogue union',()=>{
   const card=upcomingCard(item(1));const result=await loadUpcomingSearch(state,Promise.resolve({cards:[card],totalIsExact:true}));
   expect(result.items).toEqual([card]);expect(result.totalIsExact).toBe(false);expect(result.notice).toMatch(/temporarily unavailable/);
  });
+ it('keeps verified batches during a catalogue outage but never serves an expired feed',async()=>{
+   const feed={items:[item(8)],count:1,degraded:true};
+   mocks.explore.mockResolvedValueOnce({...feed,verifiedSubset:true}).mockResolvedValueOnce(feed);
+   const read=()=>loadUpcomingSearch(state,Promise.reject(new Error('catalogue timed out')));
+   expect(await read()).toMatchObject({total:1,totalIsExact:false,items:[{rawgId:8}]});
+   await expect(read()).rejects.toThrow('catalogue timed out');
+ });
  it('does not report an empty successful catalogue when both sources fail',async()=>{
   mocks.explore.mockRejectedValue(new Error('provider unavailable'));
   await expect(loadUpcomingSearch(state,Promise.reject(new Error('database unavailable')))).rejects.toThrow('database unavailable');

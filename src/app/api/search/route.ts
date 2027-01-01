@@ -49,7 +49,7 @@ async function readBrowse(request: NextRequest) {
       {
         status: 200,
         headers: {
-          "Cache-Control": hasDiscoveryScope(state.games) || usesEdgePreparedBrowse(state.games) || state.games.sort === "trending" || data.notice && state.games.sort === "upcoming"
+          "Cache-Control": hasDiscoveryScope(state.games) || usesEdgePreparedBrowse(state.games) || state.games.sort === "trending" || data.notice
             ? "no-store" : SEARCH_API_CACHE_CONTROL,
         },
       }
