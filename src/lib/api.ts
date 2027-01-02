@@ -840,6 +840,7 @@ export async function getGXNewsSnapshot(feed: "feed" | "popular", signal?: Abort
     articles: body.data as GXNewsItem[],
     fetchedAt: Number.isFinite(fetchedAt) ? fetchedAt : null,
     saved: response.headers.get("x-verdict-news-source") === "durable-fallback",
+    ...(response.headers.get("x-verdict-news-feed") === "latest-fallback" && { latestFallback: true }),
   };
 }
 

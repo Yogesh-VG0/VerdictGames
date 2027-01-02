@@ -15,7 +15,8 @@ function useFeed(feed: 'feed' | 'popular') {
 }
 
 export function combineNews(popular: Snapshot | undefined, feed: Snapshot | undefined, failed: boolean) {
-  const available = [popular, feed].filter((item): item is Snapshot => !!item);
+  const available = [popular?.latestFallback && feed ? undefined : popular, feed]
+    .filter((item): item is Snapshot => !!item);
   if (!available.length) return undefined;
   const now = Date.now();
   const timestamps = available.flatMap(result =>
@@ -25,7 +26,7 @@ export function combineNews(popular: Snapshot | undefined, feed: Snapshot | unde
     checkedAt: timestamps.length === available.length ? Math.min(...timestamps) : null,
     saved: available.some(result => result.saved ||
       (result.fetchedAt !== null && now - result.fetchedAt >= 3_600_000)),
-    partial: failed,
+    partial: failed || popular?.latestFallback === true,
   };
 }
 

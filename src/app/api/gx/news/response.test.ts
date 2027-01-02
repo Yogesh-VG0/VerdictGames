@@ -28,3 +28,20 @@ it('rejects malformed stored rows without promoting them to a successful feed', 
     expect(snapshot).toHaveBeenCalledWith('news_popular');
   }
 });
+
+it('labels verified latest headlines when no popular stories qualify', async () => {
+  const fetchedAt = new Date(Date.now() - 70 * 60_000).toISOString();
+  snapshot.mockResolvedValueOnce({ data: [], source: 'empty' }).mockResolvedValueOnce({
+    data: [{ article_id: 61, publisher_name: 'PC Gamer',
+      real_url: 'https://www.pcgamer.com/games/hades-2-update/',
+      title: 'Hades II gets a major new update' }],
+    source: 'cache', fetchedAt,
+  });
+  const response = await popular();
+  expect(snapshot.mock.calls).toEqual([['news_popular'], ['news_feed']]);
+  expect(response.status).toBe(200);
+  expect(response.headers.get('x-verdict-news-feed')).toBe('latest-fallback');
+  expect(response.headers.get('x-verdict-news-fetched-at')).toBe(fetchedAt);
+  expect(response.headers.get('cache-control')).toBe('no-store');
+  expect((await response.json()).data.map((item: { id: number }) => item.id)).toEqual([61]);
+});
