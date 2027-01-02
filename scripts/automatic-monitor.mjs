@@ -4,6 +4,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {reviewLines} from './lib/steam-week.mjs';
 import {actions,transitions,forecast} from './lib/autonomy.mjs';
+import {reportDue,discoveryUnconfirmed} from './lib/observation-week.mjs';
 import {readMonitor,firstWeek} from './lib/monitor-data.mjs';
 import {connectDb,closeDb} from './lib/db-connect.mjs';
 
@@ -69,11 +70,11 @@ async function main(){
   let week;
   try {
     Object.assign(sample,await readMonitor(sql));
-    if(day==='2027-01-09' && !prior.reported && at.getUTCHours()>=2) week=await firstWeek(sql);
+    if(reportDue(at,prior)) week=await firstWeek(sql);
   } catch { sample.telemetry=false; }
   finally { await closeDb(sql); }
-  const state={...sample,...transitions(prior,sample),reported:prior.reported||Boolean(week)};
-  const daily=Object.entries(prior.daily??{}).filter(([key])=>at-Date.parse(key)<10*86400000);
+  const state={...sample,...transitions(prior,sample),through:week?'2027-01-09':prior.through};
+  const daily=Object.entries(prior.daily??{}).filter(([key])=>at-Date.parse(key)<11*86400000);
   state.daily=Object.fromEntries(daily);
   if(sample.sizes) {
     const sizes={...sample.sizes,total:sample.database};
@@ -89,18 +90,18 @@ async function main(){
   summary('CPU per hour '+(sample.billing?.perHour?.toFixed(2)??'not measured')+'. ISR writes not measured.');
   summary('Checks needing attention now: '+(state.bad.join(', ')||'none')+'.');
   if(week){
-    const lines=['# January 2–8 operating report','','| UTC | Games added | Full refreshes | Missing successful slots | CPU s/h, trailing day | Database MB | Feed ages, hours |',
+    const lines=['# January 3–9 operating report','','| UTC | Games added | Full refreshes | Missing successful slots | CPU s/h, trailing day | Database MB | Feed ages, hours |',
       '|---|---:|---:|---|---:|---:|---|'];
     for(const r of week){
       const s=state.daily[r.date];
-      if(!s || s.discovery>24) r.missed.push('daily discovery unconfirmed');
+      if(discoveryUnconfirmed(s)) r.missed.push('daily discovery unconfirmed');
       lines.push('| '+[r.date,r.added,r.refreshed,r.missed.join(', ')||'none',s?.cpu?.toFixed(2)??'not measured',
         s?(s.sizes.total/1e6).toFixed(2):'not measured',s?JSON.stringify(s.feeds):'not measured'].join(' | ')+' |');
     }
     lines.push('','ISR writes not measured by the billing client.','Database growth by table (bytes):',JSON.stringify(state.growth??'not measured'));
     lines.push(...reviewLines(week));
     summary(lines.join('\n'));
-    writeFileSync('january-8.md',lines.join('\n'));
+    writeFileSync('january-9.md',lines.join('\n'));
   }
   writeFileSync('freshness.json',JSON.stringify(state));
   await issue(state);
