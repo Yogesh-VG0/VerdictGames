@@ -2,7 +2,8 @@
 import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {isFreshSlot} from '../../ops/maintenance-cron/slots.mjs';
-import {storefrontAdmissionConfig} from './storefront-admission-config.mjs';
+import {matchesWriter} from '../../ops/maintenance-cron/vercel-rotation.mjs';
+import {storefrontAdmissionConfig, storefrontDailyLimit, storefrontSlotLimit} from './storefront-admission-config.mjs';
 import {isHeld} from './steam-intake-policy.mjs';
 import {sameEdition} from '../../src/lib/external/igdb-edition.mjs';
 import {classify,normalized} from '../expansion/screen.mjs';
@@ -46,20 +47,28 @@ export async function readIntakeWindow(sql,slot,env=process.env){
     env.CATALOGUE_BUDGET_JOB!=='refresh-upcoming-snapshot'||env.CATALOGUE_ROTATION_CLAIMED!=='true'||
     env.CATALOGUE_SCOPED_PUBLICATION_HOLD!=='true'||env.AUTOMATIC_SLOT!==slot||!isFreshSlot(slot)||
     !/T(02|08|14|20):53:00\.000Z$/.test(slot)||!env.VERIFIED_STOREFRONT_CHECKOUT||
-    env.CATALOGUE_VERCEL_ROTATION!==env.VERIFIED_STOREFRONT_CHECKOUT+':'+env.VERDICT_VERCEL_HOME_CHUNK)
+    !matchesWriter(env,env.VERIFIED_STOREFRONT_CHECKOUT))
     throw Error('Unqualified expansion slot');
   const rows=JSON.parse(readFileSync(new URL('./expansion-hints.json',import.meta.url)));
   if(queueDigest(rows)!==pin)throw Error('Expansion pin mismatch');
   return sql.begin('read only',async tx=>{
     await tx.unsafe("SET LOCAL lock_timeout='200ms';SET LOCAL statement_timeout='1100ms';SET LOCAL transaction_timeout='3000ms'").simple();
     const [state]=await tx`SELECT pg_database_size(current_database())<294000000 AS fits,
+      (SELECT count(*)::int FROM public.scheduler_runs WHERE job_name='refresh-upcoming-snapshot'
+        AND started_at>=${slot.slice(0,10)+'T00:00:00.000Z'}::timestamptz
+        AND metadata ? 'storefront_reservation'
+        AND left(coalesce(metadata->>'nominal_slot',metadata->>'admission_slot'),10)=${slot.slice(0,10)}) AS reserved,
       (SELECT metadata->'expansion'->'next' FROM (
         SELECT metadata FROM public.scheduler_runs WHERE job_name='refresh-upcoming-snapshot'
           AND status='success' ORDER BY started_at DESC LIMIT 48
       ) r WHERE metadata->'expansion'->>'generation'=${pin}
         ORDER BY metadata->>'nominal_slot' DESC LIMIT 1) AS cursor`;
     if(state?.fits!==true)return null;
+    if (!Number.isInteger(state.reserved) || state.reserved<0 || state.reserved>storefrontDailyLimit)
+      throw Error('Invalid catalogue reservation count');
+    const capacity=Math.min(storefrontSlotLimit(slot,pin),storefrontDailyLimit-state.reserved);
     const offset=state.cursor??0;
+    if(capacity===0)return {generation:pin,total:rows.length,next:offset,capacity,hints:[]};
     const page=windowFor(rows,offset);
     const free=await tx`SELECT p.game FROM jsonb_to_recordset(${tx.json(page.map(({game,app})=>({game,app})))}::jsonb) p(game int,app int)
       WHERE NOT EXISTS (SELECT 1 FROM public.games WHERE igdb_id=p.game OR steam_app_id=p.app)
@@ -67,7 +76,7 @@ export async function readIntakeWindow(sql,slot,env=process.env){
         (source_name='igdb' AND source_game_id=p.game::text) OR
         (source_name='steam' AND source_game_id=p.app::text))`;
     const todo=new Set(free.map(x=>x.game));
-    return {generation:pin,total:rows.length,next:(offset+page.length)%rows.length,
+    return {generation:pin,total:rows.length,next:(offset+page.length)%rows.length,capacity,
       hints:page.filter(x=>todo.has(x.game)&&!isHeld(x.game,x.app))};
   });
 }

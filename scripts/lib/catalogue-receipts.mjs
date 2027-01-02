@@ -1,3 +1,4 @@
+import {storefrontDailyLimit,storefrontSlotLimit} from './storefront-admission-config.mjs';
 import {catalogueIssues} from './catalogue-integrity.mjs';
 import {createHash} from 'node:crypto';
 import {matchesSlot, parseUtcMinute, slots, maxSlotAgeMs} from '../../ops/maintenance-cron/slots.mjs';
@@ -79,24 +80,28 @@ export async function verifyFullWrites(sql, rows, coverage, env=process.env) {
 // A feed success precedes the insertion transaction. Require the separate
 // acknowledgement and the same published identity, even if the job is green.
 export function inspectStorefrontReceipts(rows) {
-  const slots = new Set(), games = new Set(), generations = new Set();
+  const slots = new Set(), games = new Set(), generations = new Set(), daily = new Map();
   let invalid = 0;
   for (const row of rows) {
     const {slot, reservation, confirmation, generation, game_id:game} = row;
     const position=row.ordinal??0;
-    const capacity=row.ranked===true ? ({'02':3,'08':2,'14':3,'20':2})[slot?.slice(11,13)] : /T(08|20):53:00\.000Z$/.test(slot)?1:0;
+    const capacity=row.ranked===true ? storefrontSlotLimit(slot,row.expansion_generation) :
+      /T(08|20):53:00\.000Z$/.test(slot)?1:0;
+    const day=slot?.slice(0,10);
     const key=slot+'-'+position;
     if (!Number.isFinite(parseUtcMinute(slot)) || !slot.endsWith(':53:00.000Z') || !capacity ||
         !Number.isInteger(position) || position<0 || position>=capacity ||
         !/^[0-9a-f]{64}$/.test(reservation) || confirmation !== reservation ||
         generation !== reservation || !game || row.visible !== true ||
-        slots.has(key) || games.has(game) || generations.has(generation)) {
+        slots.has(key) || games.has(game) || generations.has(generation) ||
+        (daily.get(day)??0)>=storefrontDailyLimit) {
       invalid++;
       continue;
     }
     slots.add(key);
     games.add(game);
     generations.add(generation);
+    daily.set(day,(daily.get(day)??0)+1);
   }
   return {confirmed:games.size, invalid};
 }
