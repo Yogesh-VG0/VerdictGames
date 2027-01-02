@@ -142,8 +142,14 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const rates=[];
   const reviewReady=reviewRequested && await automaticReviewReady(r=>rates.push(
     [r.swapInPerSecond,r.swapOutPerSecond,r.majorFaultsPerSecond]));
-  if(reviewRequested && process.env.GITHUB_OUTPUT)
-    appendFileSync(process.env.GITHUB_OUTPUT,'review_evidence='+JSON.stringify({ready:reviewReady,rates,checkedAt:Date.now(),run:process.env.GITHUB_RUN_ID})+'\n');
+  if(reviewRequested && process.env.GITHUB_OUTPUT){
+    const evidence=JSON.stringify({ready:reviewReady,rates,checkedAt:Date.now(),run:process.env.GITHUB_RUN_ID});
+    appendFileSync(process.env.GITHUB_OUTPUT,'review_evidence='+evidence+'\n');
+    // Both steps run in the same trusted job. This keeps the workflow compatible
+    // with the current writer pin throughout the deployment and rollback.
+    if(process.env.GITHUB_ACTIONS==='true' && process.env.GITHUB_ENV)
+      appendFileSync(process.env.GITHUB_ENV,'STEAM_REVIEW_BATCH_EVIDENCE='+evidence+'\n');
+  }
   if (reviewRequested && !reviewReady)
     console.warn('::warning::Hourly Steam review rotation deferred. Check project egress, live paging, recent timeouts and database probe.');
   if (!verdict.runJob) {

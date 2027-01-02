@@ -511,7 +511,6 @@ jobs:
         timeout-minutes: 2
         env:
           STEAM_REVIEW_ROTATION: auto4
-          STEAM_REVIEW_BATCH_EVIDENCE: ${{ steps.pressure.outputs.review_evidence }}
           STEAM_REVIEW_GUARD: ${{ steps.pressure.outputs.review_ready == 'true' && 'ready' || 'deferred' }}
           STEAM_REVIEW_CLAIMED: ${{ steps.slot.outputs.claimed }}
           CATALOGUE_PUBLISHER_ENABLED: ${{ vars.CATALOGUE_PUBLISHER_ENABLED }}
