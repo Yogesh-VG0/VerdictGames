@@ -117,4 +117,5 @@ jobs:
         with:
           name: january-9
           path: january-9.md
+          if-no-files-found: error
           retention-days: 30
