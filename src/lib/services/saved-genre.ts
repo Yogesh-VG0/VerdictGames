@@ -1,3 +1,6 @@
+import { confidenceWeightedScore } from '../utils/quality';
+import { eligibleGenreRow } from './genre-ranks';
+import type { CataloguePage } from './explore-query';
 import { REVIEWED_CARD_COLUMNS_WITH_DESC } from '../db/columns';
 import { mapGameRowAt } from '../db/mappers';
 import { getPublicSupabase } from '../supabase/public';
@@ -51,4 +54,44 @@ export async function savedGenrePage(genre: string, platform: string, page: numb
     items.push(mapGameRowAt(row, now));
   }
   return { items, total, pageSize: size, hasMore: start + size < total };
+}
+
+export type ActionProof={total:number; selected:{id:string;slug:string;reviews:number}[]};
+
+export async function savedActionProof(day:string,page:number):Promise<ActionProof|null> {
+  if (!Number.isInteger(page) || page<1 || page>EXPLORE_MAX_PAGE || day!==new Date().toISOString().slice(0,10)) return null;
+  const index=await savedBrowseIndex(true);
+  const ranks=index.genreRanks;
+  if(!ranks || ranks.day!==day || !Number.isSafeInteger(ranks.total) ||
+      ranks.total<1 || ranks.total>index.rows.length ||
+      !Array.isArray(ranks.top) || ranks.top.length!==ranks.total) return null;
+  const selected=ranks.top.slice((page-1)*24,page*24).map(({offset,reviews})=>{
+    const row=index.rows[offset];
+    return {id:row?.id,slug:row?.slug,reviews};
+  });
+  if(selected.some(r=>!r.id || !r.slug || !Number.isSafeInteger(r.reviews)) ||
+      new Set(selected.map(r=>r.id)).size!==selected.length)return null;
+  return {total:ranks.total,selected};
+}
+
+export async function hydrateActionRanking(day:string,{selected,total}:ActionProof,signal:AbortSignal):Promise<CataloguePage|null>{
+  if(!selected.length)return {rows:[],count:total,fetchedAt:new Date().toISOString()};
+  const ids=selected.map(row=>row.id);
+  const {data,error}=await getPublicSupabase().from('games')
+    .select(REVIEWED_CARD_COLUMNS_WITH_DESC+',is_adult,explore_primary_safe')
+    .in('id',ids).limit(24).abortSignal(signal);
+  if(error || data?.length!==selected.length)return null;
+  const byId=new Map((data as unknown as (GameRow & { explore_primary_safe:boolean })[]).map(g=>[g.id,g]));
+  const rows:CataloguePage['rows']=[];
+  for(const expected of selected){
+    const {reviews}=expected;
+    const game=byId.get(expected.id);
+    if (!game || game.slug!==expected.slug || !eligibleGenreRow(game,day) || !isPublicSafeGame(game) ||
+        !game.genres?.includes('Action') || (game.review_count??0)!==reviews)return null;
+    const previous=rows.at(-1);
+    if(previous && ((previous.review_count??0)<reviews ||
+        ((previous.review_count??0)===reviews && previous.slug.localeCompare(game.slug,'en-US')>=0)))return null;
+    rows.push({...game,ranking_score:confidenceWeightedScore(game),rank:null});
+  }
+  return {rows,count:total,fetchedAt:new Date().toISOString()};
 }

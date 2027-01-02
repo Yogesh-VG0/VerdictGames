@@ -1,16 +1,16 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { gzipSync } from 'node:zlib';
 import { loadExplore } from './explore';
-import { savedGenrePage } from './saved-genre';
+import { savedActionProof, hydrateActionRanking, savedGenrePage } from './saved-genre';
 
 const mock = vi.hoisted(() => ({
-  rpc: vi.fn(), cache: vi.fn(), from: vi.fn(), fetch: vi.fn(), checked: vi.fn(),
+  current:vi.fn(), rpc: vi.fn(), cache: vi.fn(), from: vi.fn(), fetch: vi.fn(), checked: vi.fn(),
 }));
 vi.mock('./explore-query', () => ({ readCataloguePage: mock.rpc }));
 vi.mock('./public-verdict-ranks', () => ({ checkedExclusions: mock.checked, rankColumns: 'id,slug,title' }));
 vi.mock('next/cache', () => ({
   unstable_cache: (read: (...args: unknown[]) => unknown, keys: string[]) =>
-    (...args: unknown[]) => keys.includes('discovery-public-v11')
+    (...args: unknown[]) => keys.includes('discovery-public-v13') && mock.current() ? Promise.resolve(mock.current()) : keys.includes('discovery-public-v11')
       ? Promise.resolve(mock.cache() ?? read(...args)) : read(...args),
 }));
 vi.mock('../supabase/public', () => ({ getPublicSupabase: () => ({ from: mock.from }) }));
@@ -108,4 +108,59 @@ it('refuses an incomplete or failed RLS read and never retries it', async () => 
     await expect(loadExplore('genre',1,24,2025,'action')).rejects.toMatchObject({ code:'57014' });
   }
   expect(mock.from).toHaveBeenCalledTimes(2);
+});
+
+it('hydrates an exact current Action ranking in order and refuses incomplete or changed evidence',async()=>{
+  const day=new Date().toISOString().slice(0,10);
+  const rows=games.map(({id,slug})=>({id,slug,postings:[]}));
+  const top=games.map((g,offset)=>({offset,reviews:g.review_count}));
+  const publish=(ranked=top,observed=day)=>mock.current.mockReturnValue(gzipSync(JSON.stringify({
+    rows,genreRanks:{day:observed,total:rows.length,top:ranked}
+  })).toString('base64'));
+  const read=async()=>{
+    const proof=await savedActionProof(day,1);
+    return proof && hydrateActionRanking(day,proof,AbortSignal.timeout(1500));
+  };
+  publish();
+  const result=await read();
+  expect(result?.rows.map(g=>g.slug)).toEqual(games.slice(0,24).map(g=>g.slug));
+  expect(mock.fetch.mock.calls[0][1]).toHaveLength(24);
+  publish(top,'2000-01-01');
+  expect(await read()).toBeNull();
+  publish(top.slice(1));
+  expect(await read()).toBeNull();
+  publish([top[0],...top.slice(0,-1)]);
+  expect(await read()).toBeNull();
+  expect(mock.from).toHaveBeenCalledTimes(1);
+  publish(top.map(x=>({...x,reviews:0})));
+  expect(await read()).toBeNull();
+  publish();
+  for(const change of [{genres:['RPG'],tags:['Action']},{release_status:'cancelled'},{is_adult:true},{slug:'renamed'}]){
+    mock.from.mockReturnValueOnce({
+      select:vi.fn().mockReturnThis(),in:vi.fn().mockReturnThis(),limit:vi.fn().mockReturnThis(),
+      abortSignal:async()=>({data:[{...games[0],...change},...games.slice(1,24)],error:null}),
+    });
+    expect(await read()).toBeNull();
+  }
+});
+
+it('continues the same order after the first three pages and handles the short final page', async()=>{
+  const day=new Date().toISOString().slice(0,10);
+  const rows=Array.from({length:77},(_,i)=>({...games[0],slug:'test-'+i,id:String(i),review_count:99-i}));
+  const top=rows.map(({review_count},offset)=>({offset,reviews:review_count}));
+  mock.current.mockReturnValue(gzipSync(JSON.stringify({
+    rows,genreRanks:{day,top,total:rows.length},
+  })).toString('base64'));
+  const tail=await savedActionProof(day,4);
+  expect(tail?.selected.map(r=>r.id)).toEqual(['72','73','74','75','76']);
+  mock.from.mockReturnValueOnce({
+    select:vi.fn().mockReturnThis(),in:vi.fn().mockReturnThis(),limit:vi.fn().mockReturnThis(),
+    abortSignal:async()=>({data:rows.slice(72).reverse(),error:null}),
+  });
+  const result=await hydrateActionRanking(day,tail!,AbortSignal.timeout(1600));
+  expect(result?.count).toBe(77);
+  expect(result?.rows.map(r=>r.id)).toEqual(['72','73','74','75','76']);
+  const empty=await savedActionProof(day,5);
+  expect(await hydrateActionRanking(day,empty!,AbortSignal.timeout(1600))).toMatchObject({count:77,rows:[]});
+  expect(mock.from).toHaveBeenCalledTimes(1);
 });

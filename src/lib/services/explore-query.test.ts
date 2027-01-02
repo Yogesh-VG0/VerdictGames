@@ -138,3 +138,29 @@ it('reserves time for the saved genre fallback without retrying an expired ranki
     expect(state.rpc).toHaveBeenCalledTimes(1);
   } finally {timeout.mockRestore();warn.mockRestore();}
 });
+
+it('uses the checked ranking only for common unfiltered Action pages and retains SQL on a miss',async()=>{
+  vi.resetModules();
+  state.rpc.mockReset();
+  vi.stubEnv('VERCEL_ENV','production');
+  vi.stubEnv('VERDICT_VERIFIED_HOME','1');
+  vi.stubEnv('VERDICT_SUPABASE_DISCOVERY','1');
+  const savedActionProof=vi.fn().mockResolvedValueOnce(valid).mockResolvedValue(null);
+  vi.doMock('./saved-genre',()=>({savedActionProof,hydrateActionRanking:async()=>valid}));
+  try {
+    const {readCataloguePage}=await import('./explore-query');
+    const read=(genre:string,platform='')=>readCataloguePage('genre',0,genre,platform,'default',1,24,'2027-01-02');
+    expect(await read('Action')).toEqual(valid);
+    expect(state.rpc).not.toHaveBeenCalled();
+    response(valid);
+    await read('Action');
+    await read('Action','PC');
+    await read('RPG');
+    expect(state.rpc).toHaveBeenCalledTimes(3);
+    expect(savedActionProof).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.doUnmock('./saved-genre');
+    vi.unstubAllEnvs();
+    vi.resetModules();
+  }
+});
