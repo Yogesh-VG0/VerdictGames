@@ -11,9 +11,9 @@ export interface CataloguePage {
 class MissingCatalogueQuery extends Error {}
 let missingUntil = 0;
 
-async function query(type:RawgListType, year:number, genre:string, platform:string, sort:ExploreSort, page:number, pageSize:number, day:string):Promise<CataloguePage> {
+async function query(type:RawgListType, year:number, genre:string, platform:string, sort:ExploreSort, page:number, pageSize:number, day:string, remaining?:AbortSignal):Promise<CataloguePage> {
   const started=performance.now();
-  const signal=AbortSignal.timeout(type==='genre' && sort==='default' ? 1600 : 5000);
+  const signal=remaining??AbortSignal.timeout(type==='genre' && sort==='default' ? 1600 : 5000);
   const args = {
     p_type:type,p_year:year,p_genre:genre,p_platform:platform,p_sort:sort,p_page:page,p_page_size:pageSize,p_day:day,
   };
@@ -84,13 +84,36 @@ function readSharedPage(...args: Parameters<typeof query>): Promise<CataloguePag
 const cached = compactPublicCache(readSharedPage.bind(null),['public-explore-sql-v4'],{revalidate:300,tags:['public-explore']});
 // The broadest genre results change slowly. Retain a successful public page
 // longer instead of rebuilding the same ranking every five minutes.
+// Only the 24 checked identities belong in the cache key. The complete
+// discovery index is read outside unstable_cache, which bypasses nested reads.
+async function loadWidePage(day:string,page:number,proof:import('./saved-genre').ActionProof) {
+  const signal=AbortSignal.timeout(1600);
+  const saved=await (await import('./saved-genre')).hydrateActionRanking(day,proof,signal);
+  if(saved)return saved;
+  signal.throwIfAborted();
+  throw new Error('Action ranking changed during verification');
+}
+const rankedPage=compactPublicCache(loadWidePage.bind(null),['public-explore-wide-ranked-v2'],{revalidate:1800,tags:['public-explore']});
 const wideGenre = compactPublicCache(readSharedPage.bind(null),['public-explore-wide-v1'],{revalidate:1800,tags:['public-explore']});
 export async function readCataloguePage(type:RawgListType, year:number, genre:string, platform:string, sort:ExploreSort, page:number, pageSize:number, day:string):Promise<CataloguePage|null> {
-  if (Date.now()<missingUntil) return null;
   try {
     const currentYear=Number(day.slice(0,4));
     const commonYear=type!=='popular-in-year' || year>=currentYear-2 && year<=currentYear;
     const read=commonYear && page<=3 && pageSize===24 && platform==='' && (sort==='default' || type==='popular-in-year' && sort==='rating') ? (type==='genre' && genre==='Action' ? wideGenre : cached) : readSharedPage;
+    if (type==='genre' && genre==='Action' && platform==='' && sort==='default' && pageSize===24 &&
+        process.env.VERDICT_SUPABASE_DISCOVERY==='1' &&
+        (await import('./homepage-isr')).verifiedVercelHome()) {
+      const {savedActionProof}=await import('./saved-genre');
+      const proof=await savedActionProof(day,page).catch(async error=>{
+        const {unstable_rethrow}=await import('next/navigation');
+        unstable_rethrow(error);
+        return null;
+      });
+      // Keep long-tail pages out of the shared cache.
+      if(!proof) throw new Error('Current Action ranking unavailable');
+      return await (page<=3 ? rankedPage : loadWidePage)(day,page,proof);
+    }
+    if (Date.now()<missingUntil) return null;
     return await read(type,type==='popular-in-year'?year:0,type==='genre'?genre:'',platform,sort,page,pageSize,day);
   } catch (error) {
     if (!(error instanceof MissingCatalogueQuery)) throw error;

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {boundedFamily,groupBudget,member,reverseItems,saveGroups} from './discovery-groups.mjs';
+import {groupDue,boundedFamily,groupBudget,member,reverseItems,saveGroups} from './discovery-groups.mjs';
 import {compact,languageMatrix} from './discovery.mjs';
 test('reverse relationships paginate by ID and omit other parents',async()=>{
   let calls=0;
@@ -56,4 +56,11 @@ test('only complete or verified empty families get a completion marker',async()=
  const saved=await saveGroups(sql,async()=>[],[{id:'empty',source:1},{id:'missing',source:2}],
    [{id:1},{id:2,dlcs:[3]}],new Set());
  assert.deepEqual(saved,['empty']);
+});
+
+test('skip only recently completed unchanged families and periodically refresh reverse-only children',()=>{
+ const record={recentGroup:true,completedSource:'4:123'};
+ assert.equal(groupDue(record,{id:4,updated_at:123}),false);
+ for(const input of [{id:4},{id:5,updated_at:123},{id:4,updated_at:124}])assert.equal(groupDue(record,input),true);
+ for(const row of [{}, {...record,recentGroup:false}])assert.equal(groupDue(row,{id:4,updated_at:123}),true);
 });

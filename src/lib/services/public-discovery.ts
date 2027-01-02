@@ -1,3 +1,4 @@
+import { genreRanks } from './genre-ranks';
 import { matchingCounts, savedRatingCounts, type RatingCounts } from './saved-rating-counts';
 import { savedChartTypes, savedModes, type SavedModes } from './saved-chart-types';
 import { createHash } from 'node:crypto';
@@ -88,11 +89,13 @@ export async function prepareDiscoverySnapshot(denied:string[], read:(
   }));
   const base = buildDiscoveryIndex(permitted,evidence,day,savedTypes,true);
   const index = { ...base, ...browseFacets(permitted,base.rows,day) };
+  const ranks = genreRanks(permitted,base.rows,day);
   for (const key of ['highest-rated-v2','most-reviewed-v2','hidden-gems-v2','co-op-v1','multiplayer-v1','review-counts-v1'])
     if (!index.witnesses.includes(key)) throw new Error('Incomplete discovery evidence');
   // A directory must never push the existing chart cache past its limit.
   const studios = buildStudioDirectory(permitted, true);
-  const extended = packSnapshot({ ...index, studios });
+  // Optional ranking offsets must never displace a directory or prevent publication.
+  const extended = packSnapshot({ ...index, studios, genreRanks:ranks }) ?? packSnapshot({ ...index, studios });
   if (extended) return extended;
   const compactDirectory = packSnapshot({...index,studios:buildStudioDirectory(permitted)});
   if (compactDirectory) return compactDirectory;
@@ -146,7 +149,7 @@ async function savedFallback(denied:string[], windows:ReturnType<typeof discover
   return readSavedOnly(() => legacy(denied,windows.previous));
 }
 
-type Index = ReturnType<typeof buildDiscoveryIndex> & ReturnType<typeof browseFacets> & { studios?: StudioEntry[] };
+type Index = ReturnType<typeof buildDiscoveryIndex> & ReturnType<typeof browseFacets> & { studios?: StudioEntry[]; genreRanks?: ReturnType<typeof genreRanks> };
 type YearOptions = {all:number[]; released:number[]; upcoming:number[]};
 type Snapshot = {packed:string; reuse?: {key:string; started:number}};
 
@@ -256,9 +259,17 @@ export async function catalogueYearOptions():Promise<YearOptions> {
 
 // Never join a full index build or start one after a ranking timeout. The
 // saved-only guard runs inside each cached builder, including on a cold miss.
-export async function savedBrowseIndex() {
+export async function savedBrowseIndex(currentOnly=false) {
   const denied = checkedExclusions(process.env.VERDICT_DISCOVERY_EXCLUSIONS ?? '');
   const windows = discoveryWindows(Date.now());
+  if (currentOnly) {
+    const key=JSON.stringify([denied,windows.current.id,evidenceRevision]);
+    if (current?.reuse?.key===key && current.index && Date.now()>=current.reuse.started &&
+        Date.now()-current.reuse.started<300_000) return current.index;
+    const started=Date.now();
+    const packed=await readSavedOnly(() => snapshot(denied,windows.current));
+    return fullIndex({packed,reuse:{key,started}});
+  }
   const packed = await readSavedOnly(() => snapshot(denied,windows.current)).catch(async error => {
     const { unstable_rethrow } = await import('next/navigation');
     unstable_rethrow(error);

@@ -446,7 +446,7 @@ async function queryExplore(type: RawgListType, page = 1, pageSize = 24, year = 
         readCataloguePage(type,year,EXPLORE_GENRES[genre] || '',platform,type === 'all-time' ? 'default' : sort,page,pageSize,today));
     } catch (error) {
       const genreName = EXPLORE_GENRES[genre];
-      if (type !== 'genre' || sort !== 'default' || !genreName ||
+      if (type !== 'genre' || genreName==='Action' || sort !== 'default' || !genreName ||
         !error || typeof error !== 'object' || !(('code' in error && error.code==='57014') || (error instanceof Error && error.name==='TimeoutError'))) throw error;
       // The incumbent's database timeout must not trigger a second dynamic
       // ranking. A separately certified Browse projection can show matches

@@ -3,7 +3,8 @@ import { healthFetch } from './health-fetch.mjs';
 import { pathToFileURL } from 'node:url';
 
 const origin = 'https://www.verdict.games';
-const upcomingPaths = ['/', '/explore?sort=upcoming', '/calendar', '/sitemap.xml'];
+// Explore is force-dynamic. Rendering it after each refresh cannot warm its HTML.
+const upcomingPaths = ['/', '/calendar', '/sitemap.xml'];
 
 export async function warmPublicPages(send = healthFetch, job, completed) {
   const results = [];

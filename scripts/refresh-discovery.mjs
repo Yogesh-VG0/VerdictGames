@@ -8,7 +8,7 @@ import {readQualifiedSteamPortrait} from './lib/steam-portrait-artwork.mjs';
 import {collectCovers,coverKey,refreshUpcomingPosters} from './lib/upcoming-covers.mjs';
 import {combineEvents} from './lib/calendar-events.mjs';
 import {publishSimilar} from './lib/publish-similar.mjs';
-import {groupBudget, relationFields, saveGroups, verifiedBundle, editionSignal} from './lib/discovery-groups.mjs';
+import {groupDue, groupBudget, relationFields, saveGroups, verifiedBundle, editionSignal} from './lib/discovery-groups.mjs';
 import {compact, showcases} from './lib/discovery.mjs';
 
 let phase = 'credentials';
@@ -86,15 +86,19 @@ async function refresh(){
       select game_id from public.discovery_snapshots
       where kind='game' and game_id is not null order by saved_at asc,game_id limit 40
     )
-    select g.id,g.title,g.slug,g.igdb_id,g.steam_app_id,g.developer,g.release_date from public.games g
+    select g.id,g.title,g.slug,g.igdb_id,g.steam_app_id,g.developer,g.release_date,
+      a.saved_at>now()-interval '6 days' as "recentGroup",a.payload->>'stamp' as "completedSource"
+      from public.games g
       left join public.discovery_snapshots s on s.game_id=g.id
       left join public.discovery_groups a on a.key='attempt:'||g.id::text and a.payload->>'complete'='true'
       where g.igdb_id>0 and g.is_adult is false and not coalesce(g.is_provisional,false)
         and (s.game_id is null or s.source_id=g.igdb_id)
       order by case when g.id in (select game_id from anchors) then -2
                when g.id in (select id from public.games where not is_adult and not is_provisional order by review_count desc nulls last,id limit 500)
-                 and (a.saved_at is null or a.saved_at<now()-interval '6 days') then -1 when s.saved_at<now()-interval '6 days' and
-                   (a.saved_at is null or a.saved_at<now()-interval '6 days') then 0 else 1 end,
+                 and (a.saved_at is null or a.saved_at<now()-interval '6 days') then -1
+               -- Give each shard a day ahead of repeatedly held high-review titles.
+               when mod(abs(hashtext(g.id::text)::bigint),10)=mod((current_date-date '2027-01-01')::bigint,10) then 0
+               when a.saved_at is null then 1 when a.saved_at<now()-interval '6 days' then 2 else 3 end,
                date_trunc('day',a.saved_at) nulls first,coalesce(g.review_count,0) desc,
                coalesce(g.current_players,0) desc,g.id limit 1500`;
     // Include the oldest verified records before new candidates. A day
@@ -107,7 +111,7 @@ async function refresh(){
       });
       if(!batch.length) continue;
       phase = 'detail fetch';
-      const rows=await igdb('games',`fields name,language_supports.language.name,language_supports.language_support_type.name,game_status.status,alternative_names.name,first_release_date,version_parent,involved_companies.developer,involved_companies.company.name,game_type.type,themes.name,game_modes.name,player_perspectives.name,websites.url,franchises.name,collections.name,${relationFields},similar_games,external_games.uid,external_games.external_game_source,hypes; where id=(${batch.map(g=>Number(g.igdb_id)).join(',')}); limit 40;`);
+      const rows=await igdb('games',`fields name,updated_at,language_supports.language.name,language_supports.language_support_type.name,game_status.status,alternative_names.name,first_release_date,version_parent,involved_companies.developer,involved_companies.company.name,game_type.type,themes.name,game_modes.name,player_perspectives.name,websites.url,franchises.name,collections.name,${relationFields},similar_games,external_games.uid,external_games.external_game_source,hypes; where id=(${batch.map(g=>Number(g.igdb_id)).join(',')}); limit 40;`);
       const updates=[];
       for(const g of batch){
         const provider=rows.find(x=>x.id===g.igdb_id);
@@ -127,12 +131,19 @@ async function refresh(){
         return signal?[{id:g.id,source:g.igdb_id,signal,developer:g.developer,seriesOnly:!verifiedBundle(g,provider)}]:[];
       });
       phase = 'series and studio artwork';
-      if(updates.length||extra.length){
+      const sources=new Map(rows.map(row=>[row.id,row]));
+      const pending=[...updates,...extra].filter(item=>groupDue(batch.find(g=>g.id===item.id),sources.get(item.source)));
+      if(pending.length){
         try {
-          const saved=await groups.run(igdb,read=>saveGroups(sql,read,[...updates,...extra],rows,knownGroups));
-          // Do not advance the queue before saving the whole family, including a known empty one.
-          if(saved?.length && Number(budget.bytes)<294000000) await sql`insert into public.discovery_groups(key,payload)
-            select 'attempt:'||id,'{"complete":true}'::jsonb from jsonb_array_elements_text(${sql.json(saved)}::jsonb) as t(id)
+          const saved=await groups.run(igdb,read=>saveGroups(sql,read,pending,rows,knownGroups));
+          const markers=(saved??[]).map(id=>{
+            const source=pending.find(item=>item.id===id).source;
+            const updated=sources.get(source)?.updated_at;
+            return {id,stamp:Number.isSafeInteger(updated)?source+':'+updated:null};
+          });
+          if(markers.length && Number(budget.bytes)<294000000) await sql`insert into public.discovery_groups(key,payload)
+            select 'attempt:'||id,jsonb_build_object('complete',true,'stamp',stamp)
+            from jsonb_to_recordset(${sql.json(markers)}::jsonb) as t(id text,stamp text)
             on conflict(key) do update set payload=excluded.payload,saved_at=now()`;
         }
         catch {console.warn('::warning::Optional series and logo batch unavailable');}
