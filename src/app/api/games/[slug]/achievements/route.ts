@@ -1,5 +1,5 @@
 import {getSteamAchievementPage,MissingAchievementSchema,standaloneAchievementNotice} from '@/lib/external/steam';
-import {panelSnapshot,savedPanelsEnabled} from '@/lib/services/panel-snapshot';
+import {panelForRequest} from '@/lib/services/panel-snapshot';
 import { withdrawnCatalogueFallback } from '@/lib/catalogue-withdrawal-fallback';
 /**
  * GET /api/games/[slug]/achievements
@@ -38,7 +38,7 @@ export async function GET(
     const limit = Number.isSafeInteger(count) ? Math.max(1, Math.min(count, 100)) : 20;
 
     const appId = game.steam_app_id;
-    const snapshot = savedPanelsEnabled() ? await panelSnapshot(game.id,slug,appId) : null;
+    const snapshot = await panelForRequest(game.id,slug,appId);
     let saved;
     try {
       saved = snapshot ? snapshot.achievements : await getSteamAchievementPage(appId, limit);
