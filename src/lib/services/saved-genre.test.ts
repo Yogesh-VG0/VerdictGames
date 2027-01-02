@@ -10,7 +10,7 @@ vi.mock('./explore-query', () => ({ readCataloguePage: mock.rpc }));
 vi.mock('./public-verdict-ranks', () => ({ checkedExclusions: mock.checked, rankColumns: 'id,slug,title' }));
 vi.mock('next/cache', () => ({
   unstable_cache: (read: (...args: unknown[]) => unknown, keys: string[]) =>
-    (...args: unknown[]) => keys.includes('discovery-public-v13') && mock.current() ? Promise.resolve(mock.current()) : keys.includes('discovery-public-v11')
+    (...args: unknown[]) => keys.includes('discovery-public-v14') && mock.current() ? Promise.resolve(mock.current()) : keys.includes('discovery-public-v11')
       ? Promise.resolve(mock.cache() ?? read(...args)) : read(...args),
 }));
 vi.mock('../supabase/public', () => ({ getPublicSupabase: () => ({ from: mock.from }) }));
@@ -170,4 +170,27 @@ it('never substitutes Browse relevance for Action rankings on timeout',async()=>
     await expect(loadExplore('genre',4,24,2025,'action','default',platform)).rejects.toMatchObject({code:'57014'});
   }
   expect(mock.from).not.toHaveBeenCalled();
+});
+
+it('serves fresh public Action cards without a second read, checks visibility and expires them',async()=>{
+  const day=new Date().toISOString().slice(0,10);
+  const top=games.map(({review_count},offset)=>({offset,reviews:review_count}));
+  const publish=(age:number, first=games[0])=>mock.current.mockReturnValue(gzipSync(JSON.stringify({
+    rows:games,genreRanks:{day,top,total:games.length},
+    actionCards:{startedAt:Date.now()-age,cards:[first,...games.slice(1)].reverse()}
+  })).toString('base64'));
+  const read=async()=>{
+    const proof=await savedActionProof(day,1);
+    return proof && hydrateActionRanking(day,proof,AbortSignal.timeout(1600));
+  };
+  publish(10);
+  expect((await read())?.rows.map(row=>row.id)).toEqual(games.slice(0,24).map(row=>row.id));
+  for(const patch of [{is_adult:true},{slug:'wrong'},{explore_primary_safe:false},{review_count:0}]){
+    publish(10,{...games[0],...patch});
+    expect(await read()).toBeNull();
+  }
+  expect(mock.from).not.toHaveBeenCalled();
+  publish(1800001);
+  expect((await read())?.rows.length).toBe(24);
+  expect(mock.from).toHaveBeenCalledTimes(1);
 });

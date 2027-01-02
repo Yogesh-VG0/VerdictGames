@@ -45,6 +45,7 @@ export async function prepareDiscoverySnapshot(denied:string[], read:(
   after:string, signal:AbortSignal, size:number
 ) => Promise<{data:Source[];count:number|null}>, day = new Date().toISOString().slice(0,10), readFull?: FullRows, savedTypes = new Map(), modes:SavedModes = new Map(), counts:RatingCounts = new Map()) {
   const signal = AbortSignal.timeout(45000);
+  const startedAt=Date.now();
   const games: Source[] = [];
   let total = 0;
   let size = limit;
@@ -95,7 +96,14 @@ export async function prepareDiscoverySnapshot(denied:string[], read:(
   // A directory must never push the existing chart cache past its limit.
   const studios = buildStudioDirectory(permitted, true);
   // Optional ranking offsets must never displace a directory or prevent publication.
-  const extended = packSnapshot({ ...index, studios, genreRanks:ranks }) ?? packSnapshot({ ...index, studios });
+  // Already classified and read under public RLS. Embed only the first four
+  // pages, without descriptions or another database request. Never discard
+  // the order if the extra cards do not fit the snapshot.
+  const firstIds = new Set(ranks.top.slice(0,96).map(({offset})=>base.rows[offset].id));
+  const cards = permitted.filter(game=>firstIds.has(game.id));
+  const ranked = { ...index, studios, genreRanks:ranks };
+  const extended = packSnapshot({...ranked, actionCards:{startedAt,cards}}) ??
+    packSnapshot(ranked) ?? packSnapshot({ ...index, studios });
   if (extended) return extended;
   const compactDirectory = packSnapshot({...index,studios:buildStudioDirectory(permitted)});
   if (compactDirectory) return compactDirectory;
@@ -125,7 +133,7 @@ const snapshot = unstable_cache((async (denied:string[], {day:utcDay}: ReturnTyp
   if (error) throw error;
   return classified.decode<Source>(data);
 }, ...await Promise.all([savedChartTypes(),savedModes(),savedRatingCounts()]));
-}).bind(null), ['discovery-public-v13',visibilityExclusions,evidenceRevision], {revalidate:21600,tags:['discovery-index','public-explore']});
+}).bind(null), ['discovery-public-v14',visibilityExclusions,evidenceRevision], {revalidate:21600,tags:['discovery-index','public-explore']});
 
 // The previous release used a bound callback with this same native cache
 // identity. During rollout, prefer the current v11 window over older data.
@@ -149,7 +157,7 @@ async function savedFallback(denied:string[], windows:ReturnType<typeof discover
   return readSavedOnly(() => legacy(denied,windows.previous));
 }
 
-type Index = ReturnType<typeof buildDiscoveryIndex> & ReturnType<typeof browseFacets> & { studios?: StudioEntry[]; genreRanks?: ReturnType<typeof genreRanks> };
+type Index = ReturnType<typeof buildDiscoveryIndex> & ReturnType<typeof browseFacets> & { studios?: StudioEntry[]; genreRanks?: ReturnType<typeof genreRanks>; actionCards?:{startedAt:number;cards:Source[]} };
 type YearOptions = {all:number[]; released:number[]; upcoming:number[]};
 type Snapshot = {packed:string; reuse?: {key:string; started:number}};
 

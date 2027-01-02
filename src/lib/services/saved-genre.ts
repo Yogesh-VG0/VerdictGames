@@ -57,7 +57,8 @@ export async function savedGenrePage(genre: string, platform: string, page: numb
   return { items, total, pageSize: size, hasMore: start + size < total };
 }
 
-export type ActionProof={total:number; selected:{id:string;slug:string;reviews:number}[]};
+type RankedGame=GameRow & {explore_primary_safe:boolean};
+export type ActionProof={total:number; fresh?:RankedGame[]; selected:{id:string;slug:string;reviews:number}[]};
 
 export async function savedActionProof(day:string,page:number):Promise<ActionProof|null> {
   if (!Number.isInteger(page) || page<1 || page>EXPLORE_MAX_PAGE || day!==new Date().toISOString().slice(0,10)) return null;
@@ -72,13 +73,24 @@ export async function savedActionProof(day:string,page:number):Promise<ActionPro
   });
   if(selected.some(r=>!r.id || !r.slug || !Number.isSafeInteger(r.reviews)) ||
       new Set(selected.map(r=>r.id)).size!==selected.length)return null;
-  return {total:ranks.total,selected};
+  const proof={total:ranks.total,selected};
+  const cards=index.actionCards;
+  const age=cards && Date.now()-cards.startedAt;
+  // Cap reuse at the existing 30-minute page lifetime. No stale fallback.
+  if(page<=4 && selected.length && cards && typeof age==='number' && age>=0 && age<1_800_000 &&
+     Array.isArray(cards.cards) && cards.cards.length===Math.min(96,ranks.total)){
+    const wanted=new Set(selected.map(row=>row.id));
+    const fresh=cards.cards.filter(row=>wanted.has(row.id));
+    if(fresh.length!==selected.length)return null;
+    return {...proof,fresh:fresh as unknown as RankedGame[]};
+  }
+  return proof;
 }
 
-export async function hydrateActionRanking(day:string,{selected,total}:ActionProof,signal:AbortSignal):Promise<CataloguePage|null>{
+export async function hydrateActionRanking(day:string,{selected,total,fresh}:ActionProof,signal:AbortSignal):Promise<CataloguePage|null>{
   if(!selected.length)return {rows:[],count:total,fetchedAt:new Date().toISOString()};
   const ids=selected.map(row=>row.id);
-  const {data,error}=await getPublicSupabase().from('games')
+  const {data,error}=fresh ? {data:fresh,error:null} : await getPublicSupabase().from('games')
     .select(REVIEWED_CARD_COLUMNS_WITH_DESC+',is_adult,explore_primary_safe')
     .in('id',ids).limit(24).abortSignal(signal);
   if(error || data?.length!==selected.length)return null;
@@ -87,7 +99,7 @@ export async function hydrateActionRanking(day:string,{selected,total}:ActionPro
   for(const expected of selected){
     const {reviews}=expected;
     const game=byId.get(expected.id);
-    if (!game || game.slug!==expected.slug || !eligibleGenreRow(game,day) || !isPublicSafeGame(game) ||
+    if (!game || game.is_adult!==false || game.slug!==expected.slug || !eligibleGenreRow(game,day) || !isPublicSafeGame(game) ||
         !game.genres?.includes('Action') || (isLegacySharedSteamListing(game.slug,game.steam_app_id)?0:(game.review_count??0))!==reviews)return null;
     const previous=rows.at(-1);
     if(previous && ((previous.review_count??0)<reviews ||

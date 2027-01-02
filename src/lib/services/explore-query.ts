@@ -111,6 +111,8 @@ export async function readCataloguePage(type:RawgListType, year:number, genre:st
       });
       // Keep long-tail pages out of the shared cache.
       if(!proof) throw new Error('Current Action ranking unavailable');
+      // Never re-cache a snapshot and extend its original visibility window.
+      if(proof.fresh)return await loadWidePage(day,page,proof);
       return await (page<=3 ? rankedPage : loadWidePage)(day,page,proof);
     }
     if (Date.now()<missingUntil) return null;
