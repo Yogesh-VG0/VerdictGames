@@ -382,8 +382,7 @@ export function vercelObservationPatch(patch, existing, evidence, gallery) {
   }
   if (!Number.isFinite(Date.parse(patch.last_enriched_at)) ||
       !Array.isArray(patch.enrichment_sources) ||
-      !(gallery?.held === true && !gallery.igdb && existing.igdb_id>0 && !patch.enrichment_sources.includes('igdb')
-        ? patch.enrichment_sources.includes('rawg') : ['rawg','igdb'].every(source => patch.enrichment_sources.includes(source))) ||
+      gallery?.held === true || !['rawg','igdb'].every(source => patch.enrichment_sources.includes(source)) ||
       !['steam','igdb','metacritic','rawg'].includes(patch.score_source) ||
       !Object.hasOwn(patch, 'verdict_score'))
     throw Error('Incomplete Vercel provider observations');
@@ -583,6 +582,20 @@ export async function ingestGameDirect(sql, query, options = {}) {
       !held && mappedId > 0 && igdbData?.id !== mappedId ? 'igdb-unconfirmed' :
       steamRev ? 'steam-counts-invalid' : 'steam-reviews-unavailable';
     return {success:false,deferCode,message:'Required provider evidence incomplete'};
+  }
+  if (vercelRefresh && held) {
+    // The guarded game writer journals only a complete provider pass. Keep
+    // verified partial observations in the job receipt without a game-row
+    // content write, a full-clock advance, or a synthetic journal seal.
+    return {success:false,deferCode:'igdb-edition-review',igdbReview:'igdb-edition-review',
+      message:'IGDB held; recorded independent provider observations only',
+      partialProviderObservations:{
+        rawg:{id:fullGame.id,
+          rating:Number.isFinite(fullGame.rating)&&fullGame.rating>=0&&fullGame.rating<=5?fullGame.rating:null,
+          metacritic:Number.isInteger(fullGame.metacritic)&&fullGame.metacritic>=0&&fullGame.metacritic<=100?fullGame.metacritic:null},
+        steam:steamAppId ? {id:steamAppId,positive:steamRev.total_positive,total:steamRev.total_reviews} : null,
+        observedAt:new Date().toISOString(),
+      }};
   }
   const sScore = steamRev && validSteamReviewCounts(steamRev.total_positive, steamRev.total_reviews)
     ? Math.round(steamRev.total_positive * 100 / steamRev.total_reviews) : null;
@@ -1061,6 +1074,9 @@ export async function reEnrichBatch(sql, { limit = 10, excluded = [] } = {}) {
       if (r.igdbReview) {
         (coverage.igdbReview ??= []).push({id:game.id,igdb:game.igdb_id,reason:r.igdbReview});
         log.push('IGDB held for review: '+game.title);
+      }
+      if (r.partialProviderObservations) {
+        (coverage.partialProviderObservations ??= []).push({id:game.id,...r.partialProviderObservations});
       }
       if (r.success && r.metadataReceipt) metadataReceipts.push({game:game.id,...r.metadataReceipt});
       succeeded = r.success;

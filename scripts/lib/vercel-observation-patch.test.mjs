@@ -119,3 +119,9 @@ test('neither Vercel signal permits unleased ingest or discovery',async()=>{
     }
   }
 });
+
+test('protected partial observations never acquire a full game-row patch',()=>{
+  const partial={...identity,...observation,enrichment_sources:['rawg','steam']};
+  assert.throws(()=>vercelObservationPatch(partial,identity,evidence,{held:true}),/Incomplete/);
+  assert.throws(()=>vercelObservationPatch({...identity,...observation},identity,evidence,{held:true}),/Incomplete/);
+});
