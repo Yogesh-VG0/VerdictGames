@@ -4,9 +4,6 @@ import {getServerSupabase} from '@/lib/supabase/server';
 import {createRelatedReadCoalescer} from './related-read';
 import type {getSteamNews, getSteamAchievementPage, extractSystemRequirements} from '@/lib/external/steam';
 
-// Roll out only after the producer has verified coverage. Never fall through
-// to the provider on a failed, stale or missing read in saved-only mode.
-export function savedPanelsEnabled(){return process.env.VERDICT_SAVED_STEAM_PANELS==='1';}
 
 export type Fields={
  news: Awaited<ReturnType<typeof getSteamNews>>;
@@ -51,4 +48,13 @@ export async function panelSnapshot(id:string,slug:string,app:number){
   return value;
  });
  return observed(s,id,slug,app);
+}
+export async function panelForRequest(id:string,slug:string,app:number) {
+  const mode=process.env.VERDICT_SAVED_STEAM_PANELS;
+  if(mode==='1') return panelSnapshot(id,slug,app);
+  if(mode!=='prefer') return null;
+  // Gradual rollout while the publisher is filling the catalogue. An absent
+  // or unusable row retains the previous interactive provider behaviour.
+  try { return await panelSnapshot(id,slug,app); }
+  catch { return null; }
 }

@@ -1,6 +1,6 @@
 import { getSteamNews } from '@/lib/external/steam';
 import { createBudgetedPublicRead } from '@/lib/services/homepage-budget';
-import {panelSnapshot,savedPanelsEnabled} from '@/lib/services/panel-snapshot';
+import {panelForRequest} from '@/lib/services/panel-snapshot';
 import { withdrawnCatalogueFallback } from '@/lib/catalogue-withdrawal-fallback';
 /**
  * GET /api/games/[slug]/news
@@ -39,7 +39,7 @@ export async function GET(
     // Read one full page so filtered regional posts don't leave a short panel.
     stage = "steam-news";
     const appId = game.steam_app_id;
-    const snapshot = savedPanelsEnabled() ? await panelSnapshot(game.id,slug,appId) : null;
+    const snapshot = await panelForRequest(game.id,slug,appId);
     const newsItems = (snapshot ? snapshot.news : await readNews(String(appId), () => getSteamNews(appId,20,600)))
       .filter(isGamePageNews).slice(0, count);
 
