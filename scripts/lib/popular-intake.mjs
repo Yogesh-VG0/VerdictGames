@@ -1,5 +1,6 @@
 import { playtimeBatch } from './playtime-observations.mjs';
 import {ratingObservation} from './rating-observations.mjs';
+import {storefrontAdmissionConfig} from './storefront-admission-config.mjs';
 import {isHeld} from './steam-intake-policy.mjs';
 import {igdbEssentialRecord} from '../../src/lib/external/igdb-record.mjs';
 import {isPublicContentAllowed} from '../../src/lib/utils/public-safety.mjs';
@@ -68,15 +69,41 @@ export async function popularIntake(sql,slot,query,steamJson,rawg,attempts) {
   // Calendar IDs are leads only. Reload provider evidence and submit them
   // through the same admission checks, quotas and retry rules as all candidates.
   const pool=[...recent,...fresh,...next];
+  let expansion,additionalStoreCheck;
+  const extra=[],pending=[];
   if(room('https://api.igdb.com',2)){
     try {
       const [feed]=await sql`select payload from public.gx_cache where feed_key='discovery:calendar:week:v1'
         and fetched_at between now()-interval '48 hours' and now()`;
-      const ids=calendarCandidates(feed?.payload,pool);
-      if(ids.length){
-        const rows=await read('id = ('+ids.join(',')+')','hypes',ids.length);
-        pool.push(...rows.filter(g=>ids.includes(g.id)));
+      const calendar=calendarCandidates(feed?.payload,pool);
+      let window,methods;
+      if(storefrontAdmissionConfig(process.env.VERDICT_STOREFRONT_ADMISSION)?.expansion){
+        try{
+          methods=await import('./expansion-intake.mjs');
+          window=await methods.readIntakeWindow(sql,slot);
+          if(!window)attempts.push({reason:'expansion-capacity'});
+        }catch(error){
+          if(isInfrastructureDbError(error))throw error;
+          attempts.push({reason:'expansion-pin-or-window'});
+        }
       }
+      const hints=window?.hints.filter(h=>!calendar.includes(h.game)&&!pool.some(g=>g.id===h.game))??[];
+      const ids=[...calendar,...hints.map(h=>h.game)];
+      if(ids.length){
+        // One shared provider batch. Keep the existing calendar reservation.
+        const rows=hints.length?await query('games',`fields ${fields},cover.width,cover.height;
+          where game_type = 0 & id = (${ids.join(',')}); sort hypes desc; limit ${ids.length};`):
+          await read('id = ('+ids.join(',')+')','hypes',ids.length);
+        pool.push(...rows.filter(g=>calendar.includes(g.id)));
+        if(hints.length){
+          extra.push(...rows.filter(g=>hints.some(h=>h.game===g.id)));
+          const leads=methods.prepareLeads({hints},extra,pool,new Date(now*1000));
+          attempts.push(...leads.held);
+          pending.push(...leads.pending);
+          additionalStoreCheck=methods.steamEvidenceAllowed;
+        }
+      }
+      if(window)expansion={generation:window.generation,next:window.next,total:window.total};
     } catch(error){
       if(isInfrastructureDbError(error))throw error;
       attempts.push({reason:'calendar-candidates-unavailable'});
@@ -89,7 +116,7 @@ export async function popularIntake(sql,slot,query,steamJson,rawg,attempts) {
     return record?.release_status==='released' && record.release_date &&
       Date.parse(record.release_date)>=(now-90*86400)*1000;
   });
-  const candidates=ranked.map(({game,slug,app})=>({id:game.id,slug,app}));
+  const candidates=[...ranked,...pending].map(({game,slug,app})=>({id:game.id,slug,app}));
   const rows=await sql.begin('read only',async tx=>{
     await tx.unsafe("SET LOCAL lock_timeout='250ms'; SET LOCAL statement_timeout='1400ms'").simple();
     return tx`WITH pool AS (SELECT * FROM jsonb_to_recordset(${tx.json(candidates)}::jsonb) AS t(id int,slug text,app int))
@@ -113,20 +140,27 @@ export async function popularIntake(sql,slot,query,steamJson,rawg,attempts) {
   const coverage={sample:top.length,present:top.length-missing.length,
     games:top.map(({game,slug})=>({id:game.id,slug,present:status.get(game.id)?.present===true}))};
   const qualified=[];
-  const queue=new Set([...missing,...ranked.filter(r=>!r.released || released.includes(r))]);
-  for(const {game,slug,app} of queue) {
+  const all=[...pool,...extra];
+  const queue=new Set([...missing,...pending,...ranked.filter(r=>!r.released || released.includes(r))]);
+  for(const entry of queue) {
+    const {game,slug,app}=entry;
     if(qualified.length>=intakeLimit(slot)) {
+      if(entry.expansion && !expansion.full){
+        expansion.next=entry.index;
+        expansion.full=true;
+      }
       if(missing.some(r=>r.game.id===game.id)) attempts.push({slug,providerId:game.id,reason:'slot-filled'});
       continue;
     }
     if(status.get(game.id)?.present) continue;
     const attempt={slug,providerId:game.id,lane:app?'igdb-storefront':'igdb-nintendo'};
+    if(entry.expansion)attempt.queue=expansion.generation;
     attempts.push(attempt);
     if(isHeld(game.id,app)){attempt.reason='owner-hold';continue;}
     const conflict=app && appConflictReason(game.name,status.get(game.id)?.app_titles);
     if(conflict){attempt.reason=conflict;continue;}
     if(retry.has(game.id)){attempt.reason='retry-after-23h';continue;}
-    if(status.get(game.id)?.claimed!==false || ranked.filter(r=>r.slug===slug || (app && r.app===app)).length!==1){
+    if(status.get(game.id)?.claimed!==false || [...ranked,...pending].filter(r=>r.slug===slug || (app && r.app===app)).length!==1){
       attempt.reason='duplicate-or-claimed';continue;
     }
     try {
@@ -135,7 +169,7 @@ export async function popularIntake(sql,slot,query,steamJson,rawg,attempts) {
         attempt.reason='no-supported-official-store';continue;
       }
       if(!app && !igdbEssentialRecord(game)?.developer){attempt.reason='no-credited-developer';continue;}
-      if(app) proof=await prepareIgdbStorefrontIdentity(sql,game,{pool,onEvidence:receipt=>{attempt.storefront=receipt;},onDeferred:why=>{attempt.reason=why;}});
+      if(app) proof=await prepareIgdbStorefrontIdentity(sql,game,{pool:all,additionalStoreCheck:entry.expansion?additionalStoreCheck:undefined,onEvidence:receipt=>{attempt.storefront=receipt;},onDeferred:why=>{attempt.reason=why;}});
       else if(process.env.CATALOGUE_HOSTED_DISCOVERY_CONSOLE_STOREFRONT==='true' && room('https://www.nintendo.com')) {
         const match=await pickNintendoCandidate(sql,[game],0);
         if(match) proof=await prepareNintendoDiscoveryIdentity(sql,game,match.url);
@@ -150,9 +184,9 @@ export async function popularIntake(sql,slot,query,steamJson,rawg,attempts) {
   const times=await playtimeBatch(qualified.map(x=>x.proof.record.igdb_id),query);
   for (const item of qualified) {
     const id=item.proof.record.igdb_id;
-    item.ratings=ratingObservation(pool.find(g=>g.id===id),id,times);
+    item.ratings=ratingObservation(all.find(g=>g.id===id),id,times);
   }
-  return {coverage,qualified};
+  return {coverage,qualified,...(expansion&&{expansion})};
 }
 export function calendarCandidates(rows,pool){
   if(!Array.isArray(rows))return [];

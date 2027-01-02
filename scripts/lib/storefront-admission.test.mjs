@@ -62,3 +62,12 @@ test('a newer controller needs its own verified storefront checkout, never an en
     assert.throws(()=>eligibleAdmission({...checked,...change},slot,proof,lane,now));
   assert.throws(()=>eligibleAdmission({...checked,GITHUB_SHA:sha,VERIFIED_STOREFRONT_CHECKOUT:'bad'},slot,proof,lane,now));
 });
+
+test('expansion authorization is bound to the exact queue generation while legacy admission continues',()=>{
+  const digest='1'.repeat(64);
+  const config={...env,VERDICT_STOREFRONT_ADMISSION:env.VERDICT_STOREFRONT_ADMISSION+':expansion:'+digest};
+  assert.ok(eligibleAdmission(config,slot,proof,lane,now));
+  assert.ok(eligibleAdmission(config,slot,proof,{...lane,queue:digest},now));
+  assert.throws(()=>eligibleAdmission(config,slot,proof,{...lane,queue:'2'.repeat(64)},now),/pins or evidence/);
+  assert.throws(()=>eligibleAdmission(env,slot,proof,{...lane,queue:digest},now),/pins or evidence/);
+});

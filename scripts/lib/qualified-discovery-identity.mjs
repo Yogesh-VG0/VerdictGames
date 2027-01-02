@@ -349,7 +349,7 @@ function igdbStorefrontIdentity(game, now) {
 // IGDB supplies the edition and its storefront link. Steam must independently
 // confirm that exact app before the private proposal enters the publish queue.
 export async function prepareIgdbStorefrontIdentity(sql, game, {
-  pool, onEvidence=()=>{},
+  pool, onEvidence=()=>{}, additionalStoreCheck,
   readStore = readSteam, hasCapacity = hasOptionalMaintenanceFetchCapacity, now = new Date(), onDeferred = () => {},
 } = {}) {
   const defer = reason => { onDeferred(reason); return null; };
@@ -371,6 +371,7 @@ export async function prepareIgdbStorefrontIdentity(sql, game, {
       !Array.isArray(steam.content_descriptors?.ids) ||
       hasSteamAdultOnlyDescriptor(steam, appId)) return defer('steam-identity');
   if (inEarlyAccess(steam)) return defer('steam-early-access');
+  if(additionalStoreCheck && additionalStoreCheck(game,steam)!==true)return defer('expansion-store-drift');
   const release = steam.release_date;
   const steamDay = /^[A-Za-z]{3}\s+\d{1,2},\s+\d{4}$/.test(release?.date ?? '') ? new Date(release.date + ' UTC') : null;
   const steamDate=steamDay && Number.isFinite(+steamDay)?steamDay.toISOString().slice(0,10):null;
