@@ -143,7 +143,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const reviewReady=reviewRequested && await automaticReviewReady(r=>rates.push(
     [r.swapInPerSecond,r.swapOutPerSecond,r.majorFaultsPerSecond]));
   if(reviewRequested && process.env.GITHUB_OUTPUT){
-    const evidence=JSON.stringify({ready:reviewReady,rates,checkedAt:Date.now(),run:process.env.GITHUB_RUN_ID});
+    const evidence=JSON.stringify({ready:reviewReady,rates:reviewReady?rates.slice(-2):rates,checkedAt:Date.now(),run:process.env.GITHUB_RUN_ID});
     appendFileSync(process.env.GITHUB_OUTPUT,'review_evidence='+evidence+'\n');
     // Both steps run in the same trusted job. This keeps the workflow compatible
     // with the current writer pin throughout the deployment and rollback.

@@ -99,3 +99,44 @@ test('review paging separates database activity and rejects ambiguous counters w
     assert.equal(backends,7);
   }
 });
+
+test('a transient paging spike recovers only after two new healthy samples',async()=>{
+  const {reviewPaging}=await import('./supabase-host-metrics.mjs');
+  const rates={normal:12,spike:59.16,reset:-1};
+  for(const [sequence,expected,reads] of [
+    [['spike','normal','normal'],true,4],
+    [['normal','spike','normal','normal'],true,5],
+    [['spike','normal','spike','normal','normal'],false,4],
+    [['reset','normal','normal'],false,2],
+  ]){
+    let t=1000,faults=1000,index=-1;
+    const order=[];
+    const observed=[];
+    const result=await automaticReviewReady(r=>observed.push(r),{
+      env:{SUPABASE_METRICS_API_KEY:'fixture'},
+      paging:(key,{observe})=>reviewPaging(key,{
+        now:()=>t*1000,
+        sleep:async()=>{t+=31;},
+        read:async()=>{
+          const interval=sequence[index++];
+          order.push('metrics');
+          if(interval==='reset')faults=0;
+          else if(interval)faults+=Math.round(rates[interval]*31);
+          return ['node_time_seconds '+t,'node_vmstat_pswpin 0','node_vmstat_pswpout 0','node_vmstat_pgmajfault '+faults].join('\n');
+        },
+        log:()=>{},
+        observe,
+      }),
+      probe:async check=>{
+        order.push('SQL');
+        return check(async()=>[{charged:0}]);
+      },
+    });
+    assert.equal(result,expected,sequence.join(','));
+    assert.deepEqual(order,[...Array(reads).fill('metrics'),...(expected?['SQL']:[])]);
+    if(expected){
+      assert.equal(observed.filter(r=>r.majorFaultsPerSecond>39.71).length,1);
+      assert.deepEqual(observed.slice(-2).map(r=>r.majorFaultsPerSecond),[12,12]);
+    }
+  }
+});
