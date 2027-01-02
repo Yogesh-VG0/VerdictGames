@@ -88,3 +88,22 @@ test('expanded batches require the pinned generation and never exceed five',asyn
   await assert.rejects(admitBatch(db,'run',source,[],{generation:pin,capacity:6}),/reservation capacity/);
   await assert.doesNotReject(admitBatch(db,'run',source,[],{generation:pin,capacity:5}));
 });
+
+test('repeated admissions share an exact recent origin check within one batch',async()=>{
+  const {createAdmissionOriginProbe}=await import('./storefront-admission.mjs');
+  let now=1000,calls=0;
+  const observe=async ({chunk})=>{
+    calls++;
+    return {at:now,chunk,detail:true,denied:true};
+  };
+  const verify=createAdmissionOriginProbe(observe,()=>now);
+  await verify('same.js');
+  now+=29999;
+  await verify('same.js');
+  assert.equal(calls,1);
+  now+=1;
+  await verify('same.js');
+  await verify('changed.js');
+  assert.equal(calls,3);
+  await assert.rejects(createAdmissionOriginProbe(async()=>({at:now}),()=>now)('same.js'),/Invalid origin/);
+});

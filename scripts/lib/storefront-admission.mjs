@@ -96,7 +96,26 @@ export async function checkAdmissionPressure(sql) {
   assert.ok(pressure.safe===true,'Discovery write pressure');
 }
 
-export async function admitStorefront(sql,run,source,proof,attempt,env=process.env,ratings) {
+// Admit one scheduled batch against one short-lived observation. The exact
+// origin/asset, anonymous-denial and cache policy checks still run before the
+// first write and again when the previous proof is no longer current.
+export function createAdmissionOriginProbe(observe=observeVercel,clock=Date.now) {
+  let proof;
+  return async chunk=>{
+    const now=clock();
+    if(proof?.chunk===chunk && proof.at<=now && now-proof.at<30000) return proof;
+    proof=undefined;
+    const measured=await observe({chunk});
+    if(measured?.chunk!==chunk || measured.denied!==true || measured.detail!==true ||
+      !Number.isSafeInteger(measured.at) || measured.at>clock() || clock()-measured.at>=30000)
+      throw Error('Invalid origin observation');
+    proof=measured;
+    return proof;
+  };
+}
+
+export async function admitStorefront(sql,run,source,proof,attempt,env=process.env,ratings,
+    verifyOrigin=chunk=>observeVercel({chunk})) {
   // A persisted feed can be followed by an admission failure. Only report the
   // bounded stage and known timeout category, never SQL or provider payloads.
   let stage='eligibility';
@@ -113,7 +132,7 @@ export async function admitStorefront(sql,run,source,proof,attempt,env=process.e
     stage='pressure-and-reservations';
     await checkAdmissionPressure(sql);
     stage='origin';
-    await observeVercel({chunk:env.VERDICT_VERCEL_HOME_CHUNK});
+    await verifyOrigin(env.VERDICT_VERCEL_HOME_CHUNK);
     stage='rehearsal';
     const trial=await rehearseDiscovery(sql,expected);
     const saved=await publishOneDiscovery(sql,expected,trial,async({generation})=>{
@@ -161,6 +180,7 @@ export async function admitBatch(sql,parent,source,qualified,expansion) {
     'Invalid discovery reservation capacity');
   assert.ok(qualified.length<=(expansion?.capacity??limit),'Discovery slot capacity exceeded');
   let prior=parent;
+  const verifyOrigin=createAdmissionOriginProbe();
   for (const [ordinal,{proof,attempt,ratings}] of qualified.entries()) {
     if(!eligibleAdmission(process.env,slot,proof,attempt)) break;
     if(ordinal) {
@@ -189,6 +209,6 @@ export async function admitBatch(sql,parent,source,qualified,expansion) {
       assert.equal(rows.length,1,'Missing or duplicate qualification');
       prior=rows[0].id;
     }
-    if(!await admitStorefront(sql,prior,source,proof,attempt,process.env,ratings)) break;
+    if(!await admitStorefront(sql,prior,source,proof,attempt,process.env,ratings,verifyOrigin)) break;
   }
 }
