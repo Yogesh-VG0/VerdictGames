@@ -13,4 +13,12 @@ CREATE TABLE verdict_monitor.checkpoint (
 );
 ALTER TABLE verdict_monitor.checkpoint ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON TABLE verdict_monitor.checkpoint FROM PUBLIC,anon,authenticated,service_role;
+-- Keep one copy even after the acknowledgement replaces pendingReport.
+CREATE TABLE verdict_monitor.week_report (
+  through_day date PRIMARY KEY CHECK(through_day = DATE '2027-01-09'),
+  body text NOT NULL CHECK(octet_length(body) BETWEEN 1 AND 80000),
+  digest text NOT NULL CHECK(digest=encode(sha256(convert_to(body,'UTF8')),'hex'))
+);
+ALTER TABLE verdict_monitor.week_report ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE verdict_monitor.week_report FROM PUBLIC,anon,authenticated,service_role;
 COMMIT;

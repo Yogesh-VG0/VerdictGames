@@ -81,6 +81,18 @@ export async function writeCheckpoint(sql,before,state){
     throw Error('Checkpoint regression')
   await sql.begin(async tx=>{
     await limit(tx)
+    const pending=state.pendingReport??before.prior?.pendingReport
+    if(pending){
+      if(!pending.text || createHash('sha256').update(pending.text).digest('hex')!==pending.digest ||
+        (state.delivery&&state.delivery.digest!==pending.digest))throw Error('Report evidence mismatch')
+      const saved=await tx`WITH added AS (
+        INSERT INTO verdict_monitor.week_report(through_day,body,digest)
+        VALUES ('2027-01-09',${pending.text},${pending.digest})
+        ON CONFLICT DO NOTHING RETURNING digest
+      ) SELECT digest FROM added UNION ALL
+        SELECT digest FROM verdict_monitor.week_report WHERE through_day='2027-01-09'`
+      if(saved.length!==1||saved[0].digest!==pending.digest)throw Error('Report archive conflict')
+    }
     const result=before.version===null?
       await tx`INSERT INTO verdict_monitor.checkpoint(payload,digest) VALUES (${payload},${digest})
         ON CONFLICT DO NOTHING RETURNING digest`:

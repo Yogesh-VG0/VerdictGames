@@ -63,3 +63,28 @@ test('pruned refresh history cannot be reported as zero',async()=>{
   assert((await firstWeek(sql,Date.UTC(2027,3,1))).every(x=>x.refreshed===null))
   assert((await firstWeek(sql,Date.UTC(2027,0,10))).every(x=>x.refreshed===0))
 })
+
+test('a verified receipt does not erase the original report when all artifacts expire',async()=>{
+  const text='ISR not measured'
+  const pending=await reconcileReport({at:Date.parse(state.at),prior:{},run:'123',build:()=>text,stage:()=>{}})
+  let archived,mutations=0
+  const tx=(q,...args)=>{
+    if(q[0].startsWith('WITH added')){
+      archived??={body:args[0],digest:args[1]}
+      return [archived]
+    }
+    mutations++
+    return [{digest:args[1]}]
+  }
+  tx.unsafe=()=>({simple:async()=>{}})
+  const sql={begin:fn=>fn(tx)}
+  const first={...state,...pending}
+  await writeCheckpoint(sql,{version:null},first)
+  const next=await reconcileReport({at:Date.parse(state.at)+day,prior:first,run:'124',readback:()=>Buffer.from(text)})
+  await writeCheckpoint(sql,{prior:first,version:'1'},{...state,...next,at:'2027-01-11T02:05:00Z'})
+  assert.equal(archived.body,text)
+  assert.equal(archived.digest,next.delivery.digest)
+  archived.digest='changed'
+  await assert.rejects(writeCheckpoint(sql,{version:null},first),/archive conflict/)
+  assert.equal(mutations,2)
+})
