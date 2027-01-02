@@ -35,7 +35,9 @@ export async function GET(
     // Read one full page so filtered regional posts don't leave a short panel.
     stage = "steam-news";
     const appId = game.steam_app_id;
-    const newsItems = (await panelSnapshot(game.id,slug,appId)).news
+    const snapshot = await panelSnapshot(game.id,slug,appId);
+    const {observedAt,source}=snapshot;
+    const newsItems = snapshot.news
       .filter(isGamePageNews).slice(0, count);
 
     const news = newsItems.map((item) => ({
@@ -51,7 +53,7 @@ export async function GET(
 
     return jsonOk({
       title: game.title,
-      steamAppId: game.steam_app_id,
+      steamAppId: game.steam_app_id, observedAt, source,
       news,
     });
   } catch (err) {

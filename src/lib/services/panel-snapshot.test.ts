@@ -45,3 +45,17 @@ it('missing schema does not discard news or requirements or replace verified ach
  calls.schema.mockImplementationOnce(()=>{throw Error('network')});
  await expect(preparePanel(g,()=>true)).rejects.toThrow('network');
 });
+
+it('revalidates persisted Steam news and exposes the original observation time on cache hits',async()=>{
+ const id='observed-game',at=Date.now()-3600000;
+ const item={appid:50,gid:'9',title:'Announcement',contents:'Body',date:1700000000,url:'https://example.org/news'};
+ const payload={id,at,app:50,version:1,slug:g.slug,source:'steam',
+  fields:{news:[item],requirements:null,achievements:{total:0,achievements:[]}}};
+ for(const news of [[item,item],[{...item,url:'javascript:noop'}],[{...item,date:0}]]){
+  expect(()=>validateSnapshot({...payload,fields:{...payload.fields,news}},id,g.slug,50,Date.now())).toThrow();
+ }
+ calls.read.mockResolvedValueOnce({data:{payload}});
+ for(let i=0;i<2;i++)expect(await panelSnapshot(id,g.slug,50)).toMatchObject({
+  source:'steam',observedAt:new Date(at).toISOString(),news:[item]
+ });
+});

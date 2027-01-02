@@ -29,10 +29,10 @@ export async function GET(
       if (!game?.steam_app_id) return jsonOk({ requirements: null });
       stage = "steam-app-details";
       const appId = game.steam_app_id;
-      const {requirements} = await panelSnapshot(game.id,slug,appId);
+      const {requirements,observedAt,source} = await panelSnapshot(game.id,slug,appId);
       return jsonOk({
         title: game.title,
-        steamAppId: game.steam_app_id,
+        steamAppId: game.steam_app_id, observedAt, source,
         requirements,
       });
     });

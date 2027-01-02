@@ -37,12 +37,12 @@ export async function GET(
     const limit = Number.isSafeInteger(count) ? Math.max(1, Math.min(count, 100)) : 20;
 
     const appId = game.steam_app_id;
-    const saved = (await panelSnapshot(game.id,slug,appId)).achievements;
+    const {achievements:saved,observedAt,source} = await panelSnapshot(game.id,slug,appId);
     if (!saved) return jsonUnavailable("Achievements temporarily unavailable.");
     const {total, achievements} = saved;
     return jsonOk({
       title: game.title,
-      steamAppId: game.steam_app_id,
+      steamAppId: game.steam_app_id, observedAt, source,
       total,
       achievements: achievements.slice(0,limit).map((a) => ({
         name: a.displayName,
