@@ -1,6 +1,6 @@
 import { playtimeBatch } from './playtime-observations.mjs';
 import {ratingObservation} from './rating-observations.mjs';
-import {storefrontAdmissionConfig} from './storefront-admission-config.mjs';
+import {storefrontAdmissionConfig,storefrontSlotLimit} from './storefront-admission-config.mjs';
 import {isHeld} from './steam-intake-policy.mjs';
 import {igdbEssentialRecord} from '../../src/lib/external/igdb-record.mjs';
 import {isPublicContentAllowed} from '../../src/lib/utils/public-safety.mjs';
@@ -29,9 +29,7 @@ export function appConflictReason(name, existingTitles) {
   return 'duplicate-or-claimed';
 }
 
-export function intakeLimit(slot) {
-  return ({'02':3,'08':2,'14':3,'20':2})[slot?.slice(11,13)] ?? 0;
-}
+export const intakeLimit = storefrontSlotLimit;
 
 function steamId(game) {
   return Number(game.websites?.map(w=>w.url?.match(/^https:\/\/store\.steampowered\.com\/app\/(\d+)(?:\/|$)/)?.[1]).find(Boolean)) || null;
@@ -103,7 +101,7 @@ export async function popularIntake(sql,slot,query,steamJson,rawg,attempts) {
           additionalStoreCheck=methods.steamEvidenceAllowed;
         }
       }
-      if(window)expansion={generation:window.generation,next:window.next,total:window.total};
+      if(window)expansion={generation:window.generation,next:window.next,total:window.total,capacity:window.capacity};
     } catch(error){
       if(isInfrastructureDbError(error))throw error;
       attempts.push({reason:'calendar-candidates-unavailable'});
@@ -141,14 +139,22 @@ export async function popularIntake(sql,slot,query,steamJson,rawg,attempts) {
     games:top.map(({game,slug})=>({id:game.id,slug,present:status.get(game.id)?.present===true}))};
   const qualified=[];
   const all=[...pool,...extra];
-  const queue=new Set([...missing,...pending,...ranked.filter(r=>!r.released || released.includes(r))]);
+  const limit = expansion?.capacity ?? storefrontSlotLimit(slot);
+  // Give the screened queue a chance before other leads consume every Steam
+  // lookup. Preserve room for two ordinary discoveries when both lanes qualify.
+  const initial = Math.max(0, limit - storefrontSlotLimit(slot));
+  const queue=new Set([...pending.slice(0,initial),...missing,...pending.slice(initial),
+    ...ranked.filter(r=>!r.released || released.includes(r))]);
+  const deferExpansion = entry => {
+    if (entry.expansion && !expansion.full) {
+      expansion.next=entry.index;
+      expansion.full=true;
+    }
+  };
   for(const entry of queue) {
     const {game,slug,app}=entry;
-    if(qualified.length>=intakeLimit(slot)) {
-      if(entry.expansion && !expansion.full){
-        expansion.next=entry.index;
-        expansion.full=true;
-      }
+    if(qualified.length>=limit) {
+      deferExpansion(entry);
       if(missing.some(r=>r.game.id===game.id)) attempts.push({slug,providerId:game.id,reason:'slot-filled'});
       continue;
     }
@@ -175,7 +181,10 @@ export async function popularIntake(sql,slot,query,steamJson,rawg,attempts) {
         if(match) proof=await prepareNintendoDiscoveryIdentity(sql,game,match.url);
       }
       if(proof) qualified.push({proof,attempt});
-      else attempt.reason??='official-store-or-identity-unverified';
+      else {
+        attempt.reason??='official-store-or-identity-unverified';
+        if(attempt.reason==='provider-budget')deferExpansion(entry);
+      }
     } catch(error) {
       if(isInfrastructureDbError(error)) throw error;
       attempt.reason='provider-unavailable';
