@@ -29,6 +29,7 @@ beforeEach(()=>{
   vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL','http://localhost');
   vi.stubEnv('SUPABASE_SERVICE_ROLE_KEY','fixture');
   vi.stubEnv('VERDICT_SAVED_GX_FEEDS','1');
+  vi.stubEnv('VERDICT_SAVED_STEAM_PANELS','1');
   vi.stubGlobal('fetch',state.remote.mockRejectedValue(new Error('providers offline')));
   state.gx.mockRejectedValue(new Error('GX offline'));
 });

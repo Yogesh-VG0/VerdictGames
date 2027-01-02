@@ -1,4 +1,6 @@
-import {panelSnapshot} from '@/lib/services/panel-snapshot';
+import { getSteamNews } from '@/lib/external/steam';
+import { createBudgetedPublicRead } from '@/lib/services/homepage-budget';
+import {panelSnapshot,savedPanelsEnabled} from '@/lib/services/panel-snapshot';
 import { withdrawnCatalogueFallback } from '@/lib/catalogue-withdrawal-fallback';
 /**
  * GET /api/games/[slug]/news
@@ -13,6 +15,8 @@ import { isGamePageNews } from "@/lib/utils/news-relevance";
 import { gameApiFailureReason } from "@/lib/services/game-api-errors";
 import { loadPublicSteamGame } from "@/lib/services/public-steam-game";
 
+
+const readNews = createBudgetedPublicRead<Awaited<ReturnType<typeof getSteamNews>>>();
 
 export async function GET(
   request: NextRequest,
@@ -35,9 +39,8 @@ export async function GET(
     // Read one full page so filtered regional posts don't leave a short panel.
     stage = "steam-news";
     const appId = game.steam_app_id;
-    const snapshot = await panelSnapshot(game.id,slug,appId);
-    const {observedAt,source}=snapshot;
-    const newsItems = snapshot.news
+    const snapshot = savedPanelsEnabled() ? await panelSnapshot(game.id,slug,appId) : null;
+    const newsItems = (snapshot ? snapshot.news : await readNews(String(appId), () => getSteamNews(appId,20,600)))
       .filter(isGamePageNews).slice(0, count);
 
     const news = newsItems.map((item) => ({
@@ -53,7 +56,7 @@ export async function GET(
 
     return jsonOk({
       title: game.title,
-      steamAppId: game.steam_app_id, observedAt, source,
+      steamAppId: game.steam_app_id, ...(snapshot && {observedAt:snapshot.observedAt,source:snapshot.source}),
       news,
     });
   } catch (err) {

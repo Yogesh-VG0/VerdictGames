@@ -13,6 +13,7 @@ const request = (count = 5) => GET(new NextRequest('https://example.invalid/api/
 const item = { gid: '123', appid: 620, title: 'Fixture', contents: 'Update',
   url: 'https://example.invalid/news', feedname: 'steam_community_announcements', date: 1700000000 };
 async function fixture(newsitems: unknown[], appid = 620) {
+  vi.stubEnv('VERDICT_SAVED_STEAM_PANELS','1');
   const id='portal-'+(++generation);
   lookup.mockResolvedValue({ id,title: 'Portal 2', steam_app_id: 620 });
   const fetch = vi.fn(async () => Response.json({ appnews: { appid, newsitems } }));
@@ -27,6 +28,7 @@ async function fixture(newsitems: unknown[], appid = 620) {
 }
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
   vi.restoreAllMocks();
   lookup.mockReset();
   read.mockReset();
@@ -60,4 +62,15 @@ it('never contacts Steam for hidden or unmapped games', async () => {
   expect((await request()).status).toBe(404);
   expect((await request()).status).toBe(200);
   expect(fetch).not.toHaveBeenCalled();
+});
+
+it('preserves the coalesced news read until saved panels have coverage',async()=>{
+  vi.stubEnv('VERDICT_SAVED_STEAM_PANELS','0');
+  lookup.mockResolvedValue({id:'legacy',title:'Portal 2',steam_app_id:620});
+  const provider=vi.fn(async()=>Response.json({appnews:{appid:620,newsitems:[item]}}));
+  vi.stubGlobal('fetch',provider);
+  const responses=await Promise.all([request(1),request(2)]);
+  expect(provider).toHaveBeenCalledTimes(1);
+  expect(read).not.toHaveBeenCalled();
+  for(const response of responses)expect((await response.json()).data.news).toHaveLength(1);
 });

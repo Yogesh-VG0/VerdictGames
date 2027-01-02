@@ -4,6 +4,10 @@ import {getServerSupabase} from '@/lib/supabase/server';
 import {createRelatedReadCoalescer} from './related-read';
 import type {getSteamNews, getSteamAchievementPage, extractSystemRequirements} from '@/lib/external/steam';
 
+// Roll out only after the producer has verified coverage. Never fall through
+// to the provider on a failed, stale or missing read in saved-only mode.
+export function savedPanelsEnabled(){return process.env.VERDICT_SAVED_STEAM_PANELS==='1';}
+
 export type Fields={
  news: Awaited<ReturnType<typeof getSteamNews>>;
  achievements: Awaited<ReturnType<typeof getSteamAchievementPage>> | null;
