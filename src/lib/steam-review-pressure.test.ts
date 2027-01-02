@@ -41,8 +41,16 @@ function fixture(conflict:string) {
     if (!parts.raw) return [];
     const text=parts.join('?').trim();
     if (text.startsWith('SELECT g.id,') || text.startsWith('SELECT id, slug, steam_app_id')) return [game];
-    if (text.startsWith('SELECT game_id,source_game_id')) return [{game_id:'owner',source_game_id:'777'}];
-    if (text.startsWith('SELECT steam_app_id, count')) return [{steam_app_id:777,n:conflict==='known-shared'?2:1}];
+    if (text.startsWith('SELECT (c.ordinal-1)')) {
+      expect(text).toContain('s.next_attempt_at<=now()');
+      return [{idx:0}];
+    }
+    if (text.startsWith('SELECT c.id')) {
+      expect(text.match(/LIMIT 2/g)).toHaveLength(2);
+      expect(text).toContain('public.game_sources');
+      expect(text).toContain('public.games');
+      return conflict==='known-shared'?[]:[{id:game.id}];
+    }
     if (text.startsWith('SELECT id,slug')) {
       expect(text).toContain('FOR SHARE');
       if(conflict==='remapped')return [];
