@@ -1,3 +1,4 @@
+import {firstDay,lastDay,dayMs} from './observation-week.mjs';
 import {inspectRotationJournal} from './enrichment-capacity.mjs';
 import {matchesSlot,hourlyPlayersCron} from '../../ops/maintenance-cron/slots.mjs';
 
@@ -35,8 +36,8 @@ export async function readMonitor(sql) {
 
 export async function firstWeek(sql) {
   const days=[];
-  for(let d=2;d<=8;d++){
-    const from=Date.UTC(2027,0,d),start=new Date(from),end=new Date(from+86400000);
+  for(let from=firstDay;from<=lastDay;from+=dayMs){
+    const start=new Date(from),end=new Date(from+dayMs);
     const [row]=await sql.begin('read only',async tx=>{
       await tx.unsafe("SET LOCAL lock_timeout='200ms';SET LOCAL statement_timeout='1400ms'").simple();
       return tx`SELECT

@@ -113,8 +113,8 @@ jobs:
           path: freshness.json
           retention-days: 3
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: always() && hashFiles('january-8.md') != ''
+        if: always() && hashFiles('january-9.md') != ''
         with:
-          name: january-8
-          path: january-8.md
+          name: january-9
+          path: january-9.md
           retention-days: 30
