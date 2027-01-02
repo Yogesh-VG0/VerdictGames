@@ -26,7 +26,8 @@ jobs:
         with:
           node-version: '24'
           package-manager-cache: false
-      - run: npm ci --ignore-scripts --omit=dev --no-audit
+      - id: dependencies
+        run: npm ci --ignore-scripts --omit=dev --no-audit
       - run: node scripts/refresh-discovery.mjs
         env:
           FALLBACK_DAY: ${{ inputs.fallback_day }}
@@ -34,3 +35,14 @@ jobs:
           TWITCH_CLIENT_ID: ${{ secrets.TWITCH_CLIENT_ID }}
           TWITCH_CLIENT_SECRET: ${{ secrets.TWITCH_CLIENT_SECRET }}
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+      - name: Publish bounded saved Steam game panels
+        if: always() && !cancelled() && steps.dependencies.outcome == 'success' && vars.VERDICT_COLLECT_STEAM_PANELS == '1'
+        timeout-minutes: 6
+        run: node scripts/collect-steam-panels.mjs
+        env:
+          VERDICT_COLLECT_STEAM_PANELS: '1'
+          FALLBACK_DAY: ${{ inputs.fallback_day }}
+          CATALOGUE_EXTERNAL_CRON_ACTOR_ID: ${{ vars.CATALOGUE_EXTERNAL_CRON_ACTOR_ID }}
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          SUPABASE_METRICS_API_KEY: ${{ secrets.SUPABASE_METRICS_API_KEY }}
+          STEAM_API_KEY: ${{ secrets.STEAM_API_KEY }}

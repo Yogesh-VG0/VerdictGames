@@ -74,3 +74,28 @@ it('preserves the coalesced news read until saved panels have coverage',async()=
   expect(read).not.toHaveBeenCalled();
   for(const response of responses)expect((await response.json()).data.news).toHaveLength(1);
 });
+
+it('prefers verified saved news and preserves source time during gradual coverage',async()=>{
+  const provider=await fixture([item]);
+  vi.stubEnv('VERDICT_SAVED_STEAM_PANELS','prefer');
+  const response=await request();
+  expect(response.status).toBe(200);
+  const data=(await response.json()).data;
+  expect(data).toMatchObject({source:'steam',steamAppId:620});
+  expect(data.observedAt).toBeTruthy();
+  expect(provider).not.toHaveBeenCalled();
+});
+
+it('retains verified live news for a game whose scheduled panel does not exist',async()=>{
+  vi.stubEnv('VERDICT_SAVED_STEAM_PANELS','prefer');
+  lookup.mockResolvedValue({id:'not-yet-collected',title:'Portal 2',steam_app_id:620});
+  read.mockResolvedValue({data:null});
+  const provider=vi.fn(async()=>Response.json({appnews:{appid:620,newsitems:[item]}}));
+  vi.stubGlobal('fetch',provider);
+  const [one,two]=await Promise.all([request(1),request(2)]);
+  expect(read).toHaveBeenCalledTimes(1);
+  expect(provider).toHaveBeenCalledTimes(1);
+  expect(one.status).toBe(200);
+  expect(two.status).toBe(200);
+  expect((await one.json()).data).not.toHaveProperty('observedAt');
+});

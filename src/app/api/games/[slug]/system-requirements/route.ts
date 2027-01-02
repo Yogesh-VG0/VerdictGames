@@ -1,6 +1,6 @@
 import {getSteamAppDetails,extractSystemRequirements} from '@/lib/external/steam';
 import {createRelatedReadCoalescer} from '@/lib/services/related-read';
-import {panelSnapshot,savedPanelsEnabled} from '@/lib/services/panel-snapshot';
+import {panelForRequest} from '@/lib/services/panel-snapshot';
 import { withdrawnCatalogueFallback } from '@/lib/catalogue-withdrawal-fallback';
 /**
  * GET /api/games/[slug]/system-requirements
@@ -32,7 +32,7 @@ export async function GET(
       if (!game?.steam_app_id) return jsonOk({ requirements: null });
       stage = "steam-app-details";
       const appId = game.steam_app_id;
-      const snapshot = savedPanelsEnabled() ? await panelSnapshot(game.id,slug,appId) : null;
+      const snapshot = await panelForRequest(game.id,slug,appId);
       const app = snapshot ? null : await coalesceAppDetails(String(appId), () => getSteamAppDetails(appId,true));
       const requirements = snapshot ? snapshot.requirements : app ? extractSystemRequirements(app) : null;
       return jsonOk({
