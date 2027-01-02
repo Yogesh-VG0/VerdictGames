@@ -46,7 +46,7 @@ export function reviewIgdb(saved, title, game) {
 // Keep provider-specific observations separate from derived and manual fields.
 const independentFields = new Set(['rawg_rating','rawg_metacritic','steam_positive_count','review_count',
   'steam_total_count','steam_rating_label','price_current','price_currency','is_free',
-  'monetization','enrichment_sources','last_enriched_at']);
+  'monetization']);
 export function independentObservations(patch) {
   for (const key of Object.keys(patch)) if (!independentFields.has(key)) delete patch[key];
   return patch;
