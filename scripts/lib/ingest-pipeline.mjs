@@ -880,7 +880,7 @@ export async function ingestGameDirect(sql, query, options = {}) {
   if (!gameId) return { success: false, deferCode: 'insert-unconfirmed', gameId: null, slug, title: fullGame.name, rawgId: fullGame.id, message: "DB insert failed.", alreadyExisted: false };
 
   const steamProof = vercelRefresh && sTot > 0 ? {app:steamAppId, positive:sPos, total:sTot} : null;
-  return { success: true, ...(held ? {igdbReview:'igdb-edition-review'} : {}), metadataReceipt, steamProof, fullObservedAt:compact ? null : now, compact:!!compact, reusedGallery, evidence:rotation ? evidence : null, gameId, slug, title: fullGame.name, rawgId: fullGame.id, message: existing ? `"${fullGame.name}" refreshed.` : `"${fullGame.name}" ingested.`, alreadyExisted: !!existing };
+  return { success: true, ...(held ? {igdbReview:'igdb-edition-review'} : {}), metadataReceipt, steamProof, fullObservedAt:compact || held ? null : now, compact:!!compact, reusedGallery, evidence:rotation ? evidence : null, gameId, slug, title: fullGame.name, rawgId: fullGame.id, message: existing ? `"${fullGame.name}" refreshed.` : `"${fullGame.name}" ingested.`, alreadyExisted: !!existing };
 }
 
 // ══════════════════════════════════════════════════
@@ -1048,7 +1048,7 @@ export async function reEnrichBatch(sql, { limit = 10, excluded = [] } = {}) {
       continue;
     }
 
-    let succeeded = false, compactWritten = false, observedFields, reusedGallery;
+    let succeeded = false, compactWritten = false, observedFields, reusedGallery, editionHeld;
     try {
       const r = await ingestGameDirect(sql, game.title, { forceRefresh: true, expectedGameId: game.id, lease:now, playtimes, rotationEvidence, rotationRejected, queuedIgdbId:game.igdb_id, rotating:compact });
       if (admittedRotation?.fullOnly && r.success && !r.igdbReview) {
@@ -1065,7 +1065,8 @@ export async function reEnrichBatch(sql, { limit = 10, excluded = [] } = {}) {
       if (r.success && r.metadataReceipt) metadataReceipts.push({game:game.id,...r.metadataReceipt});
       succeeded = r.success;
       compactWritten = r.compact === true;
-      if (r.igdbReview && r.success) coverage.partialProviders=(coverage.partialProviders??0)+1;
+      editionHeld = r.success && r.igdbReview==='igdb-edition-review';
+      if (editionHeld) coverage.partialProviders=(coverage.partialProviders??0)+1;
       observedFields = r.evidence;
       reusedGallery = r.reusedGallery;
 
@@ -1085,7 +1086,7 @@ export async function reEnrichBatch(sql, { limit = 10, excluded = [] } = {}) {
       log.push(`ERR ${game.title} — ${e.message}`);
     }
     finally {
-      const days = admittedRotation && game.dueDays===45 ? 42 : game.dueDays;
+      const days = editionHeld ? 7 : admittedRotation && game.dueDays===45 ? 42 : game.dueDays;
       await finishRefresh(sql,game.id,now,succeeded,days,compactWritten,recordMaintenanceAttempt,observedFields);
     }
     if (succeeded && !coverage.igdbReview?.some(row=>row.id===game.id)) {

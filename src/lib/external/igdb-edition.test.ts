@@ -41,6 +41,7 @@ it('continues only verified independent fields on provider drift',()=>{
   expect(reviewIgdb(2,'Portal',{id:2,name:'Portal Maze 2'})).toBe(true);
   expect(reviewIgdb(2,'Portal',{id:3,name:'Portal'})).toBe(true);
   const patch={igdb_rating:null,igdb_summary:null,igdb_id:3,cover_image:'x',steam_total_count:92,rawg_rating:3,release_date:null};
+  Object.assign(patch,{last_enriched_at:'2027-01-02T08:00:00Z',enrichment_sources:['rawg','steam']});
   expect(independentObservations(patch)).toEqual({steam_total_count:92,rawg_rating:3});
 });
 
