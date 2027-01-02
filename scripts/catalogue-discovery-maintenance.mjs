@@ -287,6 +287,7 @@ try {
             ...(proposal && { discovery_proposal: proposal, supplemental_proposals: proposal.candidates.filter(row => row.supplemental).length }),
             ...(identityQualification && { identity_qualification: identityQualification }),
             ...(identityAttempts.length && { identity_attempt: intake?.qualified[0]?.attempt ?? identityAttempts[0], identity_attempts: identityAttempts }),
+           ...(intake?.expansion && { expansion:intake.expansion }),
           ...(intake && { recent90:intake.coverage, admission_candidates:intake.qualified.map(x=>x.proof) }),
           ...(qualifiedIdentity && { qualified_identity: qualifiedIdentity }),
         }) }, strict: true });
