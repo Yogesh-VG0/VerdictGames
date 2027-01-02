@@ -1,3 +1,4 @@
+import {checkedNews} from './steam-news-items';
 /**
  * VERDICT.GAMES — Steam API Integration
  *
@@ -330,19 +331,7 @@ export async function getSteamNews(
   const feed = data?.appnews;
   if (feed?.appid !== appId || !Array.isArray(feed.newsitems))
     throw new Error("Invalid Steam news feed identity or payload");
-  const seen = new Set<string>();
-  const valid = feed.newsitems.filter(item => {
-    if (item?.appid !== appId || typeof item.gid !== "string" || !item.gid.trim() ||
-        seen.has(item.gid) || typeof item.title !== "string" || !item.title.trim() ||
-        typeof item.contents !== "string" || !item.contents.trim() ||
-        !Number.isSafeInteger(item.date) || item.date <= 0 || item.date > 8640000000000 ||
-        typeof item.url !== "string" || !URL.canParse(item.url)) return false;
-    const link = new URL(item.url);
-    if (link.protocol !== "https:" || link.username || link.password) return false;
-    seen.add(item.gid);
-    return true;
-  });
-  if (feed.newsitems.length && !valid.length) throw new Error("No valid Steam news entries");
+  const valid = checkedNews(feed.newsitems,appId);
   return valid;
 }
 
@@ -417,17 +406,18 @@ export async function getSteamAchievementSchema(
  * ISteamUserStats/GetGlobalAchievementPercentagesForApp/v2
  */
 export async function getSteamGlobalAchievements(
-  appId: number
+  appId: number, strict = false
 ): Promise<Map<string, number>> {
   try {
     const res = await fetch(
       `${STEAM_API_BASE}/ISteamUserStats/GetGlobalAchievementPercentagesForApp/v2/?gameid=${appId}&format=json`,
-      { next: { revalidate: 3600 } } // cache 1h
+      { next: { revalidate: 3600 }, signal: AbortSignal.timeout(4500), redirect: "manual" } // cache 1h
     );
 
-    if (!res.ok) return new Map();
+    if (!res.ok) throw new Error("Achievement observations unavailable");
 
     const data: GlobalAchievementResponse = await res.json();
+    if (!Array.isArray(data?.achievementpercentages?.achievements)) throw new Error("Invalid observation feed");
     const map = new Map<string, number>();
     for (const a of data?.achievementpercentages?.achievements ?? []) {
       // Steam returns decimal strings as well as numbers. Reject blank,
@@ -440,6 +430,7 @@ export async function getSteamGlobalAchievements(
     }
     return map;
   } catch {
+    if (strict) throw new Error("Steam observation unavailable");
     console.error(`[Steam] Failed to fetch global achievements for ${appId}`);
     return new Map();
   }
@@ -469,10 +460,10 @@ export async function standaloneAchievementNotice(appId: number) {
   return null;
 }
 
-export async function getSteamAchievementPage(appId: number, limit = Infinity) {
+export async function getSteamAchievementPage(appId: number, limit = Infinity, strict = false) {
   const [schema, percentages] = await Promise.all([
     getSteamAchievementSchema(appId),
-    getSteamGlobalAchievements(appId),
+    getSteamGlobalAchievements(appId, strict),
   ]);
 
   if (!schema) throw new MissingAchievementSchema("Steam achievement schema unavailable");

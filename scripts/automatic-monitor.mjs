@@ -2,6 +2,7 @@ import {execFileSync} from 'node:child_process';
 import {appendFileSync,readFileSync,writeFileSync,mkdtempSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {readCheckpoint,recoverPrior,writeCheckpoint} from './lib/monitor-checkpoint.mjs';
 import {actions,transitions,forecast} from './lib/autonomy.mjs';
 import {reconcileReport,renderWeek,weekSamples} from './lib/observation-week.mjs';
 import {readMonitor,firstWeek} from './lib/monitor-data.mjs';
@@ -74,7 +75,10 @@ async function issue(state){
 
 async function main(){
   if(env.GITHUB_REPOSITORY!==repo || env.GITHUB_REF!=='refs/heads/main' || env.GITHUB_RUN_ATTEMPT!=='1') throw Error('Untrusted run');
-  const prior=await previous('public-page-health','freshness')??{};
+  const enabled=env.MONITOR_CHECKPOINT_V1==='true';
+  let checkpoint,artifact,checkpointFailure=false;
+  try { artifact=await previous('public-page-health','freshness'); }
+  catch { summary('Prior monitor artifact unavailable.'); }
   const sample={site:env.PUBLIC_RESULT==='success',at:at.toISOString()};
   try {
     const usage=await previous('resource-limits','daily-usage');
@@ -89,9 +93,16 @@ async function main(){
   try {
     if(!env.SUPABASE_DB_URL && !env.DATABASE_URL) throw Error('Missing monitor database');
     sql=connectDb('freshness');
+    if(enabled){
+      try { checkpoint=await readCheckpoint(sql,artifact); }
+      catch { checkpointFailure=true; }
+    }
     Object.assign(sample,await readMonitor(sql));
   } catch { sample.telemetry=false; }
   finally { if(sql) await closeDb(sql); }
+  const prior=recoverPrior(checkpoint?.prior,artifact);
+  if(!enabled && artifact===undefined)throw Error('Prior monitor API unavailable');
+  const missingState=enabled&&!checkpoint&&!artifact;
   const state={...sample,...transitions(prior,sample)};
   // A database failure must not retain a report alert after verified delivery.
   state.active=state.active.filter(k=>k!=='report');
@@ -108,7 +119,7 @@ async function main(){
     }
   }
   const samples=weekSamples(prior.observation,state.daily);
-  const report=await reconcileReport({
+  const report=missingState?{}:await reconcileReport({
     at,prior,run:env.GITHUB_RUN_ID,readback:readReport,
     build:async()=>{
       if(sample.telemetry===false) throw Error('Telemetry unavailable');
@@ -132,8 +143,17 @@ async function main(){
   summary('## Unattended checks');
   summary('CPU per hour '+(sample.billing?.perHour?.toFixed(2)??'not measured')+'. ISR writes not measured.');
   summary('Checks needing attention now: '+(state.bad.join(', ')||'none')+'.');
+  // A failed checkpoint read cannot authorize a reset or close a prior alert.
+  if(missingState)throw Error('No trusted monitor state');
   writeFileSync('freshness.json',JSON.stringify(state));
-  await issue(state);
+  if(enabled&&checkpoint){
+    const db=connectDb('freshness');
+    try { await writeCheckpoint(db,checkpoint,state); }
+    catch { checkpointFailure=true; }
+    finally { await closeDb(db); }
+  }
+  if(!enabled||(checkpoint&&!checkpointFailure)||state.active.length)await issue(state);
+  if(enabled&&(!checkpoint||checkpointFailure))throw Error('Monitor checkpoint unavailable');
   if(report.reportError) throw Error("Report unavailable");
 }
 main().catch(()=>{console.error('::error::Automatic monitor could not verify its evidence or issue delivery.');process.exitCode=1;});

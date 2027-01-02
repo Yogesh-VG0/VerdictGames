@@ -1,4 +1,5 @@
 import {allowance} from './review-allowance.mjs';
+import {pagingWithinBudget} from './supabase-host-metrics.mjs';
 import { legacySharedSteamKeys } from '../../src/lib/utils/steam-identity.mjs';
 import { hourlyPlayersCron, isFreshSlot, matchesSlot, parseUtcMinute } from '../../ops/maintenance-cron/slots.mjs';
 
@@ -16,10 +17,33 @@ export function reviewCompanionSource(env, now = Date.now()) {
   return { github_run_id: env.GITHUB_RUN_ID, parent_slot: slot };
 }
 
+// An expansion requires two recent, independently passing intervals from
+// this same workflow. The database guard, charged bytes and provider budget
+// are separate gates. Older dispatchers retain their baseline limits.
+export function reviewCap(env,now){
+  const base=allowance(now).cap;
+  if(env.STEAM_REVIEW_BATCH_EVIDENCE===undefined)return base;
+  try {
+    const {ready,rates,checkedAt,run}=JSON.parse(env.STEAM_REVIEW_BATCH_EVIDENCE);
+    if(ready!==true || !/^[1-9]\d{0,19}$/.test(run) || run!==env.GITHUB_RUN_ID ||
+       !Number.isSafeInteger(checkedAt) || checkedAt>now || checkedAt<parseUtcMinute(env.AUTOMATIC_SLOT) ||
+       !Array.isArray(rates) || rates.length!==2 ||
+       rates.some(r=>!Array.isArray(r)||r.length!==3||!r.every(Number.isFinite)))return 0;
+    const fits=factor=>rates.every(([a,b,c])=>pagingWithinBudget({
+      swapInPerSecond:a*factor,swapOutPerSecond:b*factor,majorFaultsPerSecond:c*factor
+    }));
+    if(!fits(1))return 0;
+    if(now-checkedAt>180000)return base;
+    // At most half of each threshold for the largest tier. These are ceilings,
+    // not targets. The short time window and per-slot transfer can bind first.
+    return fits(2)?16:fits(1.25)?Math.max(base,8):base;
+  }catch{return 0;}
+}
+
 // 127 is coprime with 22 hourly slots per day. A missed hour therefore
 // doesn't always cost the same UUID partition. Use the actual run slot,
 // never the runner start time. Preserve the one-game probe by default.
-export function reviewWindow(env, now = Date.now()) {
+export function reviewWindow(env, now = Date.now(), priorShard = null) {
   const time = parseUtcMinute(env.AUTOMATIC_SLOT);
   if (env.PRIMARY_JOB !== 'refresh-player-counts' || env.CATALOGUE_BOUNDED_STEAM_REVIEWS !== 'true' ||
       env.STEAM_REVIEW_CLAIMED !== 'true' ||
@@ -30,11 +54,18 @@ export function reviewWindow(env, now = Date.now()) {
       !isFreshSlot(env.AUTOMATIC_SLOT, now) || !matchesSlot(hourlyPlayersCron, time)) return null;
   const hour = new Date(time).getUTCHours();
   const slot = Math.floor(time / 86400000) * 22 + hour - (hour > 12 ? 2 : 1);
-  const shard = slot % 127;
+  // A pressure-deferred slot never reaches the collector. For the automatic
+  // companion resume at the next unvisited shard after the last completed
+  // scan. Bootstrap from the UTC slot, retaining the original v1 schedule.
+  if(priorShard!==null && (!Number.isInteger(priorShard)||priorShard<0||priorShard>=127))return null;
+  const shard = env.STEAM_REVIEW_ROTATION==='auto4' && priorShard!==null
+    ? (priorShard+1)%127 : slot % 127;
   const start = n => Math.floor(n * 65536 / 127).toString(16).padStart(4, '0') + '0000-0000-0000-0000-000000000000';
+  const cap=env.STEAM_REVIEW_ROTATION==='auto4'?reviewCap(env,now):16;
+  if(!cap)return null;
   return { shard, after: start(shard), last: shard === 126 ? 'ffffffff-ffff-ffff-ffff-ffffffffffff' :
     (Math.floor((shard + 1) * 65536 / 127) - 1).toString(16).padStart(4, '0') + 'ffff-ffff-ffff-ffff-ffffffffffff',
-    cap: env.STEAM_REVIEW_ROTATION==='auto4'?allowance(now).cap:16 };
+    cap };
 }
 
 export function reviewOrder(games, states) {

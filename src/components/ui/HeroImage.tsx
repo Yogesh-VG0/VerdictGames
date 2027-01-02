@@ -69,6 +69,8 @@ function HeroImageContent({
   const compact = detail && !useAlternate && !compactFailed ? mobileSrc ?? compactGameHero(activeSrc) : undefined;
   const image = (
     <SafeImage
+      key={compact || activeSrc}
+      notifyAfterOriginal={!compact}
       src={activeSrc}
       alt={alt}
       fill
@@ -102,5 +104,6 @@ function HeroImageContent({
 }
 
 export default function HeroImage(props: HeroImageProps) {
-  return <HeroImageContent key={props.src} {...props} />;
+  // A new saved fallback must recover even when the preferred URL is unchanged.
+  return <HeroImageContent key={JSON.stringify([props.src,props.mobileSrc,props.alternate])} {...props} />;
 }

@@ -287,7 +287,7 @@ async function queryExplore(type: RawgListType, page = 1, pageSize = 24, year = 
       const safeUpcoming = eligibleUpcoming.filter(item => isPrimaryDiscoveryGame({title:item.name,description:''})
         && visibleCatalogueGame({slug:byId.get(item.id)?.slug || item.slug})
         && /^[a-z0-9-]{1,100}$/i.test(byId.get(item.id)?.slug || item.slug));
-      const identity = (item: typeof safeUpcoming[number]) => ({ title: item.name, igdbId: byId.get(item.id)?.igdb_id });
+      const identity = (item: typeof safeUpcoming[number]) => ({ id: byId.get(item.id)?.id, title: item.name, igdbId: byId.get(item.id)?.igdb_id });
       const evidence = !options?.calendar ? () => undefined : await readReleaseTimings(safeUpcoming.map(identity), options?.calendar, () => { if (options?.calendar) matchesUnavailable = true; });
       const releaseTimings = new Map(safeUpcoming.map(item => {
         const confirmed = getReviewedReleaseTiming(item.id, item.released, evidence(identity(item), item.released));

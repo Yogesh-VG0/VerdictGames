@@ -101,6 +101,7 @@ jobs:
       - run: npm ci --omit=dev --ignore-scripts --no-audit
       - name: Check automatic receipts and reconcile the owner alert
         env:
+          MONITOR_CHECKPOINT_V1: ${{ vars.MONITOR_CHECKPOINT_V1 }}
           PUBLIC_RESULT: ${{ needs.verify.result }}
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
           SCHEDULER_DB_MAX_CONNECTIONS: '1'

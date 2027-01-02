@@ -56,7 +56,7 @@ export async function assessMaintenance(job, { adaptiveRequested, receipt, liveP
   }
 }
 
-// Exclusive to the four-game companion. Never issue a host receipt to another job.
+// Exclusive to the bounded review companion. Never issue a host receipt to another job.
 function transferReady(meter,now) {
   const age=now-Date.parse(meter.at);
   return age>=0 && age<=3*3600000 && meter.trailingDay>=0 && meter.trailingDay<0.044 &&
@@ -68,24 +68,28 @@ export async function reviewReadiness({paging,probe,usage,now=Date.now()}) {
   } catch { return false; }
 }
 
-async function automaticReviewReady(observe) {
-  let stage='rolling transfer reservation';
+// Measure the host before opening any review SQL connection. The metrics
+// endpoint is independent of the pool. A failed interval must incur no
+// optional database work. The collector rechecks allowance under its lock.
+export async function automaticReviewReady(observe, {
+  paging=reviewPaging, probe=probeDatabase, env=process.env, usage=readEgress,
+}={}) {
+  let stage='paging';
   try {
-    const {fits}=await import('./lib/review-allowance.mjs');
-    const sql=connectDb('review-allowance');
-    try {
-      if(!await fits(sql)) { console.warn('Steam review daily allowance exhausted');return false; }
-    } finally { await closeDb(sql,'review-allowance'); }
-    if(process.env.SUPABASE_USAGE_READ_TOKEN){
+    if(await paging(env.SUPABASE_METRICS_API_KEY,{observe})!==true)return false;
+    if(env.SUPABASE_USAGE_READ_TOKEN){
       stage='project transfer';
-      const measured=transferReady(await readEgress({org:process.env.USAGE_ORG,
-        project:process.env.USAGE_PROJECT,token:process.env.SUPABASE_USAGE_READ_TOKEN}),Date.now());
+      const measured=transferReady(await usage({org:env.USAGE_ORG,
+        project:env.USAGE_PROJECT,token:env.SUPABASE_USAGE_READ_TOKEN}),Date.now());
       if(!measured){console.warn('Steam review project transfer unavailable or over budget');return false;}
     }
-    stage='paging';
-    if(!await reviewPaging(process.env.SUPABASE_METRICS_API_KEY,{observe}))return false;
-    stage='database probe';
-    if(!await probeDatabase()) {console.warn('Steam review database probe rejected load or recent timeouts');return false;}
+    stage='database probe and allowance';
+    const {fits}=await import('./lib/review-allowance.mjs');
+    if(await probe(async tx=>{
+      if(await fits(tx))return true;
+      console.warn('Steam review daily allowance exhausted');
+      return false;
+    })!==true) {console.warn('Steam review probe rejected host pressure, recent timeouts or allowance');return false;}
     return true;
   } catch(error) {
     const reason=['57014','25P04','55P03','CONNECT_TIMEOUT'].includes(error?.code)?error.code:'unavailable';
@@ -94,7 +98,7 @@ async function automaticReviewReady(observe) {
   }
 }
 
-export async function probeDatabase() {
+export async function probeDatabase(checkAllowance) {
   const sql = connectDb('maintenance-pressure');
   try {
     return await sql.begin('read only', async tx => {
@@ -110,7 +114,9 @@ export async function probeDatabase() {
           AND pid <> pg_backend_pid() AND state = 'active') AS active,
         current_setting('max_connections')::int AS capacity
       `;
-      return Boolean(health) && !health.recent_pressure && Number(health.active) < Number(health.capacity) / 2;
+      if(!health || health.recent_pressure!==false ||
+         !(Number(health.active)<Number(health.capacity)/2)) return false;
+      return checkAllowance ? await checkAllowance(tx)===true : true;
     });
   } finally {
     await closeDb(sql, 'maintenance-pressure');
@@ -136,8 +142,14 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const rates=[];
   const reviewReady=reviewRequested && await automaticReviewReady(r=>rates.push(
     [r.swapInPerSecond,r.swapOutPerSecond,r.majorFaultsPerSecond]));
-  if(reviewRequested && process.env.GITHUB_OUTPUT)
-    appendFileSync(process.env.GITHUB_OUTPUT,'review_evidence='+JSON.stringify({ready:reviewReady,rates})+'\n');
+  if(reviewRequested && process.env.GITHUB_OUTPUT){
+    const evidence=JSON.stringify({ready:reviewReady,rates,checkedAt:Date.now(),run:process.env.GITHUB_RUN_ID});
+    appendFileSync(process.env.GITHUB_OUTPUT,'review_evidence='+evidence+'\n');
+    // Both steps run in the same trusted job. This keeps the workflow compatible
+    // with the current writer pin throughout the deployment and rollback.
+    if(process.env.GITHUB_ACTIONS==='true' && process.env.GITHUB_ENV)
+      appendFileSync(process.env.GITHUB_ENV,'STEAM_REVIEW_BATCH_EVIDENCE='+evidence+'\n');
+  }
   if (reviewRequested && !reviewReady)
     console.warn('::warning::Hourly Steam review rotation deferred. Check project egress, live paging, recent timeouts and database probe.');
   if (!verdict.runJob) {

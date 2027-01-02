@@ -322,7 +322,7 @@ async function loadMobileListings(id: string): Promise<MobileStoreListing[]> {
 }
 
 async function projectGameRecord(row: GameRow, includePublishedFields: boolean, publication?: PublicationProjection | null) {
-  const identity = { title: row.title, igdbId: row.igdb_id };
+  const identity = { id: row.id, title: row.title, igdbId: row.igdb_id };
   const today = new Date().toISOString().slice(0, 10);
   const reviewedTiming = getReviewedReleaseTiming(row.rawg_id, row.release_date, undefined, row.steam_app_id);
   const needsReleaseEvidence = !hasKnownFullRelease(row) && (hasUnreleasedStatus(row) || row.release_status === 'early_access'

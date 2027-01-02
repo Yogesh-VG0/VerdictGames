@@ -77,3 +77,12 @@ it("requires independent listing evidence before reporting no separate achieveme
   store.mockResolvedValueOnce(new Response(null, {status: 503}));
   await expect(standaloneAchievementNotice(321)).rejects.toThrow("HTTP 503");
 });
+
+it.each([429,500,503])("does not publish an empty achievement observation on HTTP %i",async status=>{
+  vi.stubEnv("STEAM_API_KEY","fixture");
+  vi.stubGlobal("fetch",vi.fn(async(url:string)=>url.includes("/GetSchemaForGame/")
+    ? Response.json({game:{availableGameStats:{achievements:[]}}})
+    : new Response(null,{status})));
+  const {getSteamAchievementPage}=await import("./steam");
+  await expect(getSteamAchievementPage(123,100,true)).rejects.toThrow("observation unavailable");
+});

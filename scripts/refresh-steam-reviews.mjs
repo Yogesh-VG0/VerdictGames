@@ -5,8 +5,8 @@ import { pathToFileURL } from 'node:url';
 import { legacySharedSteamKeys, isLegacySharedSteamListing } from '../src/lib/utils/steam-identity.mjs';
 import { createHash } from 'node:crypto';
 
-import {allowance,fits} from './lib/review-allowance.mjs';
-import { reviewWindow, reviewOrder, reviewCompanionSource } from './lib/review-rotation.mjs';
+import {allowance,reviewReservation} from './lib/review-allowance.mjs';
+import { reviewWindow, reviewCompanionSource } from './lib/review-rotation.mjs';
 import { isPublicContentAllowed } from '../src/lib/utils/public-safety.mjs';
 
 const integer = value => Math.max(0, Math.trunc(Number(value) || 0));
@@ -54,15 +54,69 @@ const REVIEW_COLUMNS = [
   'weighted_vote_score', 'steam_purchase', 'received_for_free', 'fetched_at',
 ];
 
+// Reuse the existing TOAST pointer when a provider returns the exact same
+// excerpt. Keep updating every observation timestamp, vote and author field.
+const OBSERVATION_COLUMNS = REVIEW_COLUMNS.filter(column=>column!=='review_text');
+
 async function shortReviewTransaction(tx) {
-  await tx`SET LOCAL lock_timeout = '250ms'`;
-  await tx`SET LOCAL statement_timeout = '1200ms'`;
-  await tx`SET LOCAL transaction_timeout = '4500ms'`;
+  await tx`SELECT set_config('lock_timeout','250ms',true),
+    set_config('statement_timeout','1200ms',true),
+    set_config('transaction_timeout','4500ms',true)`;
 }
 
-export async function refreshReviewBatch(sql, { limit = 50, pauseMs = 1000, hosted = false } = {}) {
+// Resolve only due candidates in order. Each lateral subquery uses the
+// existing Steam app or provider key index and stops on the second owner.
+// Review writes still recheck all claims under locks with the writer role.
+export async function selectReviewOwners(tx,ordered,cap) {
+  if (!Number.isInteger(cap) || cap<1 || cap>16 || ordered.length>256) throw Error('Invalid Steam review window');
+  const pending=ordered.filter(g=>!isLegacySharedSteamListing(g.slug,g.steam_app_id));
+  const chosen=[];
+  let bytes=0;
+  for(let i=0;i<pending.length && chosen.length<cap;){
+    // Grow only after seeing a collision. Never skip later eligible owners.
+    const batch=pending.slice(i,i+(i===0?cap:Math.max(16,cap)));
+    i+=batch.length;
+    const rows=await tx`SELECT c.id
+      FROM unnest(${batch.map(g=>g.id)}::uuid[],${batch.map(g=>g.steam_app_id)}::integer[]) c(id,app)
+      WHERE (SELECT array_agg(owner.id) FROM (
+        SELECT id FROM public.games WHERE steam_app_id=c.app
+          AND concat(slug, ':', steam_app_id) <> ALL(${legacySharedSteamKeys}::text[]) LIMIT 2
+        ) owner)=ARRAY[c.id]
+      AND (SELECT array_agg(claim.game_id) FROM (
+        SELECT game_id FROM public.game_sources WHERE source_name='steam'
+          AND source_game_id=c.app::text LIMIT 2
+        ) claim)=ARRAY[c.id]`;
+    bytes+=Buffer.byteLength(JSON.stringify(rows));
+    const verified=new Set(rows.map(r=>r.id));
+    for(const game of batch)if(verified.has(game.id)&&chosen.length<cap)chosen.push(game);
+  }
+  return {chosen,bytes};
+}
+
+// Only the ordered positions of due games need to cross the connection.
+// Never include a future retry, even for a game with no successful fetch.
+export async function dueReviewGames(tx,eligible) {
+  if(eligible.length>256 || new Set(eligible.map(g=>g.id)).size!==eligible.length)
+    throw Error('Invalid review shard');
+  const order=await tx`SELECT (c.ordinal-1)::int AS idx
+    FROM unnest(${eligible.map(g=>g.id)}::uuid[]) WITH ORDINALITY c(id,ordinal)
+    LEFT JOIN public.steam_review_refresh_state s ON s.game_id=c.id
+    WHERE s.game_id IS NULL OR s.next_attempt_at<=now()
+    ORDER BY s.attempted_at ASC NULLS FIRST, c.id`;
+  const ids=new Set();
+  const games=order.map(({idx})=>{
+    if(!Number.isInteger(idx)||idx<0||idx>=eligible.length||ids.has(idx))throw Error('Invalid review position');
+    ids.add(idx);
+    return eligible[idx];
+  });
+  return {games,bytes:Buffer.byteLength(JSON.stringify(order))};
+}
+
+export async function refreshReviewBatch(sql, { limit = 50, pauseMs = 1000, hosted = false, reservation = null } = {}) {
   const start = Date.now();
-  const window = hosted && process.env.CATALOGUE_BUDGET_JOB === 'refresh-steam-reviews' ? reviewWindow(process.env, start) : null;
+  const window = hosted && process.env.CATALOGUE_BUDGET_JOB === 'refresh-steam-reviews' ? reviewWindow(process.env, start,reservation?.priorShard) : null;
+  if(hosted && process.env.STEAM_REVIEW_ROTATION==='auto4' &&
+      (!window||reservation?.reserve!==allowance(start).reserve))throw Error('Expired Steam review reservation');
   const cap = hosted ? 1 : Math.max(1, Math.min(1000, limit));
   const select = tx => tx`
     SELECT g.id, g.slug, g.steam_app_id FROM public.games g
@@ -94,24 +148,14 @@ export async function refreshReviewBatch(sql, { limit = 50, pauseMs = 1000, host
     if (candidates.length > 256) throw Error('Steam review shard exceeds bounded capacity');
     const eligible = candidates.filter(game => game.steam_app_id > 0 && (window || isPublicContentAllowed(game)));
     if (!eligible.length) return [];
-    const waiting = await tx`SELECT game_id, attempted_at, next_attempt_at>now() AS waiting FROM public.steam_review_refresh_state
-      WHERE game_id=ANY(${eligible.map(game => game.id)}::uuid[])`;
-
-    const claims=await tx`SELECT game_id,source_game_id FROM public.game_sources
-      WHERE source_name='steam' AND source_game_id=ANY(${eligible.map(game=>String(game.steam_app_id))}::text[])`;
-    const owners = await tx`SELECT steam_app_id, count(*)::int AS n FROM public.games
-      WHERE steam_app_id=ANY(${eligible.map(game=>game.steam_app_id)}::integer[])
-        AND concat(slug, ':', steam_app_id) <> ALL(${legacySharedSteamKeys}::text[])
-      GROUP BY steam_app_id`;
-    const chosen=reviewOrder(eligible, waiting).filter(game => {
-      const matching = claims.filter(row=>row.source_game_id===String(game.steam_app_id));
-      return !isLegacySharedSteamListing(game.slug,game.steam_app_id) &&
-        matching.length===1 && matching[0].game_id===game.id &&
-        owners.some(owner=>owner.steam_app_id===game.steam_app_id && owner.n===1);
-    }).slice(0, window?.cap ?? 1);
+    const due=await dueReviewGames(tx,eligible);
+    const {chosen,bytes}=await selectReviewOwners(tx,due.games,window?.cap??1);
     if(!window || !chosen.length) return chosen;
-    payloadBytes=Buffer.byteLength(JSON.stringify([candidates,waiting,claims,owners]));
-    const remaining=allowance(start).reserve-payloadBytes-32000;
+    payloadBytes=Buffer.byteLength(JSON.stringify(candidates))+due.bytes+bytes;
+    // Keep the pre-existing 32 KB framing/control cushion. Charge an extra
+    // 2 KB of the same reservation for every transaction above the base tier.
+    const budget=allowance(start);
+    const remaining=budget.reserve-payloadBytes-32000-2000*Math.max(0,chosen.length-budget.cap);
     if(remaining<=0) return [];
     await tx`SET LOCAL ROLE anon`;
     const visible=await tx`WITH selected AS (
@@ -126,10 +170,11 @@ export async function refreshReviewBatch(sql, { limit = 50, pauseMs = 1000, host
       v.steam_app_id===g.steam_app_id && isPublicContentAllowed(v)));
   }) : await select(sql);
   const stats = { scanned: 0, refreshed: 0, emptyResponses: 0, deferred: 0, failed: 0, deletedReviews: 0, writtenReviews: 0, failureReasons: {} };
-  if (window) Object.assign(stats, { shard: window.shard, selected: games.length, selection_bytes:payloadBytes });
+  if (window) Object.assign(stats, { shard: window.shard, batch_cap: window.cap, selected: games.length, selection_bytes:payloadBytes });
   for (const game of games) {
     // Reserve time for the ten-second fetch timeout, transaction and receipt.
-    if (window && (Date.now()-start >= 24_000 || !reviewWindow(process.env))) {
+    if (window && (Date.now()-start >= 24_000 ||
+        stats.scanned>=(reviewWindow(process.env,Date.now(),reservation?.priorShard)?.cap??0))) {
       stats.unattempted = games.length - stats.scanned;
       break;
     }
@@ -176,7 +221,10 @@ export async function refreshReviewBatch(sql, { limit = 50, pauseMs = 1000, host
           WHERE game_id = ${game.id} AND recommendation_id <> ALL(${reviews.map(review => review.recommendation_id)}::text[])` : null;
         const retained = reviews.length ? await tx`INSERT INTO public.steam_reviews ${tx(reviews, 'game_id', 'recommendation_id', ...REVIEW_COLUMNS)}
           ON CONFLICT (game_id, recommendation_id) DO UPDATE
-          SET (${tx(REVIEW_COLUMNS)}) = (${tx(REVIEW_COLUMNS.map(column => `excluded.${column}`))})` : null;
+          SET review_text=CASE WHEN steam_reviews.review_text COLLATE "C"=excluded.review_text
+              THEN steam_reviews.review_text ELSE excluded.review_text END,
+            (${tx(OBSERVATION_COLUMNS)}) = (${tx(OBSERVATION_COLUMNS.map(column => `excluded.${column}`))})` : null;
+        if (reviews.length && retained?.count!==reviews.length) throw Error('Partial review write');
         await tx`INSERT INTO public.steam_review_refresh_state (game_id, attempted_at, next_attempt_at, last_success_at, failures)
           VALUES (${game.id}, now(), now() + interval '72 hours', CASE WHEN ${!!reviews.length} THEN now() END, 0)
           ON CONFLICT (game_id) DO UPDATE SET attempted_at = now(), next_attempt_at = now() + interval '72 hours', last_success_at = coalesce(excluded.last_success_at, steam_review_refresh_state.last_success_at), failures = 0`;
@@ -226,14 +274,17 @@ async function main() {
     if (!locked) return;
     const hosted = process.argv.includes('--hosted-bounded');
     source = hosted ? reviewCompanionSource(process.env) : {};
+    let reservation=null;
     if(hosted && process.env.STEAM_REVIEW_ROTATION==='auto4') {
-      if(!source.parent_slot || !await fits(sql)) return;
-      source.review_reserved=allowance().reserve;
+      if(!source.parent_slot)return;
+      reservation=await reviewReservation(sql);
+      if(!reservation)return;
+      source.review_reserved=reservation.reserve;
     }
     run = await startRun(sql, 'refresh-steam-reviews', source, { strict: hosted });
     const limitArg = process.argv.find(arg => arg.startsWith('--limit='));
     const requestedLimit = limitArg ? integer(limitArg.split('=')[1]) : integer(process.env.STEAM_REVIEW_LIMIT || 25);
-    const stats = await refreshReviewBatch(sql, { limit: Math.max(1, Math.min(25, requestedLimit)), hosted });
+    const stats = await refreshReviewBatch(sql, { limit: Math.max(1, Math.min(25, requestedLimit)), hosted,reservation });
     const error = stats.failed ? `${stats.failed} Steam refreshes failed; remaining work deferred` : null;
     await finishRun(sql, run.id, { rows_scanned: stats.scanned, rows_updated: stats.refreshed, error_message: error,
       outcome: !error && !stats.refreshed && (hosted || stats.emptyResponses > 0) ? 'deferred' : undefined, metadata: { ...stats, ...source }, strict: hosted });

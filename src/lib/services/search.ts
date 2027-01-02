@@ -466,7 +466,7 @@ async function fetchSearchResults(state: SearchGamesState,poolOnly=false): Promi
    let total = filteredTotal;
 
   const noFilters = platform === "All" && !genre && !year && monetization === "All";
-  const allowPreviewFallback = sort === "relevance" && q.length >= 2 && page === 1 && noFilters;
+  const allowPreviewFallback = process.env.NODE_ENV !== 'production' && sort === "relevance" && q.length >= 2 && page === 1 && noFilters;
   if (total === 0 && allowPreviewFallback) {
     try {
       const { searchRawg, mapRawgPlatforms } = await import("@/lib/external/rawg");

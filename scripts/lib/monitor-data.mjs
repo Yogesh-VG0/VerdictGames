@@ -34,7 +34,7 @@ export async function readMonitor(sql) {
     games:journal.total,refresh:journal.day,undo:journal.journal_bytes};
 }
 
-export async function firstWeek(sql) {
+export async function firstWeek(sql,now=Date.now()) {
   const days=[];
   for(let from=firstDay;from<=lastDay;from+=dayMs){
     const start=new Date(from),end=new Date(from+dayMs);
@@ -74,7 +74,8 @@ export async function firstWeek(sql) {
         if(matchesSlot(cron,t)&&!row.receipts?.includes(job+' '+new Date(t).toISOString())) missed.push(job+' '+hour+'h');
       }
     }
-    days.push({date:start.toISOString().slice(0,10),added:row.added,refreshed:row.refreshed,missed,reviews:row.reviews});
+    days.push({date:start.toISOString().slice(0,10),added:row.added,// The rotation journal may prune superseded entries after 60 days.
+      refreshed:now-from>=60*dayMs?null:row.refreshed,missed,reviews:row.reviews});
   }
   return days;
 }
