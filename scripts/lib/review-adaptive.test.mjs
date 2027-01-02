@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
 import {reviewWindow} from './review-rotation.mjs';
 import {allowance} from './review-allowance.mjs';
-import {dueReviewGames, selectReviewOwners} from '../refresh-steam-reviews.mjs';
+import {dueReviewGames, selectReviewOwners, selectDueReviewOwners} from '../refresh-steam-reviews.mjs';
 import {providerBudgets} from './maintenance-provider-budget.mjs';
 
 const slot=Date.parse('2027-01-03T01:13:00.000Z');
@@ -56,7 +56,15 @@ test('20k queue reads only eligible due positions and rejects duplicates before 
   const due=await dueReviewGames(tx,games);
   const {chosen,bytes}=await selectReviewOwners(tx,due.games,windowAt().cap);
   assert.deepEqual(chosen,games.slice(11,27));
-  const selection=Buffer.byteLength(JSON.stringify(games))+bytes+due.bytes;
+  let calls=0;
+  const next=await selectDueReviewOwners((...args)=>{calls++;return tx(...args);},games,windowAt().cap);
+  assert.deepEqual(next.chosen,chosen);
+  assert.equal(calls,2);
+  assert(next.bytes<bytes+due.bytes);
+  assert.equal((await selectDueReviewOwners(tx,games,4)).chosen.length,4);
+  await assert.rejects(selectDueReviewOwners(async()=>[{idx:157,owned:true}],games,4),/Invalid review queue position/);
+  const selection=Buffer.byteLength(JSON.stringify(games))+next.bytes;
+  t.diagnostic(JSON.stringify({previousQueueBytes:bytes+due.bytes,queueBytes:next.bytes}));
   assert(selection+32000+12*2000<allowance(slot).reserve);
   t.diagnostic(JSON.stringify({selection,remainingForContent:allowance(slot).reserve-selection-32000-12*2000}));
 });

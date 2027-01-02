@@ -7,6 +7,7 @@ import { createHash } from 'node:crypto';
 
 import {allowance,reviewReservation} from './lib/review-allowance.mjs';
 import { reviewWindow, reviewCompanionSource } from './lib/review-rotation.mjs';
+import { collectReviewCoverage } from './lib/review-incremental-coverage.mjs';
 import { isPublicContentAllowed } from '../src/lib/utils/public-safety.mjs';
 
 const integer = value => Math.max(0, Math.trunc(Number(value) || 0));
@@ -112,6 +113,51 @@ export async function dueReviewGames(tx,eligible) {
   return {games,bytes:Buffer.byteLength(JSON.stringify(order))};
 }
 
+// Keep the public listing read under anon. Only compact owner positions leave
+// this privileged query, so an adaptive slot does not shuttle a second shard
+// of due IDs across the pooler before selecting a small number of owners.
+export async function selectDueReviewOwners(tx,candidates,cap) {
+  if(!Number.isInteger(cap)||cap<1||cap>16||candidates.length>256||
+      new Set(candidates.map(g=>g.id)).size!==candidates.length)throw Error('Invalid review queue');
+  const eligible=candidates.filter(g=>!isLegacySharedSteamListing(g.slug,g.steam_app_id));
+  if(!eligible.length)return {chosen:[],bytes:0};
+  const rows=[];
+  let bytes=0;
+  const pageSize=16;
+  for(let offset=0;offset<eligible.length && rows.length<cap;offset+=pageSize){
+    const page=await tx`WITH due AS MATERIALIZED (
+      SELECT c.id,c.app,s.attempted_at,(c.ordinal-1)::int AS idx
+      FROM unnest(${eligible.map(g=>g.id)}::uuid[],${eligible.map(g=>g.steam_app_id)}::integer[])
+        WITH ORDINALITY c(id,app,ordinal)
+      LEFT JOIN public.steam_review_refresh_state s ON s.game_id=c.id
+      WHERE s.game_id IS NULL OR s.next_attempt_at<=now()
+      ORDER BY s.attempted_at ASC NULLS FIRST,c.id
+      LIMIT ${pageSize} OFFSET ${offset}
+    )
+    SELECT c.idx,
+      (SELECT array_agg(owner.id) FROM (
+        SELECT id FROM public.games WHERE steam_app_id=c.app
+          AND concat(slug, ':', steam_app_id) <> ALL(${legacySharedSteamKeys}::text[]) LIMIT 2
+      ) owner)=ARRAY[c.id]
+      AND (SELECT array_agg(claim.game_id) FROM (
+        SELECT game_id FROM public.game_sources WHERE source_name='steam'
+          AND source_game_id=c.app::text LIMIT 2
+      ) claim)=ARRAY[c.id] AS owned
+    FROM due c
+    ORDER BY c.attempted_at ASC NULLS FIRST,c.id`;
+    if(page.length>pageSize||new Set(page.map(r=>r.idx)).size!==page.length||
+      page.some(({idx})=>!Number.isInteger(idx)||idx<0||idx>=eligible.length))
+      throw Error('Invalid review queue position');
+    bytes+=Buffer.byteLength(JSON.stringify(page));
+    rows.push(...page.filter(row=>row.owned===true).slice(0,cap-rows.length));
+    if(page.length<pageSize)break;
+  }
+  if(rows.length>cap||new Set(rows.map(r=>r.idx)).size!==rows.length||
+    rows.some(({idx})=>!Number.isInteger(idx)||idx<0||idx>=eligible.length))
+    throw Error('Invalid review queue position');
+  return {chosen:rows.map(({idx})=>eligible[idx]),bytes};
+}
+
 export async function refreshReviewBatch(sql, { limit = 50, pauseMs = 1000, hosted = false, reservation = null } = {}) {
   const start = Date.now();
   const window = hosted && process.env.CATALOGUE_BUDGET_JOB === 'refresh-steam-reviews' ? reviewWindow(process.env, start,reservation?.priorShard) : null;
@@ -133,7 +179,7 @@ export async function refreshReviewBatch(sql, { limit = 50, pauseMs = 1000, host
     LIMIT ${cap}
   `;
   let payloadBytes=0;
-  const games = hosted ? await sql.begin('read only', async tx => {
+  const games = hosted ? await sql.begin(window ? 'isolation level repeatable read read only' : 'read only', async tx => {
     await shortReviewTransaction(tx);
     const seed = createHash('sha256').update(process.env.AUTOMATIC_SLOT ?? new Date().toISOString()).digest('hex');
     const after = `${seed.slice(0, 8)}-${seed.slice(8, 12)}-${seed.slice(12, 16)}-${seed.slice(16, 20)}-${seed.slice(20, 32)}`;
@@ -148,10 +194,13 @@ export async function refreshReviewBatch(sql, { limit = 50, pauseMs = 1000, host
     if (candidates.length > 256) throw Error('Steam review shard exceeds bounded capacity');
     const eligible = candidates.filter(game => game.steam_app_id > 0 && (window || isPublicContentAllowed(game)));
     if (!eligible.length) return [];
-    const due=await dueReviewGames(tx,eligible);
-    const {chosen,bytes}=await selectReviewOwners(tx,due.games,window?.cap??1);
-    if(!window || !chosen.length) return chosen;
-    payloadBytes=Buffer.byteLength(JSON.stringify(candidates))+due.bytes+bytes;
+    if(!window){
+      const due=await dueReviewGames(tx,eligible);
+      return (await selectReviewOwners(tx,due.games,1)).chosen;
+    }
+    const {chosen,bytes}=await selectDueReviewOwners(tx,eligible,window.cap);
+    if(!chosen.length)return [];
+    payloadBytes=Buffer.byteLength(JSON.stringify(candidates))+bytes;
     // Keep the pre-existing 32 KB framing/control cushion. Charge an extra
     // 2 KB of the same reservation for every transaction above the base tier.
     const budget=allowance(start);
@@ -265,6 +314,7 @@ export async function refreshReviewBatch(sql, { limit = 50, pauseMs = 1000, host
 }
 
 async function main() {
+  const started=Date.now();
   const sql = connectDb('refresh-steam-reviews');
   let locked = false;
   let run;
@@ -286,6 +336,14 @@ async function main() {
     const requestedLimit = limitArg ? integer(limitArg.split('=')[1]) : integer(process.env.STEAM_REVIEW_LIMIT || 25);
     const stats = await refreshReviewBatch(sql, { limit: Math.max(1, Math.min(25, requestedLimit)), hosted,reservation });
     const error = stats.failed ? `${stats.failed} Steam refreshes failed; remaining work deferred` : null;
+    // Query only after a verified refresh in a still-current hosted slot.
+    // A diagnostic timeout neither spoils the review receipt nor earns credit.
+    const checkoutAge=Date.now()-started;
+    if(hosted&&reservation&&stats.refreshed>0&&!error&&checkoutAge<29000&&
+      reviewWindow(process.env,Date.now(),reservation.priorShard)) {
+      try { stats.coveragePartition=await collectReviewCoverage(sql); }
+      catch { console.warn('Steam review coverage partition unavailable'); }
+    }
     await finishRun(sql, run.id, { rows_scanned: stats.scanned, rows_updated: stats.refreshed, error_message: error,
       outcome: !error && !stats.refreshed && (hosted || stats.emptyResponses > 0) ? 'deferred' : undefined, metadata: { ...stats, ...source }, strict: hosted });
     console.log(JSON.stringify(stats));
