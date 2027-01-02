@@ -1,3 +1,4 @@
+import {measureReviewPartition,combineReviewPartitions} from './review-incremental-coverage.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { reviewCompanionSource, reviewWindow, reviewOrder, reviewCoverage, inspectReviewSnapshot } from './review-rotation.mjs';
@@ -187,6 +188,18 @@ test('PostgreSQL coverage rejects shared owners across partitions, missing claim
   });
   assert.deepEqual(row, {total:9,unverified:3,failed:1,unattended:8,cached:3,
     fresh72:2,fresh45:3,week:2,oldest_hours:744,backlog:6,missingOrInconsistent:6,belowPace:false});
+  const read=async (parts,...values)=>(await db.query(
+    parts.reduce((query,part,i)=>query+(i?'$'+i:'')+part,''),values)).rows;
+  const parts=[];
+  for(let part=0;part<16;part++)parts.push(await measureReviewPartition(read,part));
+  const now=parts[0].at+1;
+  const full=combineReviewPartitions(parts,now,1000);
+  assert.equal(full.partitions,16);
+  for(const [key,value] of Object.entries(full.totals))assert.equal(value,row[key],key);
+  assert.equal(combineReviewPartitions(parts.slice(1),now,1000).totals,null);
+  assert.equal(combineReviewPartitions(parts,now+1001,1000).totals,null);
+  assert.equal(combineReviewPartitions(parts.map(p=>p.index===1?{...p,at:now+1}:p),now,1000).totals,null);
+
   await db.exec('ROLLBACK');
   await db.exec(`
     INSERT INTO game_sources SELECT id,'steam','2' FROM games WHERE slug='test-3';
