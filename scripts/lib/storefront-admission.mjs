@@ -8,7 +8,7 @@ import {assertRotationGuards,readRotationGuards} from './vercel-rotation-source.
 import {readDiscoveryReadiness} from './vercel-discovery-readiness.mjs';
 import {confirmDiscovery,publishOneDiscovery,quarantineDiscovery,rehearseDiscovery} from './vercel-discovery-rehearsal.mjs';
 
-const operator='10f15f968af22bb2131bd7d1c166a7c5a86e1e6a4e2065077c055376f1cd37fc';
+import {storefrontOperator as operator,storefrontAdmissionConfig} from './storefront-admission-config.mjs';
 
 // The scheduler has already verified the persisted feed and its own slot.
 // No manual dispatch, backfill, failed feed or provider-only preview is eligible.
@@ -19,7 +19,8 @@ export function eligibleAdmission(env,slot,proof,attempt,now=Date.now()) {
      attempt.slug!==proof.record.slug || (proof.record.release_status!=='released' &&
        !(proof.record.release_status==='upcoming' && Date.parse(proof.record.release_date)>now))) return false;
   const {GITHUB_SHA:sha,VERDICT_VERCEL_HOME_CHUNK:chunk}=env;
-  assert.ok(env.VERDICT_STOREFRONT_ADMISSION==='igdb-steam-v1:'+operator &&
+  const config=storefrontAdmissionConfig(env.VERDICT_STOREFRONT_ADMISSION);
+  assert.ok(config && (attempt.queue===undefined || (config.expansion!==null && attempt.queue===config.expansion)) &&
     env.GITHUB_REPOSITORY==='Yogesh-VG0/VerdictGames' && env.GITHUB_REF==='refs/heads/main' &&
     env.CATALOGUE_ROTATION_CLAIMED==='true' && env.GITHUB_RUN_ATTEMPT==='1' && env.GITHUB_ACTIONS==='true' && env.AUTOMATIC_SLOT===slot &&
     env.CATALOGUE_SCOPED_PUBLICATION_HOLD==='true' && !env.CATALOGUE_PAIR_POLICY_ENABLED &&
@@ -82,7 +83,7 @@ export async function acknowledgeAdmission(sql,saved) {
 export async function checkAdmissionPressure(sql) {
   const [pressure]=await sql.begin('read only',async tx=>{
     await tx.unsafe("SET LOCAL lock_timeout='200ms';SET LOCAL statement_timeout='1400ms';SET LOCAL transaction_timeout='4500ms'").simple();
-    return tx`SELECT pg_database_size(current_database())<500000000 AND
+    return tx`SELECT pg_database_size(current_database())<294000000 AND
       NOT EXISTS(SELECT FROM pg_locks WHERE relation IN ('public.games'::regclass,'public.game_sources'::regclass)
         AND mode<>'AccessShareLock') AND NOT EXISTS(SELECT FROM public.scheduler_runs
         WHERE status='running' AND finished_at IS NULL AND started_at>now()-interval '3 hours') AS safe,
