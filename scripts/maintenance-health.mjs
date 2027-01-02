@@ -2,6 +2,7 @@ import { dailyMetadataSummary } from './lib/metadata-report.mjs';
 import {slotPace,inspectSlotOutcomes,rotationGateAlerts,reserveYield,enrichmentAlerts,inspectEnrichmentWindow,inspectSteamCollection,inspectStorefrontReceipts} from './lib/catalogue-receipts.mjs';
 import {vercelRotation} from '../ops/maintenance-cron/vercel-rotation.mjs';
 import {recordReviewDeadline} from './lib/review-deadline.mjs';
+import { readRecentReviewCoverage } from './lib/review-incremental-coverage.mjs';
 import { inspectReviewSnapshot } from './lib/review-rotation.mjs';
 import { inspectCoverageSnapshot, inspectRotationJournal, journalCoverageAlerts, rotationReach } from './lib/enrichment-capacity.mjs';
 import { essentialClaims, readClaimAudit } from '../ops/maintenance-cron/audit-slots.mjs';
@@ -81,8 +82,11 @@ try {
       ORDER BY started_at DESC LIMIT 6`) : null;
     return { rows, receipts, fullSlots, collection };
   });
-  const reviews = await inspectReviewSnapshot(sql);
-  const timeouts=await recordReviewDeadline(sql,reviews===null,process.env.GITHUB_RUN_ID);
+  const rollingReviews=await readRecentReviewCoverage(sql).catch(()=>null);
+  // Keep the previous exact check until every range has a recent verified
+  // sample. A rolling result is dated separately from the last exact result.
+  const reviews = rollingReviews?.totals ? null : await inspectReviewSnapshot(sql);
+  const timeouts=rollingReviews?.totals?null:await recordReviewDeadline(sql,reviews===null,process.env.GITHUB_RUN_ID);
   const summary = ['Successful job receipts cover the last ten days. Reported row changes may include repeat updates. Publication requires a separate receipt.', '',
     '| Worker | Last success (UTC) | Last success reporting changes (UTC) | Rows reported changed in 24h | Last failure or deferral (UTC) |',
     '| --- | --- | --- | --- | --- |'];
@@ -199,7 +203,17 @@ try {
     summary.push('', 'Full enrichment receipts over 24 hours',
       `${fullSlots.slots} successful slots, ${fullSlots.verified} full writes, ${fullSlots.rotating} rotating writes and ${fullSlots.invalid} invalid receipts. Deferred slots contributed ${fullSlots.deferredWrites} additional verified writes in ${fullSlots.deferredSlots} slots and do not satisfy the success check. Failed slots contributed ${fullSlots.errorWrites} verified writes in ${fullSlots.errorSlots} slots and remain failures. Repeat games count only once in catalogue coverage below.`, '');
   }
-  if (reviews === null) {
+  if (rollingReviews?.totals) {
+    const {totals,first,last,partitions}=rollingReviews;
+    console.log(JSON.stringify({steamReviewRollingCensus:rollingReviews}));
+    summary.push('', '### Rolling Steam review census', '',
+      `${partitions} ranges measured between ${first} and ${last}. Each range has its own observation time.`,
+      `${totals.fresh72}/${totals.total} within 72 hours, ${totals.fresh45} within 45 days, ${totals.backlog} unconfirmed in 45 days, and ${totals.week} within seven days at their respective observations.`,
+      `${totals.unattended} without an attempt in 45 days, ${totals.failed} with failures, and ${totals.unverified} mappings without unique ownership evidence.`);
+    if(totals.week<Math.ceil(totals.total*7/45)||totals.unattended>0) {
+      console.warn('::warning title=Steam excerpt backlog::Check rolling coverage, eligibility, quarantines and provider failures.');
+    }
+  } else if (reviews === null) {
     const message = 'Steam review coverage did not complete within its statement or transaction deadline. No cache age or completeness established.';
     summary.push('', '### Steam review excerpts', '', message);
     if (timeouts>=3) {
