@@ -273,3 +273,20 @@ test('independent health detects a missing pin or disabled essential schedule',a
   assert.deepEqual(rotationGateAlerts({VERDICT_VERCEL_HOME_CHUNK:'example.js'}),[]);
   assert.deepEqual(rotationGateAlerts({CATALOGUE_INDEPENDENT_HEALTH:'true'}),[]);
 });
+
+test('ten distinct expansion admissions count without allowing a sixth in either slot',()=>{
+  const pin='a'.repeat(64);
+  const rows=Array.from({length:10},(_,i)=>{
+    const generation=i.toString(16).repeat(64);
+    return {slot:'2027-01-03T'+(i<5?'08':'20')+':53:00.000Z',ordinal:i%5,ranked:true,
+      visible:true,game_id:'game-'+i,expansion_generation:pin,reservation:generation,
+      confirmation:generation,generation};
+  });
+  assert.deepEqual(inspectStorefrontReceipts(rows),{confirmed:10,invalid:0});
+  const generation='c'.repeat(64);
+  const excess={...rows[0],ordinal:5,game_id:'game-10',reservation:generation,confirmation:generation,generation};
+  assert.deepEqual(inspectStorefrontReceipts([...rows,excess]),{confirmed:10,invalid:1});
+  assert.deepEqual(inspectStorefrontReceipts([rows[4]]),{confirmed:1,invalid:0});
+  assert.deepEqual(inspectStorefrontReceipts([{...rows[4],expansion_generation:null}]),{confirmed:0,invalid:1});
+  assert.deepEqual(inspectStorefrontReceipts([{...rows[0],slot:'2027-01-03T14:53:00.000Z'}]),{confirmed:0,invalid:1});
+});

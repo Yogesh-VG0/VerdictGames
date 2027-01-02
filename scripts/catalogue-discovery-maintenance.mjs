@@ -311,7 +311,7 @@ try {
               // later admission failure, or permit an ambiguous commit to be replayed.
               try {
                 const {admitStorefront,admitBatch}=await import('./lib/storefront-admission.mjs');
-                if(intake) await admitBatch(sql,run.id,source,intake.qualified);
+                if(intake) await admitBatch(sql,run.id,source,intake.qualified,intake.expansion);
                 else await admitStorefront(sql,run.id,source,qualifiedIdentity,identityAttempts[0]);
               } catch {
                 console.error('::error title=Discovery admission stopped::Reconcile the stored reservation and publication receipt before any retry.');

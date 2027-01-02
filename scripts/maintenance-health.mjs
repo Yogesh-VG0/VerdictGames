@@ -108,6 +108,7 @@ try {
           SELECT coalesce(r.metadata->>'nominal_slot',r.metadata->>'admission_slot') AS slot,
             (r.metadata ? 'admission_candidates' OR r.metadata ? 'admission_parent') AS ranked,
             (r.metadata->>'admission_ordinal')::int AS ordinal,
+            r.metadata#>>'{expansion,generation}' AS expansion_generation,
             r.metadata->>'storefront_reservation' AS reservation,
             r.metadata->>'storefront_confirmation' AS confirmation,
             d.generation, d.game_id, d.published_at,
@@ -131,7 +132,9 @@ try {
                 AND r.metadata#>>'{qualified_identity,record,release_status}' IN ('released','upcoming')))
             AND (d.published_at IS NULL OR d.published_at>=now()-interval '24 hours'
               OR r.metadata->>'storefront_reservation' IS DISTINCT FROM r.metadata->>'storefront_confirmation')
-          LIMIT 5`);
+          ORDER BY (r.metadata->>'storefront_reservation' IS DISTINCT FROM r.metadata->>'storefront_confirmation') DESC,
+            r.finished_at DESC
+          LIMIT 25`);
       });
       summary.push(`| Scheduled storefront insertions | Matched publication and confirmation | Distinct games | ${intake.confirmed} | ${intake.invalid} unresolved |`);
       if (intake.invalid) stale.push('unresolved storefront publication receipts');

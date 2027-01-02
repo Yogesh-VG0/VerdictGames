@@ -8,7 +8,7 @@ import {assertRotationGuards,readRotationGuards} from './vercel-rotation-source.
 import {readDiscoveryReadiness} from './vercel-discovery-readiness.mjs';
 import {confirmDiscovery,publishOneDiscovery,quarantineDiscovery,rehearseDiscovery} from './vercel-discovery-rehearsal.mjs';
 
-import {storefrontOperator as operator,storefrontAdmissionConfig} from './storefront-admission-config.mjs';
+import {storefrontOperator as operator,storefrontAdmissionConfig,storefrontDailyLimit,storefrontSlotLimit} from './storefront-admission-config.mjs';
 
 // The scheduler has already verified the persisted feed and its own slot.
 // No manual dispatch, backfill, failed feed or provider-only preview is eligible.
@@ -49,7 +49,7 @@ export async function reserveAdmission(sql,run,source,proof,generation) {
           AND s.metadata->>'nominal_slot'=${source.nominal_slot} AND s.id<>coalesce((r.metadata->>'admission_parent')::uuid,r.id))
         AND (SELECT count(*) FROM public.scheduler_runs d WHERE d.job_name=r.job_name
           AND d.metadata ? 'storefront_reservation'
-          AND left(coalesce(d.metadata->>'nominal_slot',d.metadata->>'admission_slot'),10)=${source.nominal_slot.slice(0,10)})<10
+          AND left(coalesce(d.metadata->>'nominal_slot',d.metadata->>'admission_slot'),10)=${source.nominal_slot.slice(0,10)})<${storefrontDailyLimit}
         AND NOT EXISTS(SELECT FROM public.scheduler_runs s WHERE s.job_name=r.job_name
           AND s.metadata ? 'storefront_reservation'
           AND s.metadata->>'storefront_confirmation' IS DISTINCT FROM s.metadata->>'storefront_reservation')
@@ -152,10 +152,14 @@ export async function admitStorefront(sql,run,source,proof,attempt,env=process.e
 // The materializer consumes one immutable proposal per run ID. Additional
 // receipts attest individual completed qualifications, never a second feed.
 // They have no nominal_slot or snapshot_receipt and report zero feed writes.
-export async function admitBatch(sql,parent,source,qualified) {
-  const {intakeLimit}=await import('./popular-intake.mjs');
+export async function admitBatch(sql,parent,source,qualified,expansion) {
   const slot=source.nominal_slot;
-  assert.ok(qualified.length<=intakeLimit(slot));
+  const pin=storefrontAdmissionConfig(process.env.VERDICT_STOREFRONT_ADMISSION)?.expansion;
+  assert.ok(!expansion || (pin && pin===expansion.generation),'Discovery queue changed');
+  const limit=storefrontSlotLimit(slot,expansion?.generation);
+  assert.ok(!expansion || (Number.isInteger(expansion.capacity)&&expansion.capacity>=0&&expansion.capacity<=limit),
+    'Invalid discovery reservation capacity');
+  assert.ok(qualified.length<=(expansion?.capacity??limit),'Discovery slot capacity exceeded');
   let prior=parent;
   for (const [ordinal,{proof,attempt,ratings}] of qualified.entries()) {
     if(!eligibleAdmission(process.env,slot,proof,attempt)) break;
@@ -166,6 +170,7 @@ export async function admitBatch(sql,parent,source,qualified) {
           SELECT r.job_name,r.status,r.started_at,r.finished_at,0,
           jsonb_build_object('admission_parent',r.id,'admission_ordinal',${ordinal}::int,
           'admission_slot',r.metadata->>'nominal_slot','github_run_id',r.metadata->>'github_run_id',
+          'expansion',r.metadata->'expansion',
           'identity_attempt',(SELECT a FROM jsonb_array_elements(r.metadata->'identity_attempts') a
             WHERE a->>'providerId'=${String(proof.record.igdb_id)} LIMIT 1),
           'qualified_identity',r.metadata->'admission_candidates'->${ordinal}::int)
@@ -173,6 +178,8 @@ export async function admitBatch(sql,parent,source,qualified) {
           WHERE r.id=${parent} AND r.status='success' AND r.job_name='refresh-upcoming-snapshot'
           AND r.metadata->>'nominal_slot'=${slot} AND r.metadata->>'github_run_id'=${source.github_run_id}
           AND r.metadata->'admission_candidates'->${ordinal}::int=${tx.json(proof)}::jsonb
+          AND r.metadata#>>'{expansion,generation}' IS NOT DISTINCT FROM ${expansion?.generation??null}
+          AND r.metadata#>>'{expansion,capacity}' IS NOT DISTINCT FROM ${expansion ? String(expansion.capacity) : null}
           AND prev.metadata->>'storefront_confirmation'=prev.metadata->>'storefront_reservation'
           AND (prev.id=r.id OR prev.metadata->>'admission_parent'=r.id::text)
           AND NOT EXISTS(SELECT FROM public.scheduler_runs s WHERE s.job_name=r.job_name

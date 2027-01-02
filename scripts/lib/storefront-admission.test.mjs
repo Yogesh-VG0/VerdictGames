@@ -71,3 +71,20 @@ test('expansion authorization is bound to the exact queue generation while legac
   assert.throws(()=>eligibleAdmission(config,slot,proof,{...lane,queue:'2'.repeat(64)},now),/pins or evidence/);
   assert.throws(()=>eligibleAdmission(env,slot,proof,{...lane,queue:digest},now),/pins or evidence/);
 });
+
+test('expanded batches require the pinned generation and never exceed five',async t=>{
+  const {admitBatch}=await import('./storefront-admission.mjs');
+  const pin='1'.repeat(64);
+  const before=process.env.VERDICT_STOREFRONT_ADMISSION;
+  process.env.VERDICT_STOREFRONT_ADMISSION=env.VERDICT_STOREFRONT_ADMISSION+':expansion:'+pin;
+  t.after(()=>{if(before===undefined)delete process.env.VERDICT_STOREFRONT_ADMISSION;
+    else process.env.VERDICT_STOREFRONT_ADMISSION=before;});
+  const db={begin:()=>{throw Error('write must not start')}};
+  const source={nominal_slot:slot};
+  await assert.rejects(admitBatch(db,'run',source,Array(6),{generation:pin,capacity:5}),/slot capacity/);
+  await assert.rejects(admitBatch(db,'run',source,[],{generation:'2'.repeat(64)}),/queue changed/);
+  await assert.rejects(admitBatch(db,'run',source,Array(3)),/slot capacity/);
+  await assert.rejects(admitBatch(db,'run',source,Array(2),{generation:pin,capacity:1}),/slot capacity/);
+  await assert.rejects(admitBatch(db,'run',source,[],{generation:pin,capacity:6}),/reservation capacity/);
+  await assert.doesNotReject(admitBatch(db,'run',source,[],{generation:pin,capacity:5}));
+});
