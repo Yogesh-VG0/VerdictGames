@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { gzipSync } from 'node:zlib';
 import { loadExplore } from './explore';
-import { savedActionProof, hydrateActionRanking, savedGenrePage } from './saved-genre';
+import { verifyHead, savedActionProof, hydrateActionRanking, savedGenrePage } from './saved-genre';
 
 const mock = vi.hoisted(() => ({
   current:vi.fn(), rpc: vi.fn(), cache: vi.fn(), from: vi.fn(), fetch: vi.fn(), checked: vi.fn(),
@@ -193,4 +193,43 @@ it('serves fresh public Action cards without a second read, checks visibility an
   publish(1800001);
   expect((await read())?.rows.length).toBe(24);
   expect(mock.from).toHaveBeenCalledTimes(1);
+});
+
+it('renews the complete head together after review updates, including the page-four boundary', async()=>{
+  const day=new Date().toISOString().slice(0,10);
+  const rows=Array.from({length:110},(_,i)=>({...games[0],steam_app_id:null,id:String(i),slug:'slug-'+i,review_count:200-i}));
+  const top=rows.map((row,offset)=>({offset,reviews:row.review_count}));
+  mock.current.mockReturnValue(gzipSync(JSON.stringify({
+    rows,revision:'c'.repeat(64),genreRanks:{day,total:rows.length,top},
+    actionCards:{startedAt:Date.now()-1800001,cards:rows.slice(0,96)}
+  })).toString('base64'));
+  rows[24].review_count=500;
+  const fetchCounts=vi.fn().mockResolvedValue({data:rows.slice(0,97).reverse(),error:null});
+  mock.from.mockImplementation(()=>({
+    select:vi.fn().mockReturnThis(),in:vi.fn().mockReturnThis(),limit:vi.fn().mockReturnThis(),abortSignal:fetchCounts
+  }));
+  const ids:string[]=[];
+  for(let page=1;page<=5;page++){
+    const proof=await savedActionProof(day,page);
+    expect(proof?.total).toBe(110);
+    ids.push(...proof!.selected.map(g=>g.id));
+  }
+  expect(ids).toEqual(['24',...rows.filter(r=>r.id!=='24').map(r=>r.id)]);
+  expect(fetchCounts).toHaveBeenCalledTimes(4); // test adapter bypasses the shared cache
+  const proof=await savedActionProof(day,1);
+  mock.from.mockReturnValueOnce({
+    select:vi.fn().mockReturnThis(),in:vi.fn().mockReturnThis(),limit:vi.fn().mockReturnThis(),
+    abortSignal:async()=>({data:proof!.selected.map(({id})=>rows[Number(id)]),error:null})
+  });
+  expect((await hydrateActionRanking(day,proof!,AbortSignal.timeout(1000)))?.rows[0].review_count).toBe(500);
+});
+
+it('rejects missing, changed and duplicate identities and movement across the verified head',()=>{
+  const rows=Array.from({length:97},(_,i)=>({...games[0],steam_app_id:null,id:String(i),slug:'slug-'+i,review_count:200-i}));
+  const expected=rows.map(g=>({id:g.id,slug:g.slug,reviews:g.review_count}));
+  expect(verifyHead(expected,rows.slice().reverse())).toEqual(expected);
+  expect(()=>verifyHead(expected,rows.slice(1))).toThrow();
+  for (const change of [{slug:'replaced'}, {id:'0',slug:'slug-0'}, {review_count:900}, {review_count:-1}]){
+    expect(()=>verifyHead(expected,[...rows.slice(0,96),{...rows[96],...change}])).toThrow();
+  }
 });

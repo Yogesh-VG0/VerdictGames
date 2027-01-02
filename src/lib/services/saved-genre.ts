@@ -1,3 +1,4 @@
+import { compactPublicCache } from './compact-public-cache';
 import { isLegacySharedSteamListing } from '../utils/steam-identity.mjs';
 import { confidenceWeightedScore } from '../utils/quality';
 import { eligibleGenreRow } from './genre-ranks';
@@ -60,29 +61,72 @@ export async function savedGenrePage(genre: string, platform: string, page: numb
 type RankedGame=GameRow & {explore_primary_safe:boolean};
 export type ActionProof={total:number; fresh?:RankedGame[]; selected:{id:string;slug:string;reviews:number}[]};
 
+type Member = ActionProof['selected'][number];
+type Count = Pick<GameRow,'id'|'slug'|'steam_app_id'|'review_count'>;
+
+// The 97th identity is a fence. Never borrow from the tail, admit an
+// unknown identity or accept a partial RLS result to fill a gap.
+export function verifyHead(members:Member[], rows:Count[]) {
+  const identities=new Map(members.map(row=>[row.id,row.slug]));
+  if (!members.length || members.length>97 || identities.size!==members.length || rows.length!==members.length)
+    throw Error('Incomplete Action population');
+  const updated=rows.map(row=>{
+    const reviews=isLegacySharedSteamListing(row.slug,row.steam_app_id)?0:(row.review_count??0);
+    if(!row.id || !row.slug || identities.get(row.id)!==row.slug || !identities.delete(row.id) ||
+        !Number.isSafeInteger(reviews) || reviews<0) throw Error('Invalid Action identity');
+    return {id:row.id,slug:row.slug,reviews};
+  });
+  const order=new Intl.Collator('en-US');
+  updated.sort((a,b)=>b.reviews-a.reviews || order.compare(a.slug,b.slug));
+  if (members.length===97 && updated[96].id!==members[96].id)
+    throw Error('Action population crossed the saved boundary');
+  return updated;
+}
+
+const refreshHead=compactPublicCache((async (day:string,revision:string,slot:number,members:Member[])=>{
+  if (!/^[a-f0-9]{64}$/.test(revision) || day!==new Date().toISOString().slice(0,10) ||
+      slot!==Math.floor(Date.now()/1_800_000)) throw Error('Invalid Action generation');
+  const {data,error}=await getPublicSupabase().from('games')
+    .select('id,slug,steam_app_id,review_count').in('id',members.map(row=>row.id))
+    .limit(97).abortSignal(AbortSignal.timeout(1200));
+  if(error || !data)throw Error('Action review evidence unavailable');
+  return verifyHead(members,data);
+}).bind(null),['action-head-v1'],{revalidate:1800,tags:['public-explore','discovery-index']});
+
 export async function savedActionProof(day:string,page:number):Promise<ActionProof|null> {
   if (!Number.isInteger(page) || page<1 || page>EXPLORE_MAX_PAGE || day!==new Date().toISOString().slice(0,10)) return null;
-  const index=await savedBrowseIndex(true);
+  const index=await savedBrowseIndex(true,'action');
   const ranks=index.genreRanks;
   if(!ranks || ranks.day!==day || !Number.isSafeInteger(ranks.total) ||
       ranks.total<1 || ranks.total>index.rows.length ||
       !Array.isArray(ranks.top) || ranks.top.length!==ranks.total) return null;
-  const selected=ranks.top.slice((page-1)*24,page*24).map(({offset,reviews})=>{
+  const prefix=page<=4;
+  const members=ranks.top.slice(prefix ? 0 : (page-1)*24,prefix ? 97 : page*24).map(({offset,reviews})=>{
     const row=index.rows[offset];
     return {id:row?.id,slug:row?.slug,reviews};
   });
-  if(selected.some(r=>!r.id || !r.slug || !Number.isSafeInteger(r.reviews)) ||
-      new Set(selected.map(r=>r.id)).size!==selected.length)return null;
+
+  const start=prefix ? (page-1)*24 : 0;
+  const selected=members.slice(start,start+24);
+  if(members.some(r=>!r.id || !r.slug || !Number.isSafeInteger(r.reviews)) ||
+      new Set(members.map(r=>r.id)).size!==members.length)return null;
   const proof={total:ranks.total,selected};
   const cards=index.actionCards;
   const age=cards && Date.now()-cards.startedAt;
   // Cap reuse at the existing 30-minute page lifetime. No stale fallback.
-  if(page<=4 && selected.length && cards && typeof age==='number' && age>=0 && age<1_800_000 &&
+  if(prefix && selected.length && cards && typeof age==='number' && age>=0 && age<1_800_000 &&
      Array.isArray(cards.cards) && cards.cards.length===Math.min(96,ranks.total)){
     const wanted=new Set(selected.map(row=>row.id));
     const fresh=cards.cards.filter(row=>wanted.has(row.id));
     if(fresh.length!==selected.length)return null;
     return {...proof,fresh:fresh as unknown as RankedGame[]};
+  }
+  // The complete order lasts six hours, but cards expire after thirty minutes.
+  // Recheck the leading cohort together so review updates cannot invalidate
+  // every subsequent read, or move a card between two independently sorted pages.
+  if(prefix && selected.length && index.revision && (!cards || (typeof age==='number' && age>=1_800_000))){
+    const current=await refreshHead(day,index.revision,Math.floor(Date.now()/1_800_000),members);
+    return {...proof,selected:current.slice(start,start+24)};
   }
   return proof;
 }

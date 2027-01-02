@@ -268,7 +268,7 @@ export async function catalogueYearOptions():Promise<YearOptions> {
 
 // Never join a full index build or start one after a ranking timeout. The
 // saved-only guard runs inside each cached builder, including on a cold miss.
-export async function savedBrowseIndex(currentOnly=false) {
+export async function savedBrowseIndex(currentOnly=false, primary?:'action') {
   const denied = checkedExclusions(process.env.VERDICT_DISCOVERY_EXCLUSIONS ?? '');
   const windows = discoveryWindows(Date.now());
   if (currentOnly) {
@@ -276,7 +276,12 @@ export async function savedBrowseIndex(currentOnly=false) {
     if (current?.reuse?.key===key && current.index && Date.now()>=current.reuse.started &&
         Date.now()-current.reuse.started<300_000) return current.index;
     const started=Date.now();
-    const packed=await readSavedOnly(() => snapshot(denied,windows.current));
+    // Default Action reads this as its primary source, before any SQL attempt.
+    // Let it share the current Browse producer even on a cold deployment.
+    // Timeout fallbacks stay saved-only. Never substitute a previous window.
+    const packed=primary==='action'
+      ? await shareBuild(key,()=>snapshot(denied,windows.current))
+      : await readSavedOnly(() => snapshot(denied,windows.current));
     return fullIndex({packed,reuse:{key,started}});
   }
   const packed = await readSavedOnly(() => snapshot(denied,windows.current)).catch(async error => {
