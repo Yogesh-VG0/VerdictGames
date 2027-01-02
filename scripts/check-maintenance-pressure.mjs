@@ -56,7 +56,7 @@ export async function assessMaintenance(job, { adaptiveRequested, receipt, liveP
   }
 }
 
-// Exclusive to the four-game companion. Never issue a host receipt to another job.
+// Exclusive to the bounded review companion. Never issue a host receipt to another job.
 function transferReady(meter,now) {
   const age=now-Date.parse(meter.at);
   return age>=0 && age<=3*3600000 && meter.trailingDay>=0 && meter.trailingDay<0.044 &&
@@ -143,7 +143,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const reviewReady=reviewRequested && await automaticReviewReady(r=>rates.push(
     [r.swapInPerSecond,r.swapOutPerSecond,r.majorFaultsPerSecond]));
   if(reviewRequested && process.env.GITHUB_OUTPUT)
-    appendFileSync(process.env.GITHUB_OUTPUT,'review_evidence='+JSON.stringify({ready:reviewReady,rates})+'\n');
+    appendFileSync(process.env.GITHUB_OUTPUT,'review_evidence='+JSON.stringify({ready:reviewReady,rates,checkedAt:Date.now(),run:process.env.GITHUB_RUN_ID})+'\n');
   if (reviewRequested && !reviewReady)
     console.warn('::warning::Hourly Steam review rotation deferred. Check project egress, live paging, recent timeouts and database probe.');
   if (!verdict.runJob) {

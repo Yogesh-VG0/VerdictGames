@@ -54,10 +54,14 @@ const REVIEW_COLUMNS = [
   'weighted_vote_score', 'steam_purchase', 'received_for_free', 'fetched_at',
 ];
 
+// Reuse the existing TOAST pointer when a provider returns the exact same
+// excerpt. Keep updating every observation timestamp, vote and author field.
+const OBSERVATION_COLUMNS = REVIEW_COLUMNS.filter(column=>column!=='review_text');
+
 async function shortReviewTransaction(tx) {
-  await tx`SET LOCAL lock_timeout = '250ms'`;
-  await tx`SET LOCAL statement_timeout = '1200ms'`;
-  await tx`SET LOCAL transaction_timeout = '4500ms'`;
+  await tx`SELECT set_config('lock_timeout','250ms',true),
+    set_config('statement_timeout','1200ms',true),
+    set_config('transaction_timeout','4500ms',true)`;
 }
 
 // Resolve only due candidates in order. Each lateral subquery uses the
@@ -148,7 +152,10 @@ export async function refreshReviewBatch(sql, { limit = 50, pauseMs = 1000, host
     const {chosen,bytes}=await selectReviewOwners(tx,due.games,window?.cap??1);
     if(!window || !chosen.length) return chosen;
     payloadBytes=Buffer.byteLength(JSON.stringify(candidates))+due.bytes+bytes;
-    const remaining=allowance(start).reserve-payloadBytes-32000;
+    // Keep the pre-existing 32 KB framing/control cushion. Charge an extra
+    // 2 KB of the same reservation for every transaction above the base tier.
+    const budget=allowance(start);
+    const remaining=budget.reserve-payloadBytes-32000-2000*Math.max(0,chosen.length-budget.cap);
     if(remaining<=0) return [];
     await tx`SET LOCAL ROLE anon`;
     const visible=await tx`WITH selected AS (
@@ -163,10 +170,11 @@ export async function refreshReviewBatch(sql, { limit = 50, pauseMs = 1000, host
       v.steam_app_id===g.steam_app_id && isPublicContentAllowed(v)));
   }) : await select(sql);
   const stats = { scanned: 0, refreshed: 0, emptyResponses: 0, deferred: 0, failed: 0, deletedReviews: 0, writtenReviews: 0, failureReasons: {} };
-  if (window) Object.assign(stats, { shard: window.shard, selected: games.length, selection_bytes:payloadBytes });
+  if (window) Object.assign(stats, { shard: window.shard, batch_cap: window.cap, selected: games.length, selection_bytes:payloadBytes });
   for (const game of games) {
     // Reserve time for the ten-second fetch timeout, transaction and receipt.
-    if (window && (Date.now()-start >= 24_000 || !reviewWindow(process.env))) {
+    if (window && (Date.now()-start >= 24_000 ||
+        stats.scanned>=(reviewWindow(process.env,Date.now(),reservation?.priorShard)?.cap??0))) {
       stats.unattempted = games.length - stats.scanned;
       break;
     }
@@ -213,7 +221,10 @@ export async function refreshReviewBatch(sql, { limit = 50, pauseMs = 1000, host
           WHERE game_id = ${game.id} AND recommendation_id <> ALL(${reviews.map(review => review.recommendation_id)}::text[])` : null;
         const retained = reviews.length ? await tx`INSERT INTO public.steam_reviews ${tx(reviews, 'game_id', 'recommendation_id', ...REVIEW_COLUMNS)}
           ON CONFLICT (game_id, recommendation_id) DO UPDATE
-          SET (${tx(REVIEW_COLUMNS)}) = (${tx(REVIEW_COLUMNS.map(column => `excluded.${column}`))})` : null;
+          SET review_text=CASE WHEN steam_reviews.review_text COLLATE "C"=excluded.review_text
+              THEN steam_reviews.review_text ELSE excluded.review_text END,
+            (${tx(OBSERVATION_COLUMNS)}) = (${tx(OBSERVATION_COLUMNS.map(column => `excluded.${column}`))})` : null;
+        if (reviews.length && retained?.count!==reviews.length) throw Error('Partial review write');
         await tx`INSERT INTO public.steam_review_refresh_state (game_id, attempted_at, next_attempt_at, last_success_at, failures)
           VALUES (${game.id}, now(), now() + interval '72 hours', CASE WHEN ${!!reviews.length} THEN now() END, 0)
           ON CONFLICT (game_id) DO UPDATE SET attempted_at = now(), next_attempt_at = now() + interval '72 hours', last_success_at = coalesce(excluded.last_success_at, steam_review_refresh_state.last_success_at), failures = 0`;
