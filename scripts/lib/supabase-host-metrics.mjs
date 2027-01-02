@@ -81,10 +81,12 @@ export function reviewSample(text,now) {
 }
 
 // Supabase can serve the same collector snapshot to successive HTTP calls.
-// Two independent source intervals must each fit every existing rate ceiling.
+// Two consecutive source intervals must each fit every existing rate ceiling.
+// One transient spike gets a bounded opportunity to cool off, with no SQL work
+// while the host is busy. Repeated pressure and counter resets still defer.
 export async function reviewPaging(key,{read=readSupabaseHostMetrics,now=Date.now,sleep=delay,log=console.log,observe=()=>{}}={}) {
   if(!key){log('Steam paging unavailable: missing metrics credential');return false;}
-  let prior,intervals=0;
+  let prior,intervals=0,spikes=0;
   for(let attempt=0;attempt<6;attempt++){
     if(attempt)await sleep(31000);
     let current;
@@ -120,8 +122,10 @@ export async function reviewPaging(key,{read=readSupabaseHostMetrics,now=Date.no
         stalledPct:Number.isFinite(before)&&Number.isFinite(after)?percent(after-before,seconds):null};
       log(JSON.stringify({check:'Steam paging',seconds,rates,context,limits:Object.fromEntries(
         Object.entries(series).map(([key,[,limit]])=>[key,limit])),ok}));
-      if(!ok)return false;
-      if(++intervals===2)return true;
+      if(!ok){
+        if(Object.values(rates).some(rate=>rate<0) || ++spikes>1 || attempt>3)return false;
+        intervals=0;
+      } else if(++intervals===2)return true;
     }
     prior=current;
   }
