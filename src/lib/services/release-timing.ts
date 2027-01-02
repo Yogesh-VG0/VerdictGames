@@ -5,12 +5,16 @@ import { normalizeTitle } from '@/lib/utils/slugify';
 import { selectIgdbTiming, type ReleaseTiming } from '@/lib/utils/release-timing';
 export { getReviewedReleaseTiming } from '@/lib/utils/reviewed-release-timing';
 
-type Identity = { title: string; igdbId?: number | null };
+type Identity = { id?:string; title: string; igdbId?: number | null };
 
 const readDates = unstable_cache((names: string[], ids: number[]) => getIgdbReleaseDates(names, ids),
   ['igdb-release-precision-v1'], { revalidate: 3600 });
 
 export async function readReleaseTimings(games: Identity[], calendar = false, onIncomplete?: () => void) {
+  if (process.env.NODE_ENV === 'production') {
+    const {storedReleaseEvidence} = await import('./stored-release-evidence');
+    return storedReleaseEvidence(games,onIncomplete);
+  }
   if (!games.length || !process.env.TWITCH_CLIENT_ID || !process.env.TWITCH_CLIENT_SECRET) return () => undefined;
   const names = [...new Set(games.filter(game => !game.igdbId).map(game => game.title))].sort();
   const ids = [...new Set(games.flatMap(game => game.igdbId ? [game.igdbId] : []))].sort((a, b) => a - b);

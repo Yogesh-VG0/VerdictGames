@@ -36,3 +36,12 @@ describe('forgiving title search', () => {
     expect(first('xq9')).toBeUndefined();
   });
 });
+
+it('cached title tokens never retain excluded rows or a replaced slug', () => {
+  const game = {id:'1',slug:'test-visible'};
+  expect(matchTitles([game],'test visible')).toEqual([game]);
+  expect(matchTitles([], 'test visible')).toEqual([]);
+  game.slug = 'entirely-different';
+  expect(matchTitles([game],'test visible')).toEqual([]);
+  expect(matchTitles([game],'entirely different')).toEqual([game]);
+});

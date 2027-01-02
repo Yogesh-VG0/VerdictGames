@@ -1,3 +1,4 @@
+import {panelSnapshot} from '@/lib/services/panel-snapshot';
 import { withdrawnCatalogueFallback } from '@/lib/catalogue-withdrawal-fallback';
 /**
  * GET /api/games/[slug]/achievements
@@ -8,7 +9,6 @@ import { withdrawnCatalogueFallback } from '@/lib/catalogue-withdrawal-fallback'
 
 import { NextRequest } from "next/server";
 import { jsonOk, jsonNotFound, jsonUnavailable } from "@/lib/api/response";
-import { getSteamAchievementPage, MissingAchievementSchema, standaloneAchievementNotice } from "@/lib/external/steam";
 import { hasPublicSupabaseEnv } from "@/lib/supabase/public";
 import { loadPublicSteamGame } from "@/lib/services/public-steam-game";
 
@@ -37,21 +37,14 @@ export async function GET(
     const limit = Number.isSafeInteger(count) ? Math.max(1, Math.min(count, 100)) : 20;
 
     const appId = game.steam_app_id;
-    let page;
-    try {
-      page = await getSteamAchievementPage(appId, limit);
-    } catch (error) {
-      if (!(error instanceof MissingAchievementSchema)) throw error;
-      const message = await standaloneAchievementNotice(appId);
-      if (!message) throw error;
-      return jsonOk({ title: game.title, steamAppId: appId, achievements: [], total: null, message });
-    }
-    const { total, achievements } = page;
+    const saved = (await panelSnapshot(game.id,slug,appId)).achievements;
+    if (!saved) return jsonUnavailable("Achievements temporarily unavailable.");
+    const {total, achievements} = saved;
     return jsonOk({
       title: game.title,
       steamAppId: game.steam_app_id,
       total,
-      achievements: achievements.map((a) => ({
+      achievements: achievements.slice(0,limit).map((a) => ({
         name: a.displayName,
         description: a.description ?? null,
         icon: a.icon,

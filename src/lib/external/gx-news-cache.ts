@@ -23,7 +23,24 @@ const cachedNews = unstable_cache(async (key: keyof typeof fetchers, cacheHour: 
   return { data, fetchedAt };
 }, ["verdict-games-public-gx-news-v2"], { revalidate: 60 * 60, tags: ["public-gx-news"] });
 
+// Coalesce saved news reads across warm requests without caching absent feeds.
+const saved = new Map<keyof typeof fetchers,{until:number; value:Awaited<ReturnType<typeof savedNews>>}>();
+async function savedNews(key:keyof typeof fetchers) {
+  return gxFetchWithCache(key, fetchers[key], hour);
+}
+
 async function readNews(key: keyof typeof fetchers) {
+  // A cache miss must not cause a provider request in the independent reader.
+  if (process.env.VERDICT_SAVED_GX_FEEDS === '1') {
+    const hit=saved.get(key);
+    if(hit && hit.until>Date.now())return hit.value;
+    const value=await savedNews(key);
+    const observed=Date.parse(value.fetchedAt??'');
+    if(value.source==='cache' && Number.isFinite(observed)) {
+      saved.set(key,{until:Math.min(observed+2*hour,Date.now()+60_000),value});
+    }
+    return value;
+  }
   let skipRepeatFetch = false;
   try {
     const result = await boundedHomepageRead(4750, () => cachedNews(key, Math.floor(Date.now() / hour)));

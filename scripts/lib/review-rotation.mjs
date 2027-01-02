@@ -19,7 +19,7 @@ export function reviewCompanionSource(env, now = Date.now()) {
 // 127 is coprime with 22 hourly slots per day. A missed hour therefore
 // doesn't always cost the same UUID partition. Use the actual run slot,
 // never the runner start time. Preserve the one-game probe by default.
-export function reviewWindow(env, now = Date.now()) {
+export function reviewWindow(env, now = Date.now(), priorShard = null) {
   const time = parseUtcMinute(env.AUTOMATIC_SLOT);
   if (env.PRIMARY_JOB !== 'refresh-player-counts' || env.CATALOGUE_BOUNDED_STEAM_REVIEWS !== 'true' ||
       env.STEAM_REVIEW_CLAIMED !== 'true' ||
@@ -30,7 +30,12 @@ export function reviewWindow(env, now = Date.now()) {
       !isFreshSlot(env.AUTOMATIC_SLOT, now) || !matchesSlot(hourlyPlayersCron, time)) return null;
   const hour = new Date(time).getUTCHours();
   const slot = Math.floor(time / 86400000) * 22 + hour - (hour > 12 ? 2 : 1);
-  const shard = slot % 127;
+  // A pressure-deferred slot never reaches the collector. For the automatic
+  // companion resume at the next unvisited shard after the last completed
+  // scan. Bootstrap from the UTC slot, retaining the original v1 schedule.
+  if(priorShard!==null && (!Number.isInteger(priorShard)||priorShard<0||priorShard>=127))return null;
+  const shard = env.STEAM_REVIEW_ROTATION==='auto4' && priorShard!==null
+    ? (priorShard+1)%127 : slot % 127;
   const start = n => Math.floor(n * 65536 / 127).toString(16).padStart(4, '0') + '0000-0000-0000-0000-000000000000';
   return { shard, after: start(shard), last: shard === 126 ? 'ffffffff-ffff-ffff-ffff-ffffffffffff' :
     (Math.floor((shard + 1) * 65536 / 127) - 1).toString(16).padStart(4, '0') + 'ffff-ffff-ffff-ffff-ffffffffffff',

@@ -35,8 +35,8 @@ function gxArtwork(game: {imageCoverVertical?:{url:string}|null;imageCoverHorizo
   };
 }
 
-function isGameFeed(payload: unknown): boolean {
-  return Array.isArray(payload) && payload.every(entry =>
+export function isGameFeed(payload: unknown): boolean {
+  return Array.isArray(payload) && payload.length > 0 && payload.every(entry =>
     entry && typeof entry.id === 'string' && typeof entry.game?.title === 'string'
     && (entry.game.slug == null || typeof entry.game.slug === 'string')
     && Array.isArray(entry.game.genres) && Array.isArray(entry.game.platforms)
@@ -198,9 +198,10 @@ export function loadGXDeals() {
 // The homepage can use the durable feed as-is. Dedicated Deals retains live
 // refresh and canonical game-link hydration through its current entry point.
 export async function loadHomepageDeals(): Promise<GXDeal[]> {
-  const rows = await readGXDealsSnapshot();
+  const { rows, fetchedAt } = await readGXDealsSnapshot();
+  if (!isGameFeed(rows)) throw new Error('Invalid saved deals feed');
   const matches = new Map<string, GXMatchedGame>();
-  return rows.slice(0, 20).map(entry => mapDealEntry(entry, matches));
+  return rows.slice(0, 20).map(entry => ({ ...mapDealEntry(entry, matches), fetchedAt }));
 }
 
 export const loadGXFreeToPlay = unstable_cache(

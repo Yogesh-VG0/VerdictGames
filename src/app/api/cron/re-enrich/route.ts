@@ -49,7 +49,7 @@ export async function GET(request: NextRequest) {
 
   try {
     const calendarMonth = getCalendarMonthKey();
-    const snapshot = await gxFetchCalendarMonthSnapshot(calendarMonth, getGXCalendar);
+    const snapshot = await gxFetchCalendarMonthSnapshot(calendarMonth, getGXCalendar, true);
     log.push(`📅 Calendar snapshot warmup: ${calendarMonth} (${snapshot.items.length} items, source: ${snapshot.source})`);
   } catch (err) {
     log.push(`⚠ Calendar snapshot warmup failed: ${(err as Error).message}`);

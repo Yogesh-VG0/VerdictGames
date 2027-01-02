@@ -139,6 +139,12 @@ export default function HomepageClientSections({
                 {deals.isLoading ? (
                   <HorizontalScrollSkeleton count={6} />
                 ) : deals.data && deals.data.length > 0 ? (
+                  <>
+                  {deals.data[0]?.fetchedAt && (
+                    <p className="mb-2 text-xs text-secondary">
+                      Offers checked <time dateTime={deals.data[0].fetchedAt}>{new Date(deals.data[0].fetchedAt).toLocaleString()}</time>. Confirm prices at the store.
+                    </p>
+                  )}
                   <HorizontalScroll>
                     {deals.data.map((deal) => (
                       <div
@@ -149,6 +155,7 @@ export default function HomepageClientSections({
                       </div>
                     ))}
                   </HorizontalScroll>
+                  </>
                 ) : (
                   <p className="text-secondary text-sm py-8 text-center">{deals.isError ? "Deals are temporarily unavailable." : "No deals available right now."}</p>
                 )}

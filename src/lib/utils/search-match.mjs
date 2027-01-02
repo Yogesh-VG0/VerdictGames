@@ -55,6 +55,11 @@ function spellsInitials(parts, readings) {
     })));
 }
 
+// Cache only derived tokens for the lifetime of the public index row.
+// Membership, ranking and filters are evaluated on every call.
+/** @type {WeakMap<object, {slug:string,parts:string[],flat:string}>} */
+const tokens = new WeakMap();
+
 /**
  * Rows arrive most popular first. That order breaks ties within a tier.
  * @template {{id:string, slug:string}} T
@@ -78,10 +83,15 @@ export function matchTitles(rows, query, limit = 72) {
   /** @type {T[]} */ const spelled = [];
   /** @type {T[]} */ const near = [];
   /** @type {{row: T, hits: number}[]} */ const partial = [];
+  const numbers = wanted.filter(word => /^\d+$/.test(word));
   for (const row of rows) {
-    const parts = numbered(row.slug.split('-'));
-    const flat = parts.join('');
-    const numbers = wanted.filter(word => /^\d+$/.test(word));
+    let parsed = tokens.get(row);
+    if (!parsed || parsed.slug !== row.slug) {
+      const parts = numbered(row.slug.split('-'));
+      parsed = {slug:row.slug, parts, flat:parts.join('')};
+      tokens.set(row, parsed);
+    }
+    const {parts, flat} = parsed;
     if (flat === joined) exact.push(row);
     else if (brief) { if (spellsInitials(parts, initials)) spelled.push(row); }
     else if (flat.startsWith(joined)) strong.push(row);

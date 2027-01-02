@@ -7,7 +7,7 @@ vi.mock('@/lib/supabase/server', () => ({ getServerSupabase: () => ({ from: () =
   return query;
 } }) }));
 
-import { gxFetchCalendarMonthSnapshot, gxFetchWithCache, savedGXFeed } from './gx-cache';
+import { gxFetchCalendarMonthSnapshot, gxFetchWithCache, readGXDealsSnapshot, savedGXFeed } from './gx-cache';
 
 afterEach(() => { vi.unstubAllEnvs(); vi.resetAllMocks(); });
 
@@ -76,4 +76,45 @@ it('renders only fresh saved feed data and never refreshes stale or absent rows 
     expect(store.write).not.toHaveBeenCalled();
     expect(network).not.toHaveBeenCalled();
   } finally { network.mockRestore(); }
+});
+
+it('reuses the saved month without an upstream call or write, while maintenance can still refresh', async () => {
+  vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', 'http://localhost');
+  vi.stubEnv('SUPABASE_SERVICE_ROLE_KEY', 'fixture');
+  const month = '2099-12';
+  const fetchedAt = new Date(Date.now() - 45 * 60_000).toISOString();
+  const game = { title: 'Fixture release', releaseDate: month + '-19' };
+  store.read.mockResolvedValue({ data: { payload: [game], fetched_at: fetchedAt, snapshot_version: 2 } });
+  const provider = vi.fn(async () => []);
+  await expect(gxFetchCalendarMonthSnapshot(month, provider)).resolves.toMatchObject({
+    source: 'snapshot', fetchedAt, items: [game],
+  });
+  expect(provider).not.toHaveBeenCalled();
+  expect(store.write).not.toHaveBeenCalled();
+  await gxFetchCalendarMonthSnapshot(month, provider, true);
+  expect(provider).toHaveBeenCalledTimes(1);
+});
+
+it('does not turn future or wrong-month observations into trusted calendar results', async () => {
+  vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', 'http://localhost');
+  vi.stubEnv('SUPABASE_SERVICE_ROLE_KEY', 'fixture');
+  for (const [date, time] of [['2099-11-01', Date.now()], ['2099-12-01', Date.now()+60000]] as const) {
+    store.read.mockResolvedValueOnce({data:{payload:[{title:'Fixture',releaseDate:date}],
+      fetched_at:new Date(time).toISOString(),snapshot_version:2}});
+    await expect(gxFetchCalendarMonthSnapshot('2099-12',async()=>[])).resolves.toMatchObject({source:'empty'});
+  }
+});
+
+it('retains observation time on saved Home deals and refuses missing, expired or future snapshots', async () => {
+  vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', 'http://localhost');
+  vi.stubEnv('SUPABASE_SERVICE_ROLE_KEY', 'fixture');
+  const payload = [{ id: 'sale' }];
+  const fetchedAt = new Date(Date.now() - 90 * 60_000).toISOString();
+  store.read.mockResolvedValueOnce({data:{payload, fetched_at:fetchedAt}});
+  await expect(readGXDealsSnapshot()).resolves.toEqual({rows:payload,fetchedAt});
+  for (const at of ['', new Date(Date.now()+60000).toISOString(),new Date(Date.now()-7200000).toISOString()]) {
+    store.read.mockResolvedValueOnce({data:{payload,fetched_at:at}});
+    await expect(readGXDealsSnapshot()).rejects.toThrow('expired');
+  }
+  expect(store.write).not.toHaveBeenCalled();
 });

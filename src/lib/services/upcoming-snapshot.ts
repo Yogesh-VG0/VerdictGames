@@ -78,6 +78,10 @@ export async function readUpcomingSnapshot() {
 // Calendar has already attempted the same published read, including on a miss.
 async function refreshUpcoming(stored: Awaited<ReturnType<typeof readCachedPublishedUpcomingSnapshot>> | undefined) {
   const age = stored ? Date.now() - Date.parse(stored.fetchedAt) : Infinity;
+  if (process.env.NODE_ENV === 'production') {
+    if (stored && age >= 0 && age <= SNAPSHOT_MAX_AGE_MS) return stored;
+    throw new Error('Published upcoming snapshot unavailable');
+  }
   if (stored && age >= 0 && age < REFRESH_AFTER_MS) return stored;
   try {
     const live = await readLiveUpcoming();

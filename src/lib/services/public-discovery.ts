@@ -1,3 +1,4 @@
+import {browseOffsets} from './browse-offsets.mjs';
 import { genreRanks } from './genre-ranks';
 import { matchingCounts, savedRatingCounts, type RatingCounts } from './saved-rating-counts';
 import { savedChartTypes, savedModes, type SavedModes } from './saved-chart-types';
@@ -367,10 +368,9 @@ export async function upcomingCandidateIds() {
 
 /** Titles the literal database search misses. Uses the shared public index. */
 export async function catalogueTitleIds(query:string, state:SearchGamesState) {
-  const {rows} = await readIndex();
-  const allowed = await catalogueBrowseIds({...state,query:''});
-  const byId = new Map(rows.map(row => [row.id as string,row.slug as string]));
-  return matchTitles(allowed.map(id => ({id,slug:byId.get(id)!})),query).map(row => row.id);
+  // Resolve eligibility and titles from one generation even during a pointer switch.
+  const index = await readIndex();
+  return matchTitles(browseRows(index,state),query).map(row => row.id as string);
 }
 
 /** Whether the words name a studio, so a title match alone would be incomplete. */
@@ -386,23 +386,13 @@ export async function namesStudio(query:string) {
 }
 
 export async function catalogueBrowseIds(state:SearchGamesState) {
-  const {browse,rows} = await readIndex();
-  const families:Record<string,string[]> = {
-    'PlayStation 5':['PlayStation 4','PlayStation 5'],
-    'Xbox Series X|S':['Xbox One','Xbox Series X|S','Xbox Series S/X'],
-    'Nintendo Switch':['Nintendo Switch','Nintendo Switch 2'],
-  };
-  const platforms = (families[state.platform] ?? [state.platform]).map(value=>value.toLowerCase());
-  return browse.filter(offset=>{
-    const {postings} = rows[offset] as DirectoryRow;
-    const matches = (kind:string, values:string[])=>postings.some(([k,v])=>k===kind && values.includes(String(v)));
-    return (state.platform==='All' || matches('platform',platforms)) &&
-      (!state.genre || (matches('genre',[state.genre.toLowerCase()]) &&
-        !(state.genre.toLowerCase()==='adventure' && matches('genre',['rpg']) && matches('genre',['strategy'])))) &&
-      (!state.year || matches('year',[state.year])) &&
-      (state.monetization==='All' || matches('monetization',[state.monetization.toLowerCase()]));
-  }).map(offset=>rows[offset].id as string);
+  return browseRows(await readIndex(),state).map(row=>row.id as string);
 }
+
+function browseRows(index:Index,state:SearchGamesState) {
+  return browseOffsets(index,state).map(offset=>index.rows[offset]);
+}
+
 
 type RankedCard = {id:string;slug:string;rank:number;platforms:string[]};
 type WeightedIndex = Index & {rankProof:Record<string,[number,number,number]>; leaders:RankedCard[]};

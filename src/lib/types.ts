@@ -331,6 +331,7 @@ export interface AuthUser {
    ═══════════════════════════════════════════════════ */
 
 export interface GXDeal {
+  fetchedAt?: string;
   alternateCover?: string | null;
   wideArt?: string | null;
   advertisedDiscount?: number;

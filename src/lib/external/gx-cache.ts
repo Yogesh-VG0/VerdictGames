@@ -31,7 +31,7 @@ type FeedKey =
 type FeedResponse<T> = { data: T; source: "live" | "cache" | "empty"; fetchedAt?: string };
 const acceptsFeed = (payload: unknown) => Array.isArray(payload) ? payload.length > 0 : Boolean(payload);
 const pendingFeeds = new Map<FeedKey, {
-  fetcher: () => Promise<unknown>;
+  fetcher: (() => Promise<unknown>) | null;
   ttl: number;
   accept: (payload: unknown) => boolean;
   result: Promise<FeedResponse<unknown>>;
@@ -39,15 +39,19 @@ const pendingFeeds = new Map<FeedKey, {
 
 const GX_CALENDAR_SNAPSHOT_VERSION = 2;
 
-export async function readGXDealsSnapshot(): Promise<GXDealEntry[]> {
-  if (!hasServerSupabaseEnv()) return [];
+export async function readGXDealsSnapshot() {
+  if (!hasServerSupabaseEnv()) throw new Error("No saved deals feed");
   const { data, error } = await measureHomepagePhase('provider_snapshot', () => getServerSupabase()
-    .from('gx_cache').select('payload').eq('feed_key', 'deals')
+    .from('gx_cache').select('payload, fetched_at').eq('feed_key', 'deals')
     .abortSignal(AbortSignal.timeout(1500)).maybeSingle());
   if (error) throw error;
   const rows = parsePayload<unknown>(data?.payload);
-  if (data && !Array.isArray(rows)) throw new Error('Invalid stored Deals snapshot');
-  return Array.isArray(rows) ? rows : [];
+  const age = Date.now() - Date.parse(data?.fetched_at ?? '');
+  // Use the same two-hour outage ceiling as the dedicated Deals API.
+  if (!data || !Array.isArray(rows) || !rows.length || !(age >= 0 && age < 7_200_000)) {
+    throw new Error('Invalid or expired Deals snapshot');
+  }
+  return { rows: rows as GXDealEntry[], fetchedAt: data.fetched_at };
 }
 
 function parsePayload<T>(payload: unknown): T | null {
@@ -147,18 +151,22 @@ export async function gxFetchWithCache<T>(
   staleTtlMs = 6 * 60 * 60 * 1000,
   acceptPayload: (payload: unknown) => boolean = acceptsFeed,
 ): Promise<FeedResponse<T>> {
+  // Enable only once the separate hosted publisher has proved feed coverage.
+  // Never share a provider promise between a maintenance run and a saved-only reader.
+  const savedOnly = process.env.VERDICT_SAVED_GX_FEEDS === '1';
+  const fetcher = savedOnly ? null : liveFetcher;
   // A request with a parent deadline must keep its own cancellation semantics.
-  const read = () => readGXFeed(feedKey, liveFetcher, staleTtlMs, acceptPayload);
+  const read = () => readGXFeed<T>(feedKey, fetcher, staleTtlMs, acceptPayload, savedOnly);
   if (currentHomepageSignal()) return read();
   const pending = pendingFeeds.get(feedKey);
   if (pending) {
-    if (pending.fetcher === liveFetcher && pending.ttl === staleTtlMs && pending.accept === acceptPayload) {
+    if (pending.fetcher === fetcher && pending.ttl === staleTtlMs && pending.accept === acceptPayload) {
       return pending.result as Promise<FeedResponse<T>>;
     }
     return read();
   }
   const result = Promise.resolve().then(read).finally(() => pendingFeeds.delete(feedKey));
-  pendingFeeds.set(feedKey, { fetcher: liveFetcher, ttl: staleTtlMs, accept: acceptPayload, result });
+  pendingFeeds.set(feedKey, { fetcher, ttl: staleTtlMs, accept: acceptPayload, result });
   return result;
 }
 
@@ -169,7 +177,7 @@ export async function savedGXFeed<T>(feedKey: 'deals' | 'top_games', ttl: number
 }
 
 async function readGXFeed<T>(feedKey: FeedKey, liveFetcher: (() => Promise<T>) | null, staleTtlMs: number,
-  acceptPayload: (payload: unknown) => boolean): Promise<FeedResponse<T>> {
+  acceptPayload: (payload: unknown) => boolean, savedOnly = false): Promise<FeedResponse<T>> {
   const cacheTable = hasServerSupabaseEnv()
     ? getServerSupabase().from("gx_cache")
     : null;
@@ -195,6 +203,7 @@ async function readGXFeed<T>(feedKey: FeedKey, liveFetcher: (() => Promise<T>) |
     }
   }
 
+  if (savedOnly) return stored ?? { data: [] as unknown as T, source: 'empty' };
   // Server-rendered feeds stop here. The existing client API owns any refresh.
   if (!liveFetcher) throw new Error('Saved feed expired');
   let liveData: T;
@@ -218,15 +227,17 @@ async function readGXFeed<T>(feedKey: FeedKey, liveFetcher: (() => Promise<T>) |
 
 /** Preserve last-known-good provider data without adding a snapshot read. */
 export async function writeGXFeedSnapshot(feedKey: FeedKey, data: unknown, fetchedAt = new Date().toISOString()) {
-  if (!hasServerSupabaseEnv()) return;
+  if (!hasServerSupabaseEnv()) return false;
 
   try {
     const { error } = await boundedHomepageRead(950, async () => getServerSupabase().from("gx_cache").upsert({
       feed_key: feedKey, payload: data, fetched_at: fetchedAt, updated_at: fetchedAt,
     }).abortSignal(currentHomepageSignal()!));
     if (error) throw error;
+    return true;
   } catch {
     console.warn(`[GX Cache] Snapshot write failed for ${feedKey}`);
+    return false;
   }
 }
 
@@ -240,7 +251,8 @@ async function readCalendarMonthSnapshot(month: string): Promise<{ items: GXCale
     .abortSignal(AbortSignal.timeout(1800))
     .maybeSingle() as { data: { payload: unknown; fetched_at: string; snapshot_version: number | null } | null };
 
-  const items = normalizeGXCalendarPayload(data?.payload);
+  const items = normalizeGXCalendarPayload(data?.payload)?.filter(item => item.releaseDate.slice(0, 7) === month);
+  if (!(Date.parse(data?.fetched_at ?? '') <= Date.now())) return null;
   if (!data || !items) return null;
 
   return {
@@ -251,7 +263,7 @@ async function readCalendarMonthSnapshot(month: string): Promise<{ items: GXCale
 }
 
 async function writeCalendarMonthSnapshot(month: string, items: GXCalendarGame[], fetchedAt: string) {
-  if (!hasServerSupabaseEnv()) return;
+  if (!hasServerSupabaseEnv()) return false;
   const supabase = getServerSupabase();
   const { error } = await supabase
     .from("gx_calendar_month_snapshots")
@@ -266,17 +278,29 @@ async function writeCalendarMonthSnapshot(month: string, items: GXCalendarGame[]
     }).abortSignal(AbortSignal.timeout(1800));
 
   if (error) {
-    console.warn(`[GX Cache] Failed to write calendar month snapshot for ${month}:`, error.message);
+    console.warn(`[GX Cache] Failed to write calendar month snapshot for ${month}`);
+    return false;
   }
+  return true;
 }
 
 export async function gxFetchCalendarMonthSnapshot(
   month: string,
-  liveFetcher: () => Promise<GXCalendarEntry[]>
+  liveFetcher: () => Promise<GXCalendarEntry[]>,
+  forceRefresh = false
 ): Promise<GXCalendarMonthResponse> {
   const existingSnapshot = await readCalendarMonthSnapshot(month);
 
-  if (isPastCalendarMonth(month) && existingSnapshot?.items.length && existingSnapshot.snapshotVersion >= GX_CALENDAR_SNAPSHOT_VERSION) {
+  if (!forceRefresh && process.env.VERDICT_SAVED_GX_FEEDS === '1') {
+    return existingSnapshot?.items.length && existingSnapshot.snapshotVersion === GX_CALENDAR_SNAPSHOT_VERSION
+      ? {month, items:existingSnapshot.items, source:'snapshot', fetchedAt:existingSnapshot.fetchedAt}
+      : {month, items:[], source:'empty', feedAvailable:false};
+  }
+  // A fresh saved month is sufficient for public Calendar reads. Authenticated
+  // maintenance can request a real refresh even inside the observation window.
+  const age = Date.now() - Date.parse(existingSnapshot?.fetchedAt ?? '');
+  if (existingSnapshot?.items.length && existingSnapshot.snapshotVersion === GX_CALENDAR_SNAPSHOT_VERSION &&
+      age >= 0 && (isPastCalendarMonth(month) || (!forceRefresh && age < 3_600_000))) {
     return {
       month,
       items: existingSnapshot.items,
@@ -298,12 +322,13 @@ export async function gxFetchCalendarMonthSnapshot(
         ? mergeGXCalendarSnapshotItems(existingSnapshot.items, liveItems)
         : liveItems;
 
-      await writeCalendarMonthSnapshot(month, items, fetchedAt);
+      const written = await writeCalendarMonthSnapshot(month, items, fetchedAt);
+      if (forceRefresh && !written) throw new Error("Calendar publication incomplete");
 
       return { month, items, source: "live", fetchedAt };
     }
-  } catch (liveErr) {
-    console.warn(`[GX Cache] Live GX calendar fetch failed for ${month}:`, (liveErr as Error).message);
+  } catch {
+    console.warn(`[GX Cache] Live GX calendar fetch failed for ${month}`);
   }
 
   if (existingSnapshot?.items.length) {

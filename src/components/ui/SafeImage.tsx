@@ -7,6 +7,7 @@ import { providerImageLoader, supportsProviderImageLoader } from '@/lib/utils/im
 
 type SafeImageProps = ImageProps & {
   fallback?: ReactNode;
+  notifyAfterOriginal?: boolean;
   fallbackClassName?: string;
 };
 
@@ -29,6 +30,7 @@ function SafeImageContent({
   fallback,
   fallbackClassName,
   nativeSrc,
+  notifyAfterOriginal,
   fill,
   width,
   height,
@@ -99,8 +101,12 @@ function SafeImageContent({
       style={style}
       onLoad={onLoad}
       onError={(event) => {
-        onError?.(event);
-        setUseNativeFallback(true);
+        // A direct image can already be the original. Do not request the same
+        // unavailable asset twice before showing saved art or the title.
+        const original = resolvedUnoptimized || event.currentTarget.currentSrc === nativeSrc;
+        if (original || !notifyAfterOriginal) onError?.(event);
+        if (original) setNativeFailed(true);
+        else setUseNativeFallback(true);
       }}
       {...rest}
     />

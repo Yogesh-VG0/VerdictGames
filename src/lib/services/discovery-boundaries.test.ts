@@ -61,3 +61,12 @@ describe('consistent discovery content and release boundaries',()=>{
   expect(detail).toMatchObject({ status: 'ok', game: { description, releaseStatus: undefined } });
  });
 });
+it('makes no provider search on a production miss even with a key',async()=>{
+ vi.stubEnv('NODE_ENV','production');vi.stubEnv('RAWG_API_KEY','fixture');
+ try{
+  state.search.mockClear();
+  const result=await loadSearchResults({query:'no such title',platform:'All',genre:'',year:'',monetization:'All',sort:'relevance',page:1});
+  expect(result.items).toEqual([]);
+  expect(state.search).not.toHaveBeenCalled();
+ }finally{vi.unstubAllEnvs();}
+});

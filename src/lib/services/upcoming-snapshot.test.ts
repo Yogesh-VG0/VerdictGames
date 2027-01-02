@@ -71,3 +71,14 @@ describe('durable upcoming snapshot', () => {
     await expect(readUpcomingSnapshot()).rejects.toThrow('Invalid');
   });
 });
+it('serves the last valid upcoming feed without live calls and rejects expiry',async()=>{
+ vi.stubEnv('NODE_ENV','production');vi.stubEnv('SUPABASE_SERVICE_ROLE_KEY','fixture');vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL','http://127.0.0.1');
+ try{
+  state.live.mockClear();
+  state.stored={payload:{results,complete:true,count:1},fetched_at:new Date(Date.now()-9*3600000).toISOString()};
+  expect((await readUpcomingSnapshot()).results).toHaveLength(1);
+  state.stored=null;
+  await expect(readUpcomingSnapshot()).rejects.toThrow();
+  expect(state.live).not.toHaveBeenCalled();
+ }finally{vi.unstubAllEnvs();}
+});

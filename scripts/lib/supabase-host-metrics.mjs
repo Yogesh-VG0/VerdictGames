@@ -64,7 +64,20 @@ export function reviewSample(text,now) {
   const counters=parseHostCounters(text);
   if(times.length!==1 || !Number.isFinite(at) || !counters)throw Error('invalid-sample');
   if(now-at>90000 || at>now+2000) throw Error('stale-clock');
-  return {at,counters};
+  // Numeric host gauges only. Never log the raw response, labels, addresses,
+  // query strings or credentials. Missing optional metrics grant no credit.
+  const gauges=new Map();
+  for(const m of text.matchAll(/^(node_memory_(?:MemAvailable|MemTotal|SwapFree|SwapTotal)_bytes|node_pressure_memory_stalled_seconds_total)(?:\{[^}]*\})?\s+([0-9.eE+-]+)(?:\s+\d+)?\s*$/gm)){
+    const value=Number(m[2]);
+    gauges.set(m[1],gauges.has(m[1])||!Number.isFinite(value)||value<0?null:value);
+  }
+  // Only the catalogue database. Duplicate series or resets mean unknown.
+  for(const m of text.matchAll(/^pg_stat_database_(blks_read|blks_hit|temp_bytes|tup_returned|tup_fetched|tup_inserted|tup_updated|tup_deleted|numbackends)\{([^}]*)\}\s+([0-9.eE+-]+)(?:\s+\d+)?\s*$/gm)){
+    if(!/(?:^|,)\s*datname="postgres"(?:,|$)/.test(m[2]))continue;
+    const value=Number(m[3]);
+    gauges.set(m[1],gauges.has(m[1])||!Number.isSafeInteger(value)||value<0?null:value);
+  }
+  return {at,counters,gauges};
 }
 
 // Supabase can serve the same collector snapshot to successive HTTP calls.
@@ -91,7 +104,21 @@ export async function reviewPaging(key,{read=readSupabaseHostMetrics,now=Date.no
         [key,(current.counters[name]-prior.counters[name])/seconds]));
       const ok=pagingWithinBudget(rates);
       observe(rates);
-      log(JSON.stringify({check:'Steam paging',seconds,rates,limits:Object.fromEntries(
+      const percent=(a,b)=>Number.isFinite(a)&&Number.isFinite(b)&&a>=0&&b>0&&a<=b?Number((100*a/b).toFixed(2)):null;
+      const memory=key=>current.gauges.get('node_memory_'+key+'_bytes');
+      const stalls='node_pressure_memory_stalled_seconds_total';
+      const before=prior.gauges.get(stalls),after=current.gauges.get(stalls);
+      const rate=name=>{
+        const start=prior.gauges.get(name),end=current.gauges.get(name);
+        return Number.isSafeInteger(start)&&Number.isSafeInteger(end)&&end>=start
+          ? Number(((end-start)/seconds).toFixed(2)):null;
+      };
+      const database=Object.fromEntries(['blks_read','blks_hit','temp_bytes','tup_returned','tup_fetched',
+        'tup_inserted','tup_updated','tup_deleted'].map(key=>[key,rate(key)]));
+      const context={dbPerSecond:database,backends:current.gauges.get('numbackends')??null,endUTC:new Date(current.at).toISOString(),availablePct:percent(memory('MemAvailable'),memory('MemTotal')),
+        swapFreePct:percent(memory('SwapFree'),memory('SwapTotal')),
+        stalledPct:Number.isFinite(before)&&Number.isFinite(after)?percent(after-before,seconds):null};
+      log(JSON.stringify({check:'Steam paging',seconds,rates,context,limits:Object.fromEntries(
         Object.entries(series).map(([key,[,limit]])=>[key,limit])),ok}));
       if(!ok)return false;
       if(++intervals===2)return true;
