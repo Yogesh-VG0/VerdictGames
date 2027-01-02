@@ -1,3 +1,4 @@
+import { isLegacySharedSteamListing } from '../utils/steam-identity.mjs';
 import { confidenceWeightedScore } from '../utils/quality';
 import { eligibleGenreRow } from './genre-ranks';
 import type { CataloguePage } from './explore-query';
@@ -87,11 +88,11 @@ export async function hydrateActionRanking(day:string,{selected,total}:ActionPro
     const {reviews}=expected;
     const game=byId.get(expected.id);
     if (!game || game.slug!==expected.slug || !eligibleGenreRow(game,day) || !isPublicSafeGame(game) ||
-        !game.genres?.includes('Action') || (game.review_count??0)!==reviews)return null;
+        !game.genres?.includes('Action') || (isLegacySharedSteamListing(game.slug,game.steam_app_id)?0:(game.review_count??0))!==reviews)return null;
     const previous=rows.at(-1);
     if(previous && ((previous.review_count??0)<reviews ||
         ((previous.review_count??0)===reviews && previous.slug.localeCompare(game.slug,'en-US')>=0)))return null;
-    rows.push({...game,ranking_score:confidenceWeightedScore(game),rank:null});
+    rows.push({...game,review_count:reviews,ranking_score:confidenceWeightedScore(game),rank:null});
   }
   return {rows,count:total,fetchedAt:new Date().toISOString()};
 }

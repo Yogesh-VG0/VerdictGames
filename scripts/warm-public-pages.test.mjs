@@ -9,7 +9,7 @@ import { warmPublicPages } from './warm-public-pages.mjs';
 const upcoming = 'refresh-upcoming-snapshot';
 const players = 'refresh-player-counts';
 const trending = 'refresh-trending';
-const paths = ['/', '/explore?sort=upcoming', '/calendar', '/sitemap.xml'];
+const paths = ['/', '/calendar', '/sitemap.xml'];
 
 test('only a matching completed job visits its fixed public paths', async () => {
   const send = async () => new Response('ok');

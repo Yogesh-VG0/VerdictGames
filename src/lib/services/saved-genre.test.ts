@@ -17,12 +17,12 @@ vi.mock('../supabase/public', () => ({ getPublicSupabase: () => ({ from: mock.fr
 
 const games = Array.from({ length: 45 }, (_, i) => ({
   id: String(i), slug: 'game-' + i, title: 'Game ' + i, release_date: '2023-01-01',
-  genres: ['Action'], platforms: ['PC'], tags: [], description: 'A game', is_adult: false,
+  genres: ['Action','Shooter'], platforms: ['PC'], tags: [], description: 'A game', is_adult: false,
   explore_primary_safe: true, review_count: 100 - i, score: 80, release_status: 'released',
 }));
 const pack = (rows = games) => gzipSync(JSON.stringify({
   rows: rows.map(g => ({ id: g.id, slug: g.slug,
-    postings: [['genre',g.genres[0].toLowerCase()],['platform',g.platforms[0].toLowerCase()]] })),
+    postings: [['genre',g.genres[0].toLowerCase()],['genre','shooter'],['platform',g.platforms[0].toLowerCase()]] })),
   browse: rows.map((_,i) => i),
 })).toString('base64');
 
@@ -44,7 +44,7 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllEnvs());
 
 it.each([24])('uses one exact page of %i from saved Browse after a default genre timeout', async size => {
-  const result = await loadExplore('genre',2,size,2025,'action','default','PC');
+  const result = await loadExplore('genre',2,size,2025,'shooter','default','PC');
   expect(result).toMatchObject({ degraded:true, page:2, pageSize:size, count:45, hasNext:2*size < 45 });
   expect(result.notice).toContain('Browse order');
   expect(result.items.map(g => g.slug)).toEqual(games.slice(size,2*size).map(g => g.slug));
@@ -85,8 +85,8 @@ it('keeps Browse tag semantics, exact filters and the prior saved window on a co
     select: vi.fn().mockReturnThis(), in: vi.fn().mockReturnThis(), limit: vi.fn().mockReturnThis(),
     abortSignal: async () => ({ data: [{ ...games[0], ...fields }], error: null }),
   });
-  provide({ genres: ['Adventure'], tags: ['Action'] });
-  const page = await loadExplore('genre',1,24,2025,'action','default','PC');
+  provide({ genres: ['Adventure'], tags: ['Shooter'] });
+  const page = await loadExplore('genre',1,24,2025,'shooter','default','PC');
   expect(page.notice).toContain('genre and tag matches');
   expect(page.items.map(item => item.slug)).toEqual(['game-0']);
   expect(mock.cache).toHaveBeenCalledTimes(2);
@@ -95,7 +95,7 @@ it('keeps Browse tag semantics, exact filters and the prior saved window on a co
     { release_status: 'cancelled' }, { explore_primary_safe: false },
   ]) {
     provide(change);
-    expect(await savedGenrePage('Action','PC',1,24)).toBeNull();
+    expect(await savedGenrePage('Shooter','PC',1,24)).toBeNull();
   }
 });
 
@@ -105,7 +105,7 @@ it('refuses an incomplete or failed RLS read and never retries it', async () => 
       select: vi.fn().mockReturnThis(), in: vi.fn().mockReturnThis(), limit: vi.fn().mockReturnThis(),
       abortSignal: async () => reply,
     });
-    await expect(loadExplore('genre',1,24,2025,'action')).rejects.toMatchObject({ code:'57014' });
+    await expect(loadExplore('genre',1,24,2025,'shooter')).rejects.toMatchObject({ code:'57014' });
   }
   expect(mock.from).toHaveBeenCalledTimes(2);
 });
@@ -163,4 +163,11 @@ it('continues the same order after the first three pages and handles the short f
   const empty=await savedActionProof(day,5);
   expect(await hydrateActionRanking(day,empty!,AbortSignal.timeout(1600))).toMatchObject({count:77,rows:[]});
   expect(mock.from).toHaveBeenCalledTimes(1);
+});
+
+it('never substitutes Browse relevance for Action rankings on timeout',async()=>{
+  for(const platform of ['', 'PC']){
+    await expect(loadExplore('genre',4,24,2025,'action','default',platform)).rejects.toMatchObject({code:'57014'});
+  }
+  expect(mock.from).not.toHaveBeenCalled();
 });

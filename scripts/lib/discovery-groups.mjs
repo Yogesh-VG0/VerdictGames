@@ -45,6 +45,14 @@ const cardFields='name,cover.image_id,first_release_date,game_type.type,themes.n
 // with a separate seven-minute wall budget inside the 18-minute workflow.
 // Bound optional group work across the whole run, including retries.
 // Never publish a partial page set when this budget runs out.
+// Recheck reverse-only relationships weekly even when IGDB did not touch
+// the parent. A source change or a missing successful receipt is always due.
+export function groupDue(game,provider) {
+  const stamp=game.completedSource;
+  return !game.recentGroup || !Number.isSafeInteger(provider?.updated_at) ||
+    stamp!==String(provider.id)+':'+provider.updated_at;
+}
+
 export function groupBudget(clock=Date.now) {
   let spent=0, requests=0;
   function check(start) {

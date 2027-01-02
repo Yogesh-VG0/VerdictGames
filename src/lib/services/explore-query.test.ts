@@ -139,7 +139,7 @@ it('reserves time for the saved genre fallback without retrying an expired ranki
   } finally {timeout.mockRestore();warn.mockRestore();}
 });
 
-it('uses the checked ranking only for common unfiltered Action pages and retains SQL on a miss',async()=>{
+it('uses the checked ranking only for common unfiltered Action pages and refuses to mix SQL pages on a miss',async()=>{
   vi.resetModules();
   state.rpc.mockReset();
   vi.stubEnv('VERCEL_ENV','production');
@@ -153,10 +153,10 @@ it('uses the checked ranking only for common unfiltered Action pages and retains
     expect(await read('Action')).toEqual(valid);
     expect(state.rpc).not.toHaveBeenCalled();
     response(valid);
-    await read('Action');
+    await expect(read('Action')).rejects.toThrow('Current Action ranking unavailable');
     await read('Action','PC');
     await read('RPG');
-    expect(state.rpc).toHaveBeenCalledTimes(3);
+    expect(state.rpc).toHaveBeenCalledTimes(2);
     expect(savedActionProof).toHaveBeenCalledTimes(2);
   } finally {
     vi.doUnmock('./saved-genre');

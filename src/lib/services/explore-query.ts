@@ -91,12 +91,11 @@ async function loadWidePage(day:string,page:number,proof:import('./saved-genre')
   const saved=await (await import('./saved-genre')).hydrateActionRanking(day,proof,signal);
   if(saved)return saved;
   signal.throwIfAborted();
-  return query('genre',0,'Action','','default',page,24,day,signal);
+  throw new Error('Action ranking changed during verification');
 }
-const rankedPage=compactPublicCache(loadWidePage.bind(null),['public-explore-wide-ranked-v1'],{revalidate:1800,tags:['public-explore']});
+const rankedPage=compactPublicCache(loadWidePage.bind(null),['public-explore-wide-ranked-v2'],{revalidate:1800,tags:['public-explore']});
 const wideGenre = compactPublicCache(readSharedPage.bind(null),['public-explore-wide-v1'],{revalidate:1800,tags:['public-explore']});
 export async function readCataloguePage(type:RawgListType, year:number, genre:string, platform:string, sort:ExploreSort, page:number, pageSize:number, day:string):Promise<CataloguePage|null> {
-  if (Date.now()<missingUntil) return null;
   try {
     const currentYear=Number(day.slice(0,4));
     const commonYear=type!=='popular-in-year' || year>=currentYear-2 && year<=currentYear;
@@ -111,8 +110,10 @@ export async function readCataloguePage(type:RawgListType, year:number, genre:st
         return null;
       });
       // Keep long-tail pages out of the shared cache.
-      if(proof)return await (page<=3 ? rankedPage : loadWidePage)(day,page,proof);
+      if(!proof) throw new Error('Current Action ranking unavailable');
+      return await (page<=3 ? rankedPage : loadWidePage)(day,page,proof);
     }
+    if (Date.now()<missingUntil) return null;
     return await read(type,type==='popular-in-year'?year:0,type==='genre'?genre:'',platform,sort,page,pageSize,day);
   } catch (error) {
     if (!(error instanceof MissingCatalogueQuery)) throw error;
